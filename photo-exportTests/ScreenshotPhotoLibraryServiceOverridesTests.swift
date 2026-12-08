@@ -99,7 +99,8 @@ struct ScreenshotPhotoLibraryServiceOverridesTests {
           let date = try #require(asset.creationDate)
           #expect(calendar.component(.year, from: date) == year)
           #expect(calendar.component(.month, from: date) == month)
-          #expect(date <= now)
+          // The service clamps to its own clock at fetch time, which is later than `now`.
+          #expect(date <= Date())
         }
       }
     }
