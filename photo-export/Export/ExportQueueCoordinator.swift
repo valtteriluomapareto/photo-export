@@ -305,7 +305,6 @@ final class ExportQueueCoordinator: ObservableObject {
     host?.beginProgressUpdates()
     defer { host?.endProgressUpdates() }
     guard !isProcessing else { return }
-    guard !isPaused else { return }
     guard !pendingJobs.isEmpty else {
       // Nothing to process. If an awaitable run is in flight (e.g. `runExport` for an
       // already-complete library), the queue-drain hook in `processNext` won't fire
@@ -315,10 +314,12 @@ final class ExportQueueCoordinator: ObservableObject {
       // doesn't resolve a run whose scan is still queueing. The scan's own end calls
       // this again once the flag has dropped.
       if host?.isPreparingExport == false {
+        if isPaused { isPaused = false }
         host?.didDrainQueue()
       }
       return
     }
+    guard !isPaused else { return }
     isProcessing = true
     isRunning = true
     processNext()
@@ -328,6 +329,8 @@ final class ExportQueueCoordinator: ObservableObject {
     host?.beginProgressUpdates()
     defer { host?.endProgressUpdates() }
     let previous = placementRevision
+    // A pause can only park work that still exists or is being prepared.
+    if isPaused, pendingJobs.isEmpty, host?.isPreparingExport == false { isPaused = false }
     if isPaused {
       isProcessing = false
       isRunning = false

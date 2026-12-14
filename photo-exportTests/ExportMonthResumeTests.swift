@@ -251,17 +251,18 @@ struct ExportMonthResumeTests {
       let started = await f.gate.waitForEnter(count: 1)
       try #require(started)
       let first = try f.captureCurrentTask()
+      // Park a real successor. Pausing an empty queue now ends the run.
+      f.manager.queueCoordinator.enqueue([
+        .init(
+          assetLocalIdentifier: "other", placement: .timeline(year: 2025, month: 2),
+          selection: .edited)
+      ])
       f.manager.pause()
       await f.gate.releaseAll()
       await first.value
       // The coordinator retains its resolved task handle after parking.
       let parked = !f.manager.isProcessing && f.manager.currentTask != nil && f.manager.isPaused
       try #require(parked)
-      f.manager.queueCoordinator.enqueue([
-        .init(
-          assetLocalIdentifier: "other", placement: .timeline(year: 2025, month: 2),
-          selection: .edited)
-      ])
       if stalePlacement {
         // Exercise the host seam with stale UI identifiers but no processing owner.
         f.manager.setCurrentJob(
