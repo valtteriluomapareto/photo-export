@@ -13,6 +13,14 @@ const title = 'Photo Export — Free Mac App to Back Up iCloud & Apple Photos';
 const description =
 	'Free, open-source macOS app to back up your iCloud and Apple Photos library to any external drive — entire library, your Favorites, or a single album. No subscription, no cloud services.';
 
+// Match the section padding and container width in site.css.
+const screenshotSizes = {
+	width: 896,
+	widths: [384, 720, 896, 1200, 1440, 1792],
+	sizes:
+		'(max-width: 768px) calc(100vw - 3rem), (max-width: 60rem) calc(100vw - 4rem), 56rem',
+};
+
 const faqData = {
 	'@context': 'https://schema.org',
 	'@type': 'FAQPage',
@@ -275,47 +283,42 @@ const faqData = {
 			<div class="screenshot-gallery">
 				<figure class="screenshot-wrapper">
 					<Image
-						src={screenshotAlbum}
-						alt="Photo Export app showing an album view — sidebar with Favorites and user albums, grid of thumbnails for the selected album, and a full-size photo preview"
+						src={screenshotTimeline}
+						alt="Every photo, backed up by month. November is selected in the timeline, with a preview of the northern lights."
 						class="screenshot"
-						widths={[600, 900, 1200]}
-						sizes="(max-width: 768px) 100vw, 900px"
+						{...screenshotSizes}
 					/>
 					<figcaption class="screenshot-caption">
-						<strong>Albums.</strong> The <strong>Collections</strong> tab lists
-						your Favorites and every album you've created in Photos. Pick one,
-						preview the contents, and click <strong>Export Album</strong>.
+						<strong>Timeline.</strong> Choose a month, a year, or your whole
+						library. Photo Export organizes your files into
+						<code>YYYY/MM/</code> folders.
 					</figcaption>
 				</figure>
 
 				<figure class="screenshot-wrapper">
 					<Image
-						src={screenshotTimeline}
-						alt="Photo Export app showing the timeline view — year/month sidebar, thumbnail grid for the selected month, and a full-size photo preview"
+						src={screenshotAlbum}
+						alt="Albums export as folders. The Summer album is open in Collections, with a lakeside photo selected."
 						class="screenshot"
-						widths={[600, 900, 1200]}
-						sizes="(max-width: 768px) 100vw, 900px"
+						{...screenshotSizes}
 					/>
 					<figcaption class="screenshot-caption">
-						<strong>Timeline.</strong> Browse by year and month exactly like
-						Apple Photos. Export a single month, an entire year, or your whole
-						library — the destination folder gets a clean <code>YYYY/MM/</code>
-						structure.
+						<strong>Albums.</strong> Open <strong>Collections</strong> to
+						preview an album, then click <strong>Export Album</strong> to save
+						it in its own folder.
 					</figcaption>
 				</figure>
 
 				<figure class="screenshot-wrapper">
 					<Image
 						src={screenshotFolder}
-						alt="Photo Export app showing a Photos folder containing two albums — folder-tile grid with 4-up cover thumbnails per album and an Export 2 Albums action"
+						alt="Folders keep their structure. The Trips folder contains three albums named London, Paris, and Tampere."
 						class="screenshot"
-						widths={[600, 900, 1200]}
-						sizes="(max-width: 768px) 100vw, 900px"
+						{...screenshotSizes}
 					/>
 					<figcaption class="screenshot-caption">
-						<strong>Folders.</strong> Select a folder of albums in the sidebar
-						and export every album inside with one click — or Cmd-click tiles to
-						pick an explicit subset.
+						<strong>Folders.</strong> Export every album in a folder with one
+						click, or Command-click individual albums to choose a subset.
 					</figcaption>
 				</figure>
 			</div>
