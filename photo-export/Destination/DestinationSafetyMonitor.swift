@@ -166,7 +166,10 @@ final class DestinationSafetyMonitor: ObservableObject {
       return
     }
 
-    if confirmationStore.isConfirmed(destinationId: id) {
+    let confirmed = confirmationStore.isConfirmed(destinationId: id)
+    let isLoading =
+      !exportRecordStore.state.isSettled || !collectionExportRecordStore.state.isSettled
+    if confirmed && !isLoading {
       verdict = Verdict(stableId: id, needsConfirmation: false)
       return
     }
@@ -174,22 +177,29 @@ final class DestinationSafetyMonitor: ObservableObject {
     // Records present → user has used the app with this destination before;
     // no need to prompt. Both checks are O(1) on in-memory data. A store that is
     // still loading reads as empty, so it is judged after the scan instead.
-    let isLoading =
-      !exportRecordStore.state.isSettled || !collectionExportRecordStore.state.isSettled
     if !isLoading, hasOwnRecords(for: id) {
       verdict = Verdict(stableId: id, needsConfirmation: false)
       return
     }
+
+    // A rapid A → B → A must not reuse A's previous verdict while the histories
+    // are loading again. The adapter treats a missing verdict as unevaluated.
+    if verdict.stableId != nil { verdict = Verdict(stableId: nil, needsConfirmation: false) }
 
     // Records empty — scan the destination directory. Async because the
     // scoped-access dance crosses an actor hop and the filesystem read
     // touches an external drive.
     Task { @MainActor [weak self] in
       guard let self else { return }
-      let hasUserFiles = await self.scanDirectory()
+      // Confirmation skips the disk scan. Publishing early would consume the
+      // automatic trigger while runExport still rejects the loading histories.
+      let hasUserFiles = confirmed ? false : await self.scanDirectory()
       // Judge the loaded history, not the empty one a loading store shows.
-      await self.exportRecordStore.waitUntilSettled()
-      await self.collectionExportRecordStore.waitUntilSettled()
+      repeat {
+        await self.exportRecordStore.waitUntilSettled()
+        await self.collectionExportRecordStore.waitUntilSettled()
+      } while !self.exportRecordStore.state.isSettled
+        || !self.collectionExportRecordStore.state.isSettled
       // A newer evaluation owns the verdict. Any other result is written, so a destination
       // never stays unchecked waiting for an evaluation that will not come.
       guard self.evaluationGeneration == gen else { return }
