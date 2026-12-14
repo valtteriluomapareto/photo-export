@@ -337,6 +337,10 @@ final class VariantExporter {
           try await measureExportStage(measurement) {
             try await destinationIO.run { [fileSystem] in
               try fileSystem.copyItem(from: sourceURL, to: tempURL)
+              // Check the bytes we would publish, even if the source changed during copy.
+              guard let size = try fileSystem.regularFileSize(at: tempURL), size > 0 else {
+                throw CocoaError(.fileReadCorruptFile)
+              }
             }
           }
           try checkOwnership(context, placement: job.placement)

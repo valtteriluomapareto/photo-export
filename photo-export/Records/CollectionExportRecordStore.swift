@@ -1101,6 +1101,16 @@ final class CollectionExportRecordStore {
         isNew = true
       }
 
+      // Count before appending. Two incoming owners of the same name are ambiguous
+      // even when neither has history yet. Do not let dictionary order choose the winner.
+      var proposed = FilenameClaims<ClaimFolder>()
+      for variants in batch.records.values {
+        for record in variants.values {
+          proposed.add(
+            record.filename, in: ClaimFolder(placementId: placement.id, subfolder: record.subfolder)
+          )
+        }
+      }
       var changedBodies: [(assetId: String, body: RecordBody)] = []
       for assetId in batch.records.keys.sorted() {
         var body = recordBodies[placement.id]?[assetId] ?? RecordBody(variants: [:])
@@ -1108,6 +1118,15 @@ final class CollectionExportRecordStore {
         for (variant, incoming) in batch.records[assetId] ?? [:] {
           if body.variants[variant.rawValue]?.status == .done {
             alreadyDone += 1
+            continue
+          }
+          let folder = ClaimFolder(placementId: placement.id, subfolder: incoming.subfolder)
+          guard let name = incoming.filename, proposed.count(name, in: folder) == 1,
+            !isFilenameClaimed(
+              name, placement: placement, subfolder: incoming.subfolder,
+              exceptVariant: variant, of: assetId)
+          else {
+            rejected += 1
             continue
           }
           body.variants[variant.rawValue] = incoming
