@@ -142,8 +142,10 @@ struct DestinationAsyncValidationTests {
     }
   }
 
-  @Test(arguments: [false, true])
-  func asyncFolderSelectionDuringExportPreservesOnlyTheSameDestination(differentFolder: Bool)
+  @Test(arguments: [false, true], [false, true])
+  func asyncFolderSelectionDuringExportPreservesOnlyTheSameDestination(
+    differentFolder: Bool, writeFirst: Bool
+  )
     async throws
   {
     let root = TestScratch.directory("SelectionDuringExport")
@@ -152,11 +154,12 @@ struct DestinationAsyncValidationTests {
     for folder in [a, b] {
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
+    let validation = Probe(heldPath: writeFirst && differentFolder ? "B" : "never")
     let destination = ExportDestinationManager(
       skipRestore: true, userDefaults: TestScratch.defaults("SelectionDuringExport"),
       bookmarkSaver: { _ in true }, volumeNotificationCenter: NotificationCenter(),
       validationScopeAcquirer: { _ in true }, validationScopeReleaser: { _ in },
-      validationProbe: Probe(heldPath: "never"))
+      validationProbe: validation)
     #expect(destination.applyFolderSelection(a, decision: .newDestination))
     await destination.waitForValidation()
     let initialId = try #require(destination.destinationId)
@@ -213,6 +216,12 @@ struct DestinationAsyncValidationTests {
           differentFolder ? b : a, decision: differentFolder ? .newDestination : .sameDestination))
       #expect(!destination.canExportNow)
       #expect(!destination.canImportNow)
+      if writeFirst && differentFolder {
+        try #require(await validation.entered.waitForEnter(count: 1))
+        await gate.releaseAll()
+        if let admittedWorker { try #require(await finished(admittedWorker)) }
+        validation.release()
+      }
       await destination.waitForValidation()
 
       if differentFolder {
@@ -231,10 +240,18 @@ struct DestinationAsyncValidationTests {
       try #require(await finished(run))
       let summary = await run.value
       #expect(summary.context == context)
-      #expect(summary.result == (differentFolder ? .cancelled : .completed))
-      #expect(summary.cancelReason == (differentFolder ? .userCancelled : nil))
+      if differentFolder && writeFirst {
+        #expect(summary.result == .interrupted)
+        #expect(summary.cancelReason == .destinationUnavailable)
+        #expect(try CollectionBackupFixture.listing(of: root).isEmpty)
+      } else {
+        #expect(summary.result == (differentFolder ? .cancelled : .completed))
+        #expect(summary.cancelReason == (differentFolder ? .userCancelled : nil))
+      }
       #expect(summary.completedCount == (differentFolder ? 0 : 1))
     } cleanup: {
+      validation.release()
+      await validation.entered.releaseAll()
       subscription.cancel()
       await gate.releaseAll()
       let worker = admittedWorker ?? manager.currentTask
