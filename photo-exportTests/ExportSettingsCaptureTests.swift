@@ -141,7 +141,7 @@ struct ExportSettingsCaptureTests {
         jobs.allSatisfy { $0.selection == (selection ?? (high ? .editedWithOriginals : .edited)) })
       #expect(jobs.allSatisfy { $0.livePhotosPaired == high })
       #expect(jobs.allSatisfy { $0.videoLayout == (high ? .subfolder : .flat) })
-      #expect(manager.isPaused)
+      #expect(manager.isPaused == !expected.isEmpty)
       #expect(writer.writeCalls.isEmpty)
     }
 

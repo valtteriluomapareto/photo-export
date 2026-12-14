@@ -325,6 +325,12 @@ struct AmbiguousSameFolderTests {
     await timelineStore.waitUntilSettled()
     await collectionStore.waitUntilSettled()
     try #require(timelineStore.state == .ready)
+    // The confirmed verdict is now delivered after the two loads. Wait for that
+    // main-actor turn before starting and advancing the launch debounce clock.
+    try #require(
+      await eventually("initial safety verdict delivered") {
+        safetyMonitor.verdict.stableId == stableId
+      })
 
     // History whose file is in the folder, so the check proceeds to a full import. On the
     // wrong folder the file only appears once the user has chosen the right one.

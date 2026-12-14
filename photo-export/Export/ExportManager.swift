@@ -505,6 +505,9 @@ final class ExportManager {
           if self.activeRunContext != nil {
             self.finalizeActiveRun(result: .failed, cancelReason: nil)
           }
+          // An earlier writer may have parked while this scan was outstanding.
+          // Let the idle queue finish only after preserving the failure above.
+          if self.isPaused && !preparing { self.processQueueIfNeeded() }
         } else {
           if end == .failed { self.activeRunBookkeeping?.incompleteScan = true }
           self.processQueueIfNeeded()
