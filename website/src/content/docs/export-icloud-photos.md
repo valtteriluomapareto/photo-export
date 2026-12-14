@@ -104,6 +104,8 @@ If you reinstall the app, switch builds, or restore your data on a new Mac, **Fi
 
 Import also rebuilds **Favorites, album and shared-album history** from the folders under `Collections/`, including their `videos/` subfolders, so exporting those collections again writes nothing for files already there. An album folder is adopted when its name and parent folders fit the album as it is now in Photos and its files match the album's photos. Most of a folder's files need to match only when more than one album or folder has matching files that could claim it. Other folders are reported as **Album folders not linked to an album** — usually albums renamed, moved or deleted in Photos since they were exported, or an album recreated under the same title. Their files are left as they are, and such an album's next export goes to a new folder.
 
+Import skips empty files. If a collection file could be either an edit or its original, or another photo already owns its filename, Photo Export leaves the file in place. The next export may write a separate copy to keep both versions safe. If a previously tracked file is empty, Photo Export fetches the photo from Photos when exporting to another folder.
+
 Import preserves any completed history already tracked in another month, skipping conflicting matches. The matched count reports files matched to Photos, including those already tracked; it is not a count of newly adopted records. If reconciliation removes an old record whose file is missing, run import again to adopt a matching file in another month.
 
 Import stops with a visible error if a recognized backup folder cannot be read or a

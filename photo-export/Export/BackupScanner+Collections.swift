@@ -192,7 +192,8 @@ extension BackupScanner {
       }
 
       let group = try await matchGroup(
-        candidate.files, fingerprints: library.fingerprints, assetById: library.assetById)
+        candidate.files, fingerprints: library.fingerprints, assetById: library.assetById,
+        collection: true)
       let matched = group.matched.filter { match in
         if match.file.subfolder != nil, match.asset.mediaType != .video { return false }
         if case .sharedAlbum = candidate.target, match.variant != .original { return false }
