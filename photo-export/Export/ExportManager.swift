@@ -263,10 +263,12 @@ final class ExportManager {
   var isImportingPublisher: AnyPublisher<Bool, Never> {
     // A "previous backup missing" result holds AutoSync like a running import until the user
     // decides, so nothing is exported into the folder they were just told is wrong.
-    isImportingBridge.publisher.combineLatest(previousBackupMissingBridge.publisher)
-      .map { $0 || $1 }
-      .removeDuplicates()
-      .eraseToAnyPublisher()
+    isImportingBridge.publisher.combineLatest(
+      previousBackupMissingBridge.publisher, importCoordinator.verificationPublisher
+    )
+    .map { $0 || $1 || $2 }
+    .removeDuplicates()
+    .eraseToAnyPublisher()
   }
 
   /// Emits an `ExportRunSummary` whenever a `runExport(context:)` run reaches a
@@ -770,7 +772,7 @@ final class ExportManager {
       logger.warning("\(logTag, privacy: .public) ignored: import in progress")
       return false
     }
-    guard !previousBackupMissing else {
+    guard !previousBackupMissing, !importCoordinator.requiresHistoryCheck else {
       logger.warning(
         "\(logTag, privacy: .public) ignored: waiting for a decision about the export folder")
       return false
@@ -1306,11 +1308,11 @@ final class ExportManager {
     return newJobs.isEmpty ? .alreadyComplete : .enqueued(newJobs.count)
   }
 
-  func cancelAndClear() {
+  func cancelAndClear(destinationChanged: Bool = true) {
     progressState.beginSourceUpdates()
     defer { progressState.endSourceUpdates() }
     logger.info("Cancelling current export and clearing queue due to destination change")
-    importCoordinator.clearPreviousBackupMissing()
+    if destinationChanged { importCoordinator.clearPreviousBackupMissing() }
     teardownActiveWork()
     finalizeActiveRun(result: .cancelled, cancelReason: .userCancelled)
   }
@@ -1618,7 +1620,9 @@ final class ExportManager {
   private func dispatchFullScopeRun(_ context: ExportRunContext) -> Bool {
     // Legacy fire-and-forget work has no run context. Without this busy guard a
     // start* could silently return, leaving the awaitable run suspended forever.
-    guard !isImporting, !hasActiveExportWork else { return false }
+    guard !isImporting, !previousBackupMissing, !importCoordinator.requiresHistoryCheck,
+      !hasActiveExportWork
+    else { return false }
     switch context.scope {
     case .timelineFullLibrary:
       guard canExportTimeline else { return false }
@@ -2269,6 +2273,7 @@ final class ExportManager {
   /// existing `export(job:generation:)` body so the coordinator's drain loop doesn't need to
   /// know about it.
   func performExport(job: ExportJob, generation gen: Int) async {
+    let admittedRoot = exportDestination.selectedFolderURL
     let failureSignalsBefore = manualRunFeedback?.failureSignals ?? 0
     do {
       await recordStoreRouter.waitForCancellationCleanup()
@@ -2277,10 +2282,20 @@ final class ExportManager {
       try throwIfCancelledOrStale(gen)
       try await recordStoreRouter.flush(placement: job.placement)
       guard isCurrent(gen) else { return }
+      guard exportDestination.selectedFolderURL == admittedRoot else {
+        interruptForDestinationUnavailable()
+        return
+      }
       let stop = await export(job: job, generation: gen)
       guard isCurrent(gen) else { return }
       try await recordStoreRouter.flush(placement: job.placement)
       guard isCurrent(gen) else { return }
+      // Selection precedes async validation. The old identity can still be active
+      // when a writer rejects its stale root, or when a completed commit is flushed.
+      guard exportDestination.selectedFolderURL == admittedRoot else {
+        interruptForDestinationUnavailable()
+        return
+      }
       if let stop {
         stopForDestinationFailure(stop)
         return
@@ -2547,7 +2562,7 @@ final class ExportManager {
       clearPreviousBackupMissing()
       return nil
     case .sameIdentity:
-      startImport()
+      importCoordinator.startImport(requiringPreviousBackup: false)
       return previousBackupMissing
         ? "Photo Export couldn\u{2019}t read this folder right now. Check that it\u{2019}s connected, then try again."
         : nil

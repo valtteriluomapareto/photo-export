@@ -28,6 +28,7 @@ If Auto Export shows "Blocked — Photos access needed", Photos access is off an
 
 ## Features
 
+- When a previous backup folder needs verification, exports wait through connection errors and retries.
 - Browse your library by **Timeline** or **Collections**, including Favorites, albums and folders. [Browsing
   guide](https://valtteriluomapareto.github.io/photo-export/features/#library-browsing).
 - Open thumbnails and full-size previews while the first batch loads. Thumbnail preheating follows scrolling, with static placeholders while images arrive. Details show the current collection’s export history. [Preview

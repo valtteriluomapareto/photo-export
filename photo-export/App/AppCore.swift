@@ -293,9 +293,25 @@ final class AppCore {
     destinationManager: ExportDestinationManager, exportManager: ExportManager,
     hasMigrationConflict: @escaping @MainActor () -> Bool
   ) {
+    exportManager.importCoordinator.onHistoryVerified = { [weak destinationManager] in
+      destinationManager?.historyCheckCompleted()
+    }
+    destinationManager.onHistoryCheckSuperseded = { [weak exportManager] in
+      exportManager?.clearPreviousBackupMissing()
+    }
     destinationManager.onAmbiguousSameFolderChosen = { [weak exportManager] in
-      guard !hasMigrationConflict() else { return }
-      exportManager?.startImportForConfirmedSameFolder()
+      guard let exportManager else { return }
+      // A stable ID can survive a path change. Jobs planned for the old root must
+      // not resume in the newly selected folder before it has been checked.
+      if exportManager.hasActiveExportWork || exportManager.activeRunContext != nil {
+        exportManager.interruptForDestinationUnavailable()
+      }
+      if hasMigrationConflict() {
+        exportManager.importCoordinator.deferHistoryCheckToRecovery()
+        return
+      }
+      if exportManager.isImporting { exportManager.cancelImport() }
+      exportManager.startImportForConfirmedSameFolder()
     }
   }
 

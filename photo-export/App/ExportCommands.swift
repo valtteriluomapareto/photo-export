@@ -16,6 +16,6 @@ enum ExportCommands {
 
   static func cancel(_ manager: ExportManager, autoSync: AutoSyncManager) {
     autoSync.setEnabled(false)
-    manager.cancelAndClear()
+    manager.cancelAndClear(destinationChanged: false)
   }
 }

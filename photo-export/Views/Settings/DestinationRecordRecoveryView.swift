@@ -82,7 +82,12 @@ struct DestinationRecordRecoveryView: View {
       // launched by `startReconcile`; `phase == .reconciling` filters out
       // unrelated imports the user might have launched from the menu.
       guard phase == .reconciling, !isImporting else { return }
-      if let report = exportManager.importResult {
+      if exportManager.previousBackupMissing {
+        // The saved choice still needs a decision. Route it to the same folder
+        // recovery options as a check started outside migration.
+        dismiss()
+        exportManager.requestImportSheet()
+      } else if let report = exportManager.importResult {
         onRebuildComplete()
         phase = .succeeded(
           matched: report.matchedCount,

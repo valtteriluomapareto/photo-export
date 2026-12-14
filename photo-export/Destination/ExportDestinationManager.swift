@@ -160,6 +160,28 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   /// synchronously after the new identity is published, so the import starts in the same
   /// main-actor turn and AutoSync waits for it instead of running first.
   var onAmbiguousSameFolderChosen: (() -> Void)?
+  var onHistoryCheckSuperseded: (() -> Void)?
+  // A volume notification replaces the probe, not the user's saved choice. Persist the
+  // check beside the bookmark so quitting while unavailable cannot turn it into consent.
+  private var verificationKey: String { bookmarkDefaultsKey + ".requiresHistoryCheck" }
+  private var needsHistoryCheck = false {
+    willSet { if newValue != needsHistoryCheck { objectWillChange.send() } }
+  }
+  private var verificationDelivered = false
+
+  func historyCheckCompleted() {
+    userDefaults.removeObject(forKey: verificationKey)
+    if needsHistoryCheck { needsHistoryCheck = false }
+    verificationDelivered = false
+  }
+
+  private func deliverHistoryCheckIfNeeded() {
+    guard identity.stableId != nil, needsHistoryCheck, !verificationDelivered,
+      let onAmbiguousSameFolderChosen
+    else { return }
+    verificationDelivered = true
+    onAmbiguousSameFolderChosen()
+  }
 
   /// Persists a security-scoped bookmark for a URL, returning success. Injectable so the
   /// save-failure branch of `applyFolderSelection` (which must NOT drop the prior stable id) is
@@ -275,11 +297,18 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   }
 
   // MARK: - Public Computed
-  var canExportNow: Bool { !isValidating && selectedFolderURL != nil && isAvailable && isWritable }
+  var canExportNow: Bool {
+    !needsHistoryCheck && !isValidating && selectedFolderURL != nil && isAvailable && isWritable
+  }
   /// Import only reads the backup folder — it does not require write access.
   var canImportNow: Bool { !isValidating && selectedFolderURL != nil && isAvailable }
 
-  var exportUnavailableHelp: String { status.exportHelp }
+  var exportUnavailableHelp: String {
+    if needsHistoryCheck && canImportNow {
+      return "Choose File → Import Existing Backup… to verify this folder before exporting."
+    }
+    return status.exportHelp
+  }
 
   var destinationWarning: String? { canExportNow ? nil : status.warningMessage }
 
@@ -326,6 +355,7 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
     self.storedBookmarkScopeAcquirer = storedBookmarkScopeAcquirer
     self.fileIdentifierProvider = fileIdentifierProvider
     self.persistedStableId = userDefaults.string(forKey: stableIdDefaultsKey)
+    self.needsHistoryCheck = userDefaults.bool(forKey: verificationKey)
     if !skipRestore {
       restoreBookmarkIfAvailable()
     }
@@ -408,7 +438,9 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   func useSelectedFolderAsNewDestination() async -> NewDestinationOutcome {
     guard let url = selectedFolderURL else { return .notSaved }
     let previous = identity.stableId
-    guard applyFolderSelection(url, decision: .newDestination) else { return .notSaved }
+    guard applyFolderSelection(url, decision: .newDestination, resolvingMismatch: true) else {
+      return .notSaved
+    }
     let generation = validationGeneration
     await waitForValidation()
     guard generation == validationGeneration, selectedFolderURL == url else { return .notSaved }
@@ -459,10 +491,7 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   private func applySelection(
     _ url: URL, decision: FolderSelectionDecision, checkHistory: Bool
   ) -> Bool {
-    let applied = applyFolderSelection(url, decision: decision) { [weak self] in
-      guard let self, checkHistory, self.identity.stableId != nil else { return }
-      self.onAmbiguousSameFolderChosen?()
-    }
+    let applied = applyFolderSelection(url, decision: decision, checkHistory: checkHistory)
     return checkHistory && applied
   }
 
@@ -481,6 +510,8 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   }
 
   func clearSelection() {
+    historyCheckCompleted()
+    onHistoryCheckSuperseded?()
     invalidateValidation()
     let generation = validationGeneration
     isValidating = false
@@ -550,17 +581,21 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   @discardableResult
   func applyFolderSelection(
     _ url: URL, decision: FolderSelectionDecision,
-    onValidated: @escaping @MainActor () -> Void = {}
+    checkHistory: Bool = false, resolvingMismatch: Bool = false
   ) -> Bool {
     #if DEBUG
       if fixtureAccess?(url) == false { return false }
     #endif
-    guard saveSelection(url, decision: decision) else { return false }
-    validate(url: url, onValidated: onValidated)
+    guard saveSelection(url, decision: decision, checkHistory: checkHistory) else { return false }
+    // Use as New keeps the hold until its caller handles the resulting identity.
+    if decision == .newDestination, !resolvingMismatch { onHistoryCheckSuperseded?() }
+    validate(url: url)
     return true
   }
 
-  private func saveSelection(_ url: URL, decision: FolderSelectionDecision) -> Bool {
+  private func saveSelection(_ url: URL, decision: FolderSelectionDecision, checkHistory: Bool)
+    -> Bool
+  {
     logger.info(
       "User selected export folder: \(url.path, privacy: .public) (decision: \(String(describing: decision), privacy: .public))"
     )
@@ -573,8 +608,14 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
       status = .bookmarkSaveFailed
       return false
     }
+    verificationDelivered = false
+    if checkHistory {
+      userDefaults.set(true, forKey: verificationKey)
+      needsHistoryCheck = true
+    }
     switch decision {
     case .newDestination:
+      historyCheckCompleted()
       // Forget the prior destination's legacy hash and stable id. Otherwise a sequence like
       // "restore folder A → user picks new folder B" would leave A's legacy hash in place; the
       // next `currentLegacyDestinationId()` call would return A's hash and the directory
@@ -788,6 +829,7 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
       return
     }
     guard started else {
+      verificationDelivered = false
       isValidating = false
       publishValidation(
         ValidationPresentation(
@@ -842,6 +884,9 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
         identity: nextIdentity))
     guard generation == validationGeneration, selectedFolderURL == url else { return }
     onValidated()
+    guard generation == validationGeneration, selectedFolderURL == url else { return }
+    if identity.stableId == nil { verificationDelivered = false }
+    deliverHistoryCheckIfNeeded()
   }
 
   private func observeVolumeChanges() {
