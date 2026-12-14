@@ -8,6 +8,24 @@ import SwiftUI
 /// its own existing album placement, so the on-disk layout matches what the user
 /// gets from per-album exports today.
 struct FolderContentView: View {
+  let folderId: String
+  let title: String
+  @Binding var selection: LibrarySelection?
+  @Binding var selectedAsset: AssetDescriptor?
+  let photoLibraryService: any PhotoLibraryService
+
+  var body: some View {
+    FolderPane(
+      folderId: folderId, title: title, selection: $selection,
+      selectedAsset: $selectedAsset, photoLibraryService: photoLibraryService
+    )
+    // Reset tiles, actions, and selection synchronously on navigation. A refresh
+    // of the same folder retains its selection until the new children arrive.
+    .id(folderId)
+  }
+}
+
+private struct FolderPane: View {
   @Environment(PhotoLibraryManager.self) private var photoLibraryManager
   @Environment(CollectionExportRecordStore.self) private var collectionExportRecordStore
   @Environment(ExportManager.self) private var exportManager
@@ -237,7 +255,7 @@ struct FolderContentView: View {
   }
 
   private var canExport: Bool {
-    guard exportAvailability.canStart else { return false }
+    guard folder != nil, exportAvailability.canStart else { return false }
     guard !exportManager.hasActiveExportWork else { return false }
     if hasSelection {
       return !selectedAlbumIds.isEmpty
@@ -280,6 +298,7 @@ struct FolderContentView: View {
   }
 
   private func startExport() {
+    guard folder != nil else { return }
     if hasSelection {
       exportManager.startExportAlbums(collectionIds: selectedAlbumIds)
     } else {
