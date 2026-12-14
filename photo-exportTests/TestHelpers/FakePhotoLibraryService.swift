@@ -72,6 +72,7 @@ final class FakePhotoLibraryService: PhotoLibraryService, ThumbnailReading {
   /// Canned collection tree returned by `loadCollectionTree()`. Empty by default.
   var collectionTree: [PhotoCollectionDescriptor] = []
   var collectionTreeError: Error?
+  var beforeTreeRead: (() -> Void)?
   /// Asset IDs that fetchAssetDescriptor should treat as missing, even if they
   /// are present in assetsByYearMonth. Simulates an asset being deleted from the
   /// Photos library after it was enqueued for export.
@@ -229,7 +230,8 @@ final class FakePhotoLibraryService: PhotoLibraryService, ThumbnailReading {
 
   nonisolated func loadCollectionTree() async throws -> [PhotoCollectionDescriptor] {
     let (values, error, gate) = await MainActor.run {
-      (self.collectionTree, self.collectionTreeError, self.inventoryCheckpoint)
+      self.beforeTreeRead?()
+      return (self.collectionTree, self.collectionTreeError, self.inventoryCheckpoint)
     }
     return try await runDetached {
       self.inventoryThreads.mutate { $0["tree", default: []].append(Thread.isMainThread) }

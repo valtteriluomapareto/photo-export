@@ -400,6 +400,56 @@ struct PhotoKitReaderTests {
     }
   }
 
+  @Test func offscreenLookupRetriesIfSourceChangesBeforeDisplay() async throws {
+    let asset = makeAsset()
+    let backend = FakeThumbnailBackend(assets: [asset])
+    let service = FakePhotoLibraryService()
+    service.thumbnailReaderOverride = ProductionThumbnailReader(backend: backend)
+    let manager = PhotoLibraryManager(overrideService: service)
+    let grid = GridThumbnailAssets(service: manager)
+    await grid.updateWindow([asset])
+    manager.invalidateCache(changedThumbnailAssetIDs: [])
+    let gate = Gate()
+    backend.resolveOverride.mutate { value in
+      value = { _ in
+        gate.hold()
+        return [.synthetic(asset)]
+      }
+    }
+    let pending = Task { await grid.handle(for: asset.id, revision: 0, isCurrent: { true }) }
+    try await withCleanup {
+      try #require(await gate.entered.waitForEnter(count: 1))
+      backend.resolveOverride.mutate { $0 = nil }
+      manager.invalidateCache(changedThumbnailAssetIDs: [])
+      gate.release()
+      let result = await pending.value
+      #expect(result != nil)
+      #expect(backend.resolveCalls.value.count == 3)
+    } cleanup: {
+      gate.release()
+      _ = await pending.value
+      await gate.entered.releaseAll()
+      await grid.deactivate().value
+    }
+  }
+
+  @Test func offscreenPreheatIsResolvedAgainAfterLibraryChange() async throws {
+    let asset = makeAsset()
+    let backend = FakeThumbnailBackend(assets: [asset])
+    let service = FakePhotoLibraryService()
+    service.thumbnailReaderOverride = ProductionThumbnailReader(backend: backend)
+    let manager = PhotoLibraryManager(overrideService: service)
+    let grid = GridThumbnailAssets(service: manager)
+    await grid.updateWindow([asset])
+    try #require(backend.resolveCalls.value.count == 1)
+    // An offscreen asset has no displayed PHAsset change details yet.
+    manager.invalidateCache(changedThumbnailAssetIDs: [])
+    let handle = await grid.handle(for: asset.id, revision: 0, isCurrent: { true })
+    #expect(handle != nil)
+    #expect(backend.resolveCalls.value.count == 2)
+    await grid.deactivate().value
+  }
+
   @Test func resolvedGridHandleSurvivesExportDiscardingLegacyAssetCache() async throws {
     let asset = makeAsset()
     let backend = FakeThumbnailBackend(assets: [asset])

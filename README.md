@@ -28,7 +28,7 @@ If Auto Export shows "Blocked — Photos access needed", Photos access is off an
 
 ## Features
 
-- Browse your library by **Timeline** or **Collections**, including Favorites, albums and folders. [Browsing
+- Browse your library by **Timeline** or **Collections**, including Favorites, albums and folders. Changing folders clears the previous album selection. [Browsing
   guide](https://valtteriluomapareto.github.io/photo-export/features/#library-browsing).
 - Open thumbnails and full-size previews while the first batch loads. Thumbnail preheating follows scrolling, with static placeholders while images arrive. Details show the current collection’s export history. [Preview
   details](https://valtteriluomapareto.github.io/photo-export/features/#library-browsing).

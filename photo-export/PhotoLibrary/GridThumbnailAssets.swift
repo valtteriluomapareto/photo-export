@@ -6,6 +6,7 @@ import SwiftUI
 final class GridThumbnailAssets {
   private let service: any PhotoLibraryService
   private var window: [ThumbnailAsset] = []
+  private var windowSource: Int?
   private var isActive = true
   private var preheatTask: Task<Void, Never>?
   private var pendingWindow: [AssetDescriptor]?
@@ -27,16 +28,25 @@ final class GridThumbnailAssets {
     for id: String, revision: Int, isCurrent: @escaping @MainActor () -> Bool
   ) async -> ThumbnailAsset? {
     guard isActive, !Task.isCancelled, isCurrent() else { return nil }
-    if let handle = window.first(where: {
-      $0.descriptor.id == id && $0.contentRevision == revision
-    }) {
+    // A preheated PHAsset may never have been displayed, so its per-asset
+    // revision alone cannot prove it survived a library change unchanged.
+    if windowSource == service.thumbnailSourceRevision,
+      let handle = window.first(where: {
+        $0.descriptor.id == id && $0.contentRevision == revision
+      })
+    {
       return handle
     }
-    let handles = await service.resolveThumbnailAssets(ids: [id])
-    guard isActive, !Task.isCancelled, isCurrent(),
-      let handle = handles.first(where: { $0.descriptor.id == id })
-    else { return nil }
-    return handle.withRevision(revision)
+    // An unobserved edit may also race the first lookup. Retry once with a
+    // fresh snapshot, then drop the result if the source is still changing.
+    for _ in 0..<2 {
+      let source = service.thumbnailSourceRevision
+      let handles = await service.resolveThumbnailAssets(ids: [id])
+      guard isActive, !Task.isCancelled, isCurrent() else { return nil }
+      guard source == service.thumbnailSourceRevision else { continue }
+      return handles.first(where: { $0.descriptor.id == id })?.withRevision(revision)
+    }
+    return nil
   }
 
   func updateWindow(_ assets: [AssetDescriptor]) async {
@@ -50,10 +60,12 @@ final class GridThumbnailAssets {
     let task = Task { [self] in
       while let assets = pendingWindow {
         pendingWindow = nil
+        let source = service.thumbnailSourceRevision
         let handles = await service.resolveThumbnailAssets(ids: assets.map(\.id))
         let next = isActive ? handles : []
         await service.preheatThumbnailAssets(start: next, stop: window)
         window = next
+        windowSource = source
       }
       preheatTask = nil
     }
