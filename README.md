@@ -28,7 +28,7 @@ If Auto Export shows "Blocked — Photos access needed", Photos access is off an
 
 ## Features
 
-- Browse your library by **Timeline** or **Collections**, including Favorites, albums and folders. Changing folders clears the previous album selection. [Browsing
+- Browse your library by **Timeline** or **Collections**, including Favorites, albums and folders. [Browsing
   guide](https://valtteriluomapareto.github.io/photo-export/features/#library-browsing).
 - Open thumbnails and full-size previews while the first batch loads. Thumbnail preheating follows scrolling, with static placeholders while images arrive. Details show the current collection’s export history. [Preview
   details](https://valtteriluomapareto.github.io/photo-export/features/#library-browsing).
@@ -36,7 +36,7 @@ If Auto Export shows "Blocked — Photos access needed", Photos access is off an
   behavior](https://valtteriluomapareto.github.io/photo-export/features/#library-browsing).
 - Export a month, year or queued batch while skipping completed files and protecting existing copies. Scanning counts as active export work immediately, so Import and Auto Export wait. [File naming and
   reuse](https://valtteriluomapareto.github.io/photo-export/features/#files-already-at-the-destination).
-- Cmd/Shift-click sidebar rows or album tiles to export a mix of months, years, Favorites, albums and folders. [Batch
+- Cmd/Shift-click sidebar rows or album tiles to export a mix of months, years, Favorites, albums and folders. Changing folders clears the previous album selection. [Batch
   actions](https://valtteriluomapareto.github.io/photo-export/features/#export).
 - Export Favorites, individual albums, a folder’s albums or all user albums, preserving their folder hierarchy. [Collection
   exports](https://valtteriluomapareto.github.io/photo-export/features/#export).
