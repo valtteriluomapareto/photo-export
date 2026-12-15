@@ -72,6 +72,8 @@ final class ExportManager {
 
   /// Per-asset progress has its own observable owner. Views track only the progress
   /// fields they read; the forwarders below preserve the manager's read surface.
+  let lastExport: LastExportHistory
+  @ObservationIgnored private var pendingReceipt: UUID?
   let progressState: ExportProgressState
 
   /// Forwarders to `progressState`. Read-only at the manager surface so callers that
@@ -519,6 +521,9 @@ final class ExportManager {
         self.preparationTail = nil
         self.reservations.finishScanning()
       }
+      if self.isCurrent(gen), !preparing, self.pendingJobs.isEmpty, !self.isRunning {
+        self.captureReceipt()
+      }
       if self.isPreparingExport != preparing { self.isPreparingExport = preparing }
       if self.isCurrent(gen) { self.progressState.queue.preparing = preparing }
       if self.isCurrent(gen) {
@@ -627,10 +632,12 @@ final class ExportManager {
     runActivity: (any ExportRunActivity)? = nil,
     exportMeasurements: ExportMeasurements? = nil,
     progressClock: (any AutoSyncClock)? = nil,
+    lastExport: LastExportHistory? = nil,
     destinationIO: any DestinationIOExecuting = DestinationIO(),
     userDefaults: UserDefaults
   ) {
     self.reservations = ExportReservations(clock: progressClock)
+    self.lastExport = lastExport ?? LastExportHistory()
     self.progressState = ExportProgressState(clock: progressClock)
     self.userDefaults = userDefaults
     self.runActivity = runActivity ?? SystemExportRunActivity()
@@ -865,6 +872,8 @@ final class ExportManager {
     in store: ExportRequest.Store, selectionOverride: ExportVersionSelection?
   ) -> ExportRequest {
     if !hasActiveExportWork && !queueCoordinator.isProcessing && pendingJobs.isEmpty {
+      // A synchronous idle observer can submit work before didDrainQueue.
+      captureReceipt()
       exportRequests.removeAll()
       clearQueueWarningMessage()
     }
@@ -875,6 +884,7 @@ final class ExportManager {
       destinationID: destinationID(for: store), root: exportDestination.selectedFolderURL,
       settings: ExportSettingsSnapshot(manager: self, selectionOverride: selectionOverride))
     exportRequests.append(request)
+    pendingReceipt = request.batchID
     clearEmptyRunMessage()
     // A previous scan can still own the batch with an empty queue.
     if !isPreparingExport && !isRunning && !queueCoordinator.isProcessing && pendingJobs.isEmpty {
@@ -1531,6 +1541,7 @@ final class ExportManager {
     progressState.queue = .init()
     progressState.notice = nil
     for request in exportRequests { request.interrupt() }
+    captureReceipt()
     #if DEBUG
       if controlSettlingWork != nil {
         var tasks = preparationTasks.values.map(\.task)
@@ -2620,11 +2631,18 @@ final class ExportManager {
     }
   }
 
+  private func captureReceipt() {
+    guard let pendingReceipt, exportRequests.first?.batchID == pendingReceipt else { return }
+    self.pendingReceipt = nil
+    lastExport.finish(exportRequests)
+  }
+
   /// Called by the coordinator's drain loop on the "queue empty after a job ran" edge.
   /// Manual feedback waits separately for preparation still building the queue.
   func didDrainQueue() {
     logger.info("Export queue drained")
     guard !isPreparingExport else { return }
+    captureReceipt()
     reservations.clear()
     finalizeActiveRun(result: .completed, cancelReason: nil)
     finishManualFeedbackIfReady(generation: generation)

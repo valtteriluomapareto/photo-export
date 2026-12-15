@@ -19,4 +19,5 @@ struct AutoSyncEnvironment {
   /// authorized and let runs scan a library they cannot see.
   let photosAuthorization: any AutoSyncPhotosAuthorizationProviding
   let userDefaults: UserDefaults
+  var lastExport: LastExportHistory?
 }

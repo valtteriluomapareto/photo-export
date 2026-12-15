@@ -679,6 +679,7 @@ final class AutoSyncManager: ObservableObject {
           startedAt: environment.clock.now()
         )
         self?.dispatch(.exportRunStarted(context, destinationId: destinationId))
+        environment.lastExport?.beginScope(run: context.runId, batch: fanOutID)
         let summary = await environment.exportRunner.runExport(context: context)
         // Check cancellation again after the await — the user may have
         // toggled off / switched destinations during the run.

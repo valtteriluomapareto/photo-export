@@ -64,7 +64,8 @@ final class AppCore {
       assetResourceWriter: composition.assetResourceWriter,
       mediaRenderer: composition.mediaRenderer,
       fileSystem: composition.fileSystem,
-      phAssetCacheControl: composition.phAssetCacheControl(plm), userDefaults: defaults)
+      phAssetCacheControl: composition.phAssetCacheControl(plm),
+      lastExport: LastExportHistory(root: composition.appStateRoot), userDefaults: defaults)
     #if DEBUG
       if composition.makeControlDestination != nil {
         em.controlSettlingWork = ControlSettlingWork()
@@ -164,7 +165,7 @@ final class AppCore {
       runSummaryStore: runSummaryStore,
       clock: clock,
       photosAuthorization: plm,
-      userDefaults: defaults)
+      userDefaults: defaults, lastExport: em.lastExport)
   }
 
   private static func makeDestinationManager(for composition: AppComposition)

@@ -60,6 +60,10 @@ struct AutoSyncRetryLifecycleTests {
       .init(activeContext: nil, isManualActive: true, isAutoSyncActive: false))
     builder.clock.advance(by: 25)
     ExportCommands.cancel(h.manager, autoSync: auto)
+    let stopped = try #require(await h.manager.lastExport.load("retry-A"))
+    #expect(stopped.stopped && stopped.unfinished == 1)
+    h.manager.progressState.notice = nil
+    #expect(await h.manager.lastExport.load("retry-A") == stopped)
     builder.exportRunner.subject.send(.idle)
     #expect(auto.isEnabled && builder.userDefaults.bool(forKey: AutoSyncManager.enabledDefaultsKey))
     #expect(h.manager.queueCount == 0 && !h.manager.isPaused)

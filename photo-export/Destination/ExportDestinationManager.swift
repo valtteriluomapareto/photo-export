@@ -140,6 +140,14 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   /// folder (`FolderSelectionDecision.newDestination`).
   private var persistedStableId: String?
 
+  /// The last verified destination may be offline. Never use this for writes,
+  /// live coverage or Finder. An unverified same-folder claim cannot borrow history.
+  var lastExportID: String? {
+    guard !isValidating, !needsHistoryCheck else { return nil }
+    if let destinationId { return destinationId }
+    return selectedFolderURL != nil || status == .permissionRequired ? persistedStableId : nil
+  }
+
   /// Computes the destination fingerprint for a URL. Injectable so the network-share remount
   /// repro is a pure unit test — feed a drifted low-confidence fingerprint for the same folder
   /// and assert the stable id holds. Defaults to the live `URLResourceValues`-backed derivation.

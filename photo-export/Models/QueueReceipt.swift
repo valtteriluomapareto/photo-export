@@ -2,7 +2,7 @@ import Foundation
 
 /// A snapshot of one batch. Never infer successful writes from the coordinator's job count.
 struct QueueReceipt: Equatable, Identifiable {
-  enum State: String {
+  enum State: String, Codable, Sendable {
     case scanning = "Scanning"
     case exporting = "Exporting"
     case queued = "Queued"
@@ -17,7 +17,7 @@ struct QueueReceipt: Equatable, Identifiable {
     case covered = "Already exported"
   }
 
-  struct Group: Equatable, Identifiable {
+  struct Group: Equatable, Identifiable, Codable, Sendable {
     let id: UUID
     let title: String
     let settings: ExportSettingsSnapshot

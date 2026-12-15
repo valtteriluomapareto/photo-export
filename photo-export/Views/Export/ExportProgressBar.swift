@@ -68,10 +68,16 @@ struct ExportProgressBar: View {
       )
     ) {
       if let receipt = progressState.presentation.receipt, receipt.id == detailsID {
-        QueueDetails(
-          snapshot: progressState.presentation, receipt: receipt,
-          showIssues: issueAction(for: receipt)
-        )
+        Group {
+          if let report = terminalReport {
+            LastExportSummary(
+              result: report, manager: manager, showIssues: issueAction(for: receipt))
+          } else {
+            QueueDetails(
+              snapshot: progressState.presentation, receipt: receipt,
+              showIssues: issueAction(for: receipt))
+          }
+        }
         #if DEBUG
           .onAppear { counter?.record("details-open") }
           .onDisappear { counter?.record("details-closed") }
@@ -98,9 +104,18 @@ struct ExportProgressBar: View {
     }
   }
 
+  private var terminalReport: LastExport? {
+    guard let receipt = progressState.presentation.receipt, let id = receipt.destinationID,
+      let report = manager.lastExport.current(id), let group = receipt.groups.last,
+      report.groups.last?.id == group.id
+    else { return nil }
+    return report
+  }
+
   @ViewBuilder private var detailsButton: some View {
     if let receipt = progressState.presentation.receipt {
-      Button("Details") {
+      if let report = terminalReport { OpenHistoryFolder(result: report, manager: manager) }
+      Button(terminalReport == nil ? "Details" : "View Summary") {
         guard progressState.presentation.receipt?.id == receipt.id else { return }
         detailsID = receipt.id
       }.focused($detailsFocused)
