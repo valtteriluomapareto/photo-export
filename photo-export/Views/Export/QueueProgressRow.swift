@@ -194,8 +194,11 @@ struct QueueProgressRow: View {
         Text("Details")
         Image(systemName: "chevron.down").imageScale(.small).accessibilityHidden(true)
       }
+      .frame(minHeight: 30)
+      .contentShape(Rectangle())
     }
     .fixedSize()
+    .buttonStyle(.borderless)
     .accessibilityLabel("Details")
     .focused($detailsFocused)
   }

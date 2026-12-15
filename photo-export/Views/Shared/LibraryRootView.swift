@@ -100,7 +100,11 @@ struct LibraryRootView: View {
         },
         content: {
           contentArea
-            .safeAreaInset(edge: .top, spacing: 0) { DestinationStatusBanner() }
+            .safeAreaInset(edge: .top, spacing: 0) {
+              // A zero-width sizing probe can wrap the warning word by word, pushing it
+              // above the window. Measure it with the same minimum as the middle column.
+              DestinationStatusBanner().frame(minWidth: Self.contentMinWidth)
+            }
         },
         detail: {
           SelectedAssetDetailPane(selection: assetSelection, focusedSelection: focusedSelection)

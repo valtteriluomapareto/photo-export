@@ -199,4 +199,69 @@ struct LastExportTests {
     h.manager.cancelAndClear()
     #expect(await h.manager.lastExport.load("A") == stopped)
   }
+
+  @Test(arguments: [false, true])
+  func mixedQueueCanStopOrRetryOnlyItsFailedTimelineFiles(stop: Bool) async throws {
+    let h = await ExportManagerHarness(label: "MixedLastExport", destinationId: "A")
+    let manager = h.manager
+    defer {
+      manager.cancelAndClear()
+      h.store.drainSynchronously()
+      h.collectionStore.drainSynchronously()
+      h.dest.cleanup()
+      try? FileManager.default.removeItem(at: h.storeRoot)
+    }
+
+    let date = Calendar.current.date(from: DateComponents(year: 2024, month: 8, day: 12))
+    h.photoLib.assetsByYearMonth["2024-08"] = ["a", "b"].map {
+      TestAssetFactory.makeAsset(id: $0, creationDate: date)
+    }
+    h.photoLib.favoritesAssets = [TestAssetFactory.makeAsset(id: "favorite")]
+    for id in ["a", "b", "favorite"] {
+      h.photoLib.resourcesByAssetId[id] = [.init(type: .photo, originalFilename: "\(id).JPG")]
+    }
+    h.writer.writeHook = { url in
+      if url.path.contains("/2024/08/") { throw URLError(.notConnectedToInternet) }
+    }
+    manager.queueCoordinator.pause()
+    manager.startExportMonth(year: 2024, month: 8)
+    manager.startExportFavorites()
+    for task in manager.currentPreparationTasks { await task.value }
+    let prompt = try #require(ExportCommands.Stop(manager))
+    #expect(prompt.remaining(manager) == 3)
+    #expect(h.writer.writeCalls.isEmpty)
+    let scheduler = AutoSyncManager()
+    if stop {
+      prompt.confirm(manager, autoSync: scheduler)
+      let report = try #require(await manager.lastExport.load("A"))
+      #expect(report.stopped && report.unfinished == 3)
+      #expect(report.written == 0 && report.failed == 0)
+      #expect(h.writer.writeCalls.isEmpty)
+      return
+    }
+
+    manager.resume()
+    try #require(await eventually("Mixed export finishes") { !manager.hasActiveExportWork })
+    let report = try #require(await manager.lastExport.load("A"))
+    #expect(report.groups.map(\.admitted) == [2, 1])
+    #expect(report.written == 1 && report.failed == 2 && report.unfinished == 0)
+    #expect(h.writer.writeCalls.count == 3)
+    let attempts = report.groups.flatMap { $0.attempts ?? [] }
+    let targets = attempts.compactMap { $0.target(for: manager, destination: report.destination) }
+    try #require(targets.count == 2)
+    h.writer.writeHook = nil
+    manager.queueCoordinator.pause()
+    try #require(manager.retryFailures(targets))
+    prompt.confirm(manager, autoSync: scheduler)
+    for task in manager.currentPreparationTasks { await task.value }
+    #expect(manager.progressState.currentReceipt?.remaining == 2)
+    manager.resume()
+    try #require(await eventually("Selected failures finish") { !manager.hasActiveExportWork })
+    let retry = try #require(await manager.lastExport.load("A"))
+    #expect(retry.id != report.id && retry.failed == 0 && retry.written == 2)
+    #expect(h.writer.writeCalls.count == 5)
+    #expect(Set(h.writer.writeCalls.suffix(2).map(\.assetId)) == ["a", "b"])
+    #expect(attempts.allSatisfy { $0.target(for: manager, destination: "A") == nil })
+    #expect(await manager.lastExport.load("B") == nil)
+  }
 }

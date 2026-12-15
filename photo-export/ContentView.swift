@@ -180,9 +180,10 @@ struct YearRow: View {
     HStack(spacing: 8) {
       Text(verbatim: String(year))
       Spacer()
-      CoverageBadge(group, title: String(year), manager: exportManager, isYear: true)
+      CoverageBadge(group, title: String(year), manager: exportManager, row: .year)
     }
     .contentShape(Rectangle())
+    .accessibilityElement(children: .combine)
     .accessibilityIdentifier("timeline-year:\(year)")
   }
 }

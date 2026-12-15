@@ -211,6 +211,8 @@ import Testing
             caption("2026, 1 of 2 photos exported", row: "timeline-year:2026", in: f)
               && caption("2025, 1 of 2 photos exported", row: "timeline-year:2025", in: f)
           })
+        let labels = NativeViewAccess.texts(identifiedBy: "timeline-year:2026", in: f.window)
+        #expect(labels.contains("2026, 1 of 2 photos exported"))
         for task in f.counter.tasks { _ = await finished(task) }
         f.service.cachedCountOverride = { scope, adjusted in
           if scope == .timeline(year: 2026, month: 9) {
@@ -336,6 +338,8 @@ import Testing
             caption("September 2026, 2 of 2 photos exported", row: "timeline-month:2026-9", in: f)
               && caption("2026, 2 of 2 photos exported", row: "timeline-year:2026", in: f)
           })
+        let complete = NativeViewAccess.texts(identifiedBy: "timeline-year:2026", in: f.window)
+        #expect(complete.contains("2026, 2 of 2 photos exported"))
         f.service.cachedCountOverride = { scope, adjusted in
           if scope == .timeline(year: 2026, month: 9), adjusted {
             throw CocoaError(.fileReadUnknown)
@@ -354,7 +358,7 @@ import Testing
               "Export status unavailable for September 2026, 2 photos",
               row: "timeline-month:2026-9", in: f)
             && caption(
-              "Export status unavailable for 2026, 2 photos", row: "timeline-year:2026", in: f)
+              "2026, Export status unavailable, 2 photos", row: "timeline-year:2026", in: f)
             && !caption("2026, 2 of 2 photos exported", row: "timeline-year:2026", in: f)
             && caption("2025, 1 of 2 photos exported", row: "timeline-year:2025", in: f)
         }
@@ -455,6 +459,8 @@ import Testing
               caption(
                 "Exporting September 2026, \(3 - step) queued", row: "timeline-month:2026-9", in: f)
             })
+          let active = NativeViewAccess.texts(identifiedBy: "timeline-year:2026", in: f.window)
+          #expect(active.contains("2026, Exporting, \(3 - step) queued"))
           f.store.flushPendingNotifications()
           try await f.barrier()
           #expect(f.counter.count(for: "timeline-month-body:2026-8") - before == 0)
@@ -480,9 +486,9 @@ import Testing
     }
 
     @Test
-    func cancellationFromMonthPublicationCannotDispatchOrRestoreTheOldJob() async throws {
+    func cancellationFromMonthPublicationCannotDispatchOrRestoreTheOldJob() async {
       let f = await Fixture()
-      try await withCleanup {
+      await withCleanup {
         let date = Calendar.current.date(from: DateComponents(year: 2026, month: 9, day: 15))!
         f.service.assetsByYearMonth["2026-9"] = [
           TestAssetFactory.makeAsset(id: "cancelled-before-dispatch", creationDate: date)

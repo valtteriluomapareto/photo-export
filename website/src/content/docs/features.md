@@ -55,6 +55,7 @@ Photo Export can keep an external drive (or any folder) automatically in sync wi
 - Automatic folder creation in `<year>/<month>/` for the timeline and `Collections/...` for albums and favorites
 - Albums under folders preserve their hierarchy on disk (e.g. `Collections/Albums/Trips/Iceland/`)
 - Handles both images and videos, including edits made in Photos
+- VoiceOver announces the current group, progress milestones, pauses and results. Focus the destination menu to hear the full backup path.
 - The bottom bar shows processed items across the whole queue. **Details** shows the current file, download or render activity and remaining count. A photo or video counts once per location, even when it produces several files. Processed items include failures.
 - **Details** lists requests in order with their original settings and destination. It separates newly exported items, files already present, previously recorded exports, failures and unfinished work. A partially saved item counts as one failure. Where two requests share work, the first owns it.
 - A stopped scan can leave more items undiscovered. The unfinished count covers only jobs already found. A successful result stays visible while you read its details.

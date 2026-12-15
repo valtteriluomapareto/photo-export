@@ -94,15 +94,15 @@ import Testing
         await destination.revalidateAndWait()
       }
 
-      func show() {
+      func show(size: CGSize = CGSize(width: 1200, height: 800)) {
         let hosted = NSHostingView(
           rootView: self.hosted.environment(
             LibraryRootView(screenshotSurfaceKey: nil, timelineHistoryState: .ready).frame(
-              width: 1200, height: 800)
+              width: size.width, height: size.height)
           )
           .environment(\.accessibilityEnabled, true).defaultAppStorage(defaults))
         let owned = HostedViewHarness.makeWindow(
-          contentRect: NSRect(x: -10000, y: -10000, width: 1200, height: 800),
+          contentRect: NSRect(x: -10000, y: -10000, width: size.width, height: size.height),
           styleMask: [.titled, .closable])
         owned.contentView = hosted
         window = owned
@@ -189,18 +189,38 @@ import Testing
     func rootBannerSurvivesOldProgressRegardlessOfAutoExport(problem: Problem, enabled: Bool)
       async throws
     {
+      for size in [CGSize(width: 1200, height: 800), LibraryRootView.minimumWindowSize] {
+        try await checkWarning(problem, enabled: enabled, size: size)
+      }
+    }
+
+    private func checkWarning(_ problem: Problem, enabled: Bool, size: CGSize) async throws {
       let f = try await Fixture()
       defer { f.close() }
       f.autoSync.setEnabled(enabled)
       f.manager.progressState.totalJobsEnqueued = 3
-      f.manager.progressState.totalJobsCompleted = 3
+      f.manager.progressState.totalJobsCompleted = size == LibraryRootView.minimumWindowSize ? 1 : 3
       try await f.setProblem(problem)
-      f.show()
+      f.show(size: size)
       let expected = problem == .unreachable ? reconnect : permission
       let rendered = await observe { !bannerElements(in: f).isEmpty }
       try #require(rendered, "The actual main-window warning must render")
       #expect(bannerShows(expected, in: f))
+      let window = try #require(f.window)
+      let view = try #require(window.contentView)
+      view.layoutSubtreeIfNeeded()
+      let visible = window.convertToScreen(view.convert(view.bounds, to: nil))
+      let warning = try #require(
+        bannerElements(in: f).first { $0.accessibilityRole?() == .staticText })
+      let frame = try #require(warning.accessibilityFrame?())
+      #expect(visible.contains(frame), "Warning \(frame) should fit within \(visible)")
       #expect(bannerOffersFolder(in: f) == (problem == .permission))
+      if problem == .permission {
+        let button = try #require(NativeViewAccess.button("Choose Folder…", in: window))
+        let buttonFrame = try #require(button.accessibilityFrame?())
+        #expect(visible.contains(buttonFrame))
+        #expect(button.isAccessibilityEnabled?() == true)
+      }
       #expect(f.autoSync.isEnabled == enabled)
       if problem == .unreachable {
         try FileManager.default.createDirectory(at: f.folder, withIntermediateDirectories: true)

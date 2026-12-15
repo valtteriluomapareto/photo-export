@@ -15,14 +15,19 @@ struct ExportProgressBar: View {
   @Environment(\.openSettings) private var openSettings
   @AppStorage(SettingsTab.storageKey) private var selectedSettingsTab: SettingsTab = .autoExport
   private let successDelay: @Sendable () async throws -> Void
+  private let announce: @MainActor (String) -> Void
   private let settingsOpener: (@MainActor () -> Void)?
 
   init(
     successDelay: @escaping @Sendable () async throws -> Void = {
       try await Task.sleep(for: .seconds(5))
     },
+    announce: @escaping @MainActor (String) -> Void = {
+      AccessibilityNotification.Announcement($0).post()
+    },
     settingsOpener: (@MainActor () -> Void)? = nil
   ) {
+    self.announce = announce
     self.successDelay = successDelay
     self.settingsOpener = settingsOpener
   }
@@ -50,9 +55,9 @@ struct ExportProgressBar: View {
           Label(notice.message, systemImage: "stop.circle")
           Spacer()
           detailsButton
-          Button("Dismiss", systemImage: "xmark") {
+          dismissButton {
             if progressState.notice?.id == notice.id { progressState.notice = nil }
-          }.labelStyle(.iconOnly)
+          }
         }
         .padding(12)
         .background(.bar)
@@ -83,6 +88,12 @@ struct ExportProgressBar: View {
           .onDisappear { counter?.record("details-closed") }
         #endif
       }
+    }
+    .onChange(of: progressState.presentation) { _, snapshot in
+      guard snapshot == progressState.presentation,
+        let message = progressState.announcements.next(snapshot)
+      else { return }
+      announce(message)
     }
     .onChange(of: progressState.presentation.receipt?.id) { _, id in
       if detailsID != id { detailsID = nil }
@@ -115,10 +126,15 @@ struct ExportProgressBar: View {
   @ViewBuilder private var detailsButton: some View {
     if let receipt = progressState.presentation.receipt {
       if let report = terminalReport { OpenHistoryFolder(result: report, manager: manager) }
-      Button(terminalReport == nil ? "Details" : "View Summary") {
+      Button {
         guard progressState.presentation.receipt?.id == receipt.id else { return }
         detailsID = receipt.id
-      }.focused($detailsFocused)
+      } label: {
+        Text(terminalReport == nil ? "Details" : "View Summary")
+          .frame(minHeight: 30).contentShape(Rectangle())
+      }
+      .buttonStyle(.borderless)
+      .focused($detailsFocused)
     }
   }
 
@@ -130,6 +146,15 @@ struct ExportProgressBar: View {
       selectedSettingsTab = .exportIssues
       if let settingsOpener { settingsOpener() } else { openSettings() }
     }
+  }
+
+  private func dismissButton(_ action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Label("Dismiss", systemImage: "xmark").labelStyle(.iconOnly)
+        .frame(width: 30, height: 30).contentShape(Rectangle())
+    }
+    .buttonStyle(.borderless)
+    .help("Dismiss export summary")
   }
 
   private func terminalSummary(_ summary: ManualExportSummary) -> some View {
@@ -152,9 +177,7 @@ struct ExportProgressBar: View {
             if progressState.canShowIssues(for: summary.id) { showIssues() }
           }
         }
-        Button("Dismiss", systemImage: "xmark", action: dismiss)
-          .labelStyle(.iconOnly)
-          .help("Dismiss export summary")
+        dismissButton(dismiss)
       }
       if let message = summary.failureMessage {
         Text(message).foregroundStyle(.secondary)

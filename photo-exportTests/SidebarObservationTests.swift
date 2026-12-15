@@ -85,7 +85,9 @@ import Testing
       let counter = BodyInvalidationCounter()
       let window: NSWindow
 
-      init(includeAlbum: Bool = false, staticCollections: Bool = false) async {
+      init(includeAlbum: Bool = false, folderName: String? = nil, staticCollections: Bool = false)
+        async
+      {
         defaults = TestScratch.defaults(suiteName: suite)
         let date = Calendar.current.date(from: DateComponents(year: 2026, month: 9, day: 15))!
         let assets = ["first", "second"].map {
@@ -100,6 +102,13 @@ import Testing
               id: "album:family", localIdentifier: "family", title: "Family", kind: .album,
               pathComponents: [], children: [])
           ]
+          if let folderName {
+            service.collectionTree = [
+              PhotoCollectionDescriptor(
+                id: "folder:trips", localIdentifier: "trips", title: folderName, kind: .folder,
+                pathComponents: [], children: service.collectionTree)
+            ]
+          }
           service.assetsByAlbumLocalId["family"] = assets
         }
         let cache = service.collectionCountCache
@@ -177,6 +186,32 @@ import Testing
         destination.cleanup()
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: root)
+      }
+    }
+
+    @Test(.timeLimit(.minutes(2)), arguments: ["Trips", ""])
+    func folderCoverageAnnouncesTitleOnce(_ name: String) async throws {
+      let f = await Fixture(includeAlbum: true, folderName: name)
+      try await withCleanup {
+        let placement = try ExportPlacementResolver().placement(
+          for: .album(collectionId: "family"), collections: f.service.collectionTree,
+          existingPlacements: [])
+        f.collections.upsertPlacement(placement)
+        f.collections.markVariantExported(
+          assetId: "first", placement: placement, variant: .original,
+          filename: "FIRST.JPG", exportedAt: Date())
+        f.collections.flushPendingNotifications()
+        let row = "collection-row:folder:trips"
+        try #require(
+          await observe(in: f.window) {
+            NativeViewAccess.texts(identifiedBy: row, in: f.window)
+              .contains { $0.contains("1 of 2 photos exported") }
+          })
+        let labels = NativeViewAccess.texts(identifiedBy: row, in: f.window)
+        let title = name.isEmpty ? "Untitled folder" : name
+        #expect(labels.contains("\(title), 1 of 2 photos exported"))
+      } cleanup: {
+        await f.close()
       }
     }
 

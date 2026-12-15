@@ -18,14 +18,15 @@ struct CoverageView<Content: View>: View {
 struct CoverageBadge: View {
   let group: CoverageGroup
   let title: String
-  let isYear: Bool
+  enum Row { case year, folder, item }
+  let row: Row
   let queued: Int
   let active: Bool
 
-  init(_ group: CoverageGroup, title: String, manager: ExportManager, isYear: Bool = false) {
+  init(_ group: CoverageGroup, title: String, manager: ExportManager, row: Row = .item) {
     self.group = group
     self.title = title
-    self.isYear = isYear
+    self.row = row
     let states = group.placements.map {
       manager.queueCoordinator.monthState(placementId: $0.id).snapshot
     }
@@ -40,7 +41,7 @@ struct CoverageBadge: View {
         .monospacedDigit()
         .lineLimit(1)
         .fixedSize()
-        .help(description(result))
+        .help(description(result, includeTitle: true))
     }
   }
 
@@ -54,7 +55,7 @@ struct CoverageBadge: View {
     } else if let total = result.total {
       if result.complete {
         HStack(spacing: 3) {
-          Text(verbatim: isYear ? "Complete" : "\(total)")
+          Text(verbatim: row == .year ? "Complete" : "\(total)")
           Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(.green)
         }
         .accessibilityElement(children: .ignore)
@@ -75,16 +76,22 @@ struct CoverageBadge: View {
     }
   }
 
-  private func description(_ result: CoverageGroup.Result) -> String {
-    if active { return queued == 0 ? "Exporting \(title)" : "Exporting \(title), \(queued) queued" }
-    if queued > 0 { return "\(title), \(queued) queued" }
+  // DisclosureGroup combines the visible year or folder title with its badge.
+  // Standalone rows and pointer help still need the full scope.
+  private func description(_ result: CoverageGroup.Result, includeTitle: Bool = false) -> String {
+    let named = includeTitle || row == .item
+    let prefix = named ? "\(title), " : ""
+    if active {
+      let activity = named ? "Exporting \(title)" : "Exporting"
+      return queued == 0 ? activity : "\(activity), \(queued) queued"
+    }
+    if queued > 0 { return "\(prefix)\(queued) queued" }
     guard let total = result.total, let exported = result.exported else {
       let count = result.total.map { ", \($0) photos" } ?? ""
-      return result.unavailable
-        ? "Export status unavailable for \(title)\(count)"
-        : "Checking export status for \(title)\(count)"
+      let status = result.unavailable ? "Export status unavailable" : "Checking export status"
+      return named ? "\(status) for \(title)\(count)" : status + count
     }
     let photos = total == 1 ? "photo" : "photos"
-    return "\(title), \(exported) of \(total) \(photos) exported"
+    return "\(prefix)\(exported) of \(total) \(photos) exported"
   }
 }
