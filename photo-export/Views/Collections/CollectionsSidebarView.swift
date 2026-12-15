@@ -494,7 +494,8 @@ private struct FolderRow: View {
   private var countBadge: some View {
     CoverageBadge(
       counts.coverage(descriptor, store: collectionExportRecordStore, library: library),
-      title: descriptor.title, manager: exportManager)
+      title: descriptor.title.isEmpty ? "Untitled folder" : descriptor.title,
+      manager: exportManager, row: .folder)
   }
 
   private var tooltip: String {

@@ -49,6 +49,7 @@ import Testing
       var hosted: NSView?
       var settingsWindow: NSWindow?
       var selectedAtOpen: String?
+      var announcements: [String] = []
 
       init() async {
         defaults = TestScratch.defaults(suiteName: suite)
@@ -91,6 +92,7 @@ import Testing
         let hosted = NSHostingView(
           rootView: ExportProgressBar(
             successDelay: successDelay,
+            announce: { [weak self] in self?.announcements.append($0) },
             settingsOpener: { [weak self] in
               guard let self else { return }
               selectedAtOpen = defaults.string(forKey: SettingsTab.storageKey)
@@ -374,6 +376,136 @@ import Testing
       #expect(f.loginService.opened == 1)
     }
 
+    @Test func automaticCompletionAnnouncedOnceAndIdleChecksStayQuiet() async throws {
+      let f = await Fixture()
+      let other = await Fixture()
+      let h = await ExportManagerHarness(label: "AutoAnnouncements")
+      defer {
+        f.close()
+        other.close()
+        h.manager.cancelAndClear()
+        h.store.drainSynchronously()
+        h.collectionStore.drainSynchronously()
+        h.dest.cleanup()
+        try? FileManager.default.removeItem(at: h.storeRoot)
+      }
+      h.photoLib.favoritesAssets = [TestAssetFactory.makeAsset(id: "a")]
+      h.photoLib.resourcesByAssetId["a"] = [.init(type: .photo, originalFilename: "Secret.JPG")]
+      let p = h.manager.progressState
+      f.show(progress: p)
+      other.show(progress: p)
+      func render() async throws {
+        try await f.renderBarrier()
+        try await other.renderBarrier()
+      }
+      try await render()
+      for _ in 0..<2 {
+        let run = await h.manager.runExport(
+          context: .init(
+            source: .autoSync, visibility: .background, scope: .favoritesFull, selection: .edited))
+        #expect(run.result == .completed)
+        try await render()
+        let speech = f.announcements + other.announcements
+        #expect(speech.filter { $0 == "Auto Export complete" }.count == 1)
+        #expect(!speech.contains { $0.contains("Secret") })
+      }
+      h.manager.cancelAndClear()
+      try await render()
+      #expect(
+        (f.announcements + other.announcements).filter { $0 == "Auto Export complete" }.count == 1)
+    }
+
+    @Test func announcesMilestonesOnlyOnceAcrossWindows() async throws {
+      let f = await Fixture()
+      let other = await Fixture()
+      defer {
+        f.close()
+        other.close()
+      }
+      let clock = TestClock()
+      let p = ExportProgressState(clock: clock)
+      f.show(progress: p)
+      other.show(progress: p)
+      func render() async throws {
+        try await f.renderBarrier()
+        try await other.renderBarrier()
+      }
+      func speech() -> [String] { f.announcements + other.announcements }
+      try await render()
+      p.totalJobsEnqueued = 20
+      p.currentJobPlacement = .favorites()
+      p.currentAssetFilename = "private.jpg"
+      p.queue = .init(id: UUID(), writing: true)
+      try await render()
+      #expect(speech().count == 1)
+      #expect(speech().contains { $0.contains("Favorites") })
+      p.totalJobsCompleted = 5
+      p.currentAssetFilename = "other.jpg"
+      try await render()
+      #expect(speech().count == 1)
+      clock.advance(by: 0.2)
+      try await render()
+      #expect(speech().count == 2)
+      p.totalJobsEnqueued = 40
+      p.totalJobsCompleted = 10
+      clock.advance(by: 0.2)
+      try await render()
+      #expect(speech().count == 2)
+      p.queue.paused = true
+      try await render()
+      p.queue.writing = false
+      try await render()
+      #expect(speech().count == 4)
+      #expect(speech().contains { $0.contains("Queue paused") })
+      p.manualSummary = .init(completedCount: 10, failedCount: 1, failureMessage: "private.jpg")
+      try await render()
+      #expect(speech().filter { $0.contains("1 failed") }.count == 1)
+      #expect(!speech().contains { $0.contains(".jpg") })
+    }
+
+    @Test func destinationDecisionShowsTheEntireRebuildAction() async throws {
+      let f = await Fixture()
+      defer { f.close() }
+      let window = HostedViewHarness.makeWindow(
+        contentRect: NSRect(x: -10000, y: -10000, width: 640, height: 480), styleMask: [.borderless]
+      )
+      window.contentView = NSHostingView(
+        rootView:
+          DestinationRecordRecoveryView(
+            mode: .orphanedProgress, onRebuildComplete: {}, onUseAsIs: {}
+          )
+          .photoExportEnvironment(f.core)
+          .environment(\.accessibilityEnabled, true))
+      f.settingsWindow = window
+      window.orderFront(nil)
+      let title = "Rebuild Records from Destination"
+      try #require(await observe(in: window) { NativeViewAccess.button(title, in: window) != nil })
+      let button = try #require(NativeViewAccess.button(title, in: window))
+      let frame = try #require(button.accessibilityFrame?())
+      let label = (title as NSString).size(withAttributes: [
+        .font: NSFont.systemFont(ofSize: NSFont.systemFontSize)
+      ])
+      #expect(frame.width >= label.width)
+    }
+
+    @Test func terminalActionsHaveFullSizeTargets() async throws {
+      let f = await Fixture()
+      defer { f.close() }
+      f.seedFailure()
+      let p = f.manager.progressState
+      f.manager.lastExport.finish(p.requests)
+      p.manualSummary = .init(completedCount: 1, failedCount: 1, failureMessage: nil)
+      f.show()
+      let window = try #require(f.window)
+      try #require(
+        await observe(in: window) { NativeViewAccess.button("Dismiss", in: window) != nil })
+      for title in ["View Summary", "Dismiss"] {
+        let button = try #require(NativeViewAccess.button(title, in: window))
+        let frame = try #require(button.accessibilityFrame?())
+        #expect(frame.height >= 30, "\(title) height: \(frame.height)")
+      }
+    }
+
     @Test func openDetailsKeepsResultVisibleAcrossCompletion() async throws {
       let f = await Fixture()
       defer { f.close() }
@@ -390,6 +522,8 @@ import Testing
           NativeViewAccess.button("Details", in: window) != nil
         })
       let button = try #require(NativeViewAccess.button("Details", in: window))
+      let frame = try #require(button.accessibilityFrame?())
+      #expect(frame.height >= 30, "Details height: \(frame.height)")
       #expect(button.accessibilityPerformPress?() == true)
       try #require(await observe(in: window) { f.counter.count(for: "details-open") > 0 })
       let effects = ExportJobEffects()

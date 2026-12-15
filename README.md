@@ -43,6 +43,8 @@ A sidebar checkmark means the current photos meet your export settings in the hi
 
 Select a thumbnail to see which files were saved for that month or album, which are queued, and what still needs exporting. **Show in Finder** looks for saved copies under their recorded filenames.
 
+VoiceOver announces the current group, progress milestones, pauses and results. Focus the destination menu to hear the full backup path.
+
 **⌘E** runs the named toolbar action. Use **⌥⌘E** to export the current pane or selected folder tiles. **Stop Queue** keeps saved files and clears the whole queue. Stopping a manual export leaves Auto Export enabled if it was on. Stopping an automatic run asks you to turn it off.
 
 ## What gets saved

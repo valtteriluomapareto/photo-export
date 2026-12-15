@@ -61,6 +61,8 @@ final class ExportProgressState {
       paused: queue.paused && !queue.writing)
   }
 
+  // Shared by all windows. Reading an announcement must never invalidate a view.
+  @ObservationIgnored var announcements = QueueAnnouncements()
   private(set) var presentation = Presentation()
   var queue = Queue() {
     didSet { if queue != oldValue { changed(immediately: true) } }
