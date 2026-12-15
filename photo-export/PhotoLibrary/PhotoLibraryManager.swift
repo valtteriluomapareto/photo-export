@@ -391,6 +391,8 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
         contentRevision: thumbnailContentRevision(for: assetId)))
   }
 
+  var thumbnailSourceRevision: Int { libraryRevision }
+
   func thumbnailContentRevision(for assetId: String) -> Int {
     access(keyPath: \.nextThumbnailContentRevision)
     return max(globalThumbnailContentRevision, assetThumbnailContentRevisions[assetId] ?? 0)
@@ -1034,8 +1036,14 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
   @ObservationIgnored
   private var cachedCollectionTree: [PhotoCollectionDescriptor]?
 
+  private struct CollectionTreeChanged: LocalizedError {
+    var errorDescription: String? {
+      "The Photos library kept changing while albums were loading. Try again when syncing settles."
+    }
+  }
+
   nonisolated func loadCollectionTree() async throws -> [PhotoCollectionDescriptor] {
-    while true {
+    for _ in 0..<3 {
       try Task.checkCancellation()
       let (captured, cached) = await MainActor.run {
         (self.libraryRevision, self.cachedCollectionTree)
@@ -1058,8 +1066,11 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
         return true
       }
       if current { return tree }
-      // A live operation retries changed membership instead of returning an obsolete snapshot.
+      // Retry changed membership, but never let a busy library stall an export
+      // or turn a failed scan into an empty tree during import.
     }
+    try Task.checkCancellation()
+    throw CollectionTreeChanged()
   }
 
   /// Builds the tree in two passes. `PHCollection.fetchTopLevelUserCollections` returns

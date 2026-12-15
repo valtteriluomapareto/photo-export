@@ -12,7 +12,10 @@ import Testing
     enum Change: CaseIterable { case rename, ancestorRename, move, sharedRename }
 
     @Observable
-    final class RenderTick { var value = 0 }
+    final class RenderTick {
+      var value = 0
+      var nextFolder: String?
+    }
 
     @MainActor
     private struct Host: View {
@@ -45,7 +48,8 @@ import Testing
           }
           if let folderId, showsFolderPane {
             FolderContentView(
-              folderId: folderId, title: "Current folder", selection: $folderSelection,
+              folderId: tick.nextFolder ?? folderId, title: tick.nextFolder ?? "Current folder",
+              selection: $folderSelection,
               selectedAsset: $selectedAsset, photoLibraryService: service
             ).frame(width: 350)
           }
@@ -669,6 +673,39 @@ import Testing
   extension CollectionPlacementStatusTests {
     /// A Photos library change refreshes the folder in place: the multi-selection survives,
     /// and only a child that left the folder drops out of it.
+    @Test(.timeLimit(.minutes(2)))
+    func folderSwitchDropsOldSelectionBeforeLoading() async throws {
+      let f = try await Fixture(change: .ancestorRename)
+      defer { f.close() }
+      f.useLiveCounts()
+      f.show(sidebar: false)
+      let loaded = await observe(in: f.window) { folderSummary("0/2", in: f) }
+      try #require(loaded)
+      let window = try #require(f.window)
+      let selectAll = try #require(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, characters: "a",
+          charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0))
+      #expect(window.performKeyEquivalent(with: selectAll))
+      let selected = await observe(in: window) {
+        NativeViewAccess.containsText("2 selected · 2 albums · 0/2 exported", in: window)
+      }
+      try #require(selected)
+
+      let gate = AsyncCheckpoint()
+      f.service.inventoryCheckpoint = gate
+      f.library.invalidateCache()
+      f.tick.nextFolder = "Other folder"
+      f.library.libraryRefresh.flush()
+      let changed = await observe(in: window) {
+        NativeViewAccess.containsText("Other folder", in: window)
+      }
+      #expect(changed)
+      #expect(!NativeViewAccess.containsText("2 selected · 2 albums · 0/2 exported", in: window))
+      await gate.releaseAll()
+    }
+
     @Test(.timeLimit(.minutes(2)))
     func libraryChangeKeepsFolderSelectionAndPrunesRemovedChildren() async throws {
       let f = try await Fixture(change: .ancestorRename)

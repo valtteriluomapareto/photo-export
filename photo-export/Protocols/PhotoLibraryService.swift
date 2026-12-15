@@ -56,6 +56,8 @@ protocol PhotoLibraryService: AnyObject, Sendable {
 
   func resolveThumbnailAssets(ids: [String]) async -> [ThumbnailAsset]
   func preheatThumbnailAssets(start: [ThumbnailAsset], stop: [ThumbnailAsset]) async
+  /// Offscreen preheated handles may predate change tracking for their asset.
+  var thumbnailSourceRevision: Int { get }
   func thumbnailContentRevision(for assetId: String) -> Int
   func coverAssets(in scope: PhotoFetchScope, limit: Int) async throws -> [AssetDescriptor]
 
@@ -91,6 +93,7 @@ extension PhotoLibraryService {
     await thumbnailReader.preheat(start: start, stop: stop)
   }
 
+  var thumbnailSourceRevision: Int { 0 }
   func thumbnailContentRevision(for assetId: String) -> Int { 0 }
 
   func coverAssets(in scope: PhotoFetchScope, limit: Int) async throws -> [AssetDescriptor] {
