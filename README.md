@@ -37,6 +37,8 @@ Open the destination menu in the toolbar to check the full backup path and avail
 
 Choose **Last Export** from the destination menu to revisit the latest manual or automatic result for that backup, even when the drive is offline. The summary describes what happened during that export. Dismissing it leaves unresolved issues in **Export Issues**.
 
+Use **Retry** in **Settings → Export Issues** to retry just the failed file. You can also retry failed files from a photo or an export summary. This works with Auto Export off and keeps successful copies in place.
+
 A sidebar checkmark means the current photos meet your export settings in the history for this destination. **Pending** shows how many still need work. **Queued** shows how many are waiting to export. The app checks files on disk separately.
 
 Select a thumbnail to see which files were saved for that month or album, which are queued, and what still needs exporting. **Show in Finder** looks for saved copies under their recorded filenames.

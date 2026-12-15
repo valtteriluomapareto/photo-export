@@ -178,6 +178,7 @@ RULES = [
     ("photo-export/Views/Export/AutoSyncAwareExportButton.swift", ("autoexport",)),
     ("photo-export/Views/Export/DestinationMenu.swift", ("destination", "import")),
     ("photo-export/Views/Export/LastExportSummary.swift", ("destination", "autoexport", "cancel")),
+    ("photo-export/Export/RetryTarget.swift", PIPELINE + ("autoexport", "destination")),
     ("photo-export/Records/LastExportHistory.swift", PERSISTENCE),
     ("photo-export/Destination/DestinationMenuState.swift", ("destination", "import")),
     ("photo-export/Views/Export/DestinationStatusBanner.swift", ("destination",)),

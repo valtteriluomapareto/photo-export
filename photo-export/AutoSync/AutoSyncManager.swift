@@ -312,41 +312,30 @@ final class AutoSyncManager: ObservableObject {
     dispatch(.runNowRequested)
   }
 
-  /// User clicked Retry on a failure in the Issues tab. Clears the retry
-  /// entry (so it isn't filtered out at enqueue time) and then dispatches
-  /// `runNow` to start an immediate run that picks it up. Clearing the entry
-  /// explicitly overrides its previous backoff or hard blocker.
-  /// See docs/reference/auto-export-behavior.md#retry-and-failure-policy.
-  ///
-  /// The asset will appear in the next run's enqueue because the record
-  /// store still has it as `.failed` for that variant — `isExported`
-  /// returns false, and now the retry-eligibility check returns true.
-  func retryFailedVariant(
+  func entry(for issue: ExportIssue) -> RetryEntry? {
+    guard currentRetryDestinationId == issue.destinationId, let scope = issue.scopeKey,
+      let variant = issue.variant
+    else { return nil }
+    return currentRetryState.entry(scope: scope, assetId: issue.assetId, variant: variant)
+  }
+
+  /// A manual retry completed and its history is durable. Never start a scheduled
+  /// run or remove an entry replaced while the file was being committed.
+  func acknowledgeRetry(
     scope: AutoSyncRetryScopeKey, assetId: String, variant: ExportVariant,
-    expectedDestinationId: String? = nil, expectedEntry: RetryEntry? = nil
+    expectedDestinationId: String, expectedEntry: RetryEntry
   ) {
-    guard let destinationId = reducerState.destination.id,
-      expectedDestinationId == nil || expectedDestinationId == destinationId
+    guard let destinationId = reducerState.destination.id, destinationId == expectedDestinationId
     else { return }
-    // Mutate the in-memory snapshot, then persist. Avoids a disk-reload
-    // that could miss a concurrent mutation from the
-    // `.recordRetryFailures` effect handler — both paths now operate on
-    // `currentRetryState` so successive mutations compose correctly.
-    let snapshot = retrySnapshot(destinationId: destinationId)
-    guard snapshot.canSave else { return }
-    if let expectedEntry,
-      snapshot.state.entry(scope: scope, assetId: assetId, variant: variant) != expectedEntry
-    {
-      return
-    }
-    var retry = snapshot.state
-    retry.removeEntry(scope: scope, assetId: assetId, variant: variant)
-    guard saveRetrySnapshot(retry, destinationId: destinationId) else { return }
-    if currentRetryState != retry {
-      currentRetryState = retry
-    }
-    dispatch(.retryStateChanged(destinationId: destinationId, retryState: retry))
-    dispatch(.runNowRequested)
+    let snapshot = retrySnapshot(destinationId: destinationId, reload: true)
+    guard snapshot.canSave, currentRetryState == snapshot.state,
+      snapshot.state.entry(scope: scope, assetId: assetId, variant: variant) == expectedEntry
+    else { return }
+    var next = snapshot.state
+    next.removeEntry(scope: scope, assetId: assetId, variant: variant)
+    guard saveRetrySnapshot(next, destinationId: destinationId) else { return }
+    currentRetryState = next
+    dispatch(.retryStateChanged(destinationId: destinationId, retryState: next))
   }
 
   /// Install the hold before the queue emits idle, including the first half of a pause.

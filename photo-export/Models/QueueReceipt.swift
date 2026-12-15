@@ -31,6 +31,7 @@ struct QueueReceipt: Equatable, Identifiable {
     let unchanged: Int
     let history: Int
     let shared: Int
+    let attempts: [FailedAttempt]?
     let failed: Int
     let partial: Int
     let skipped: Int
@@ -51,6 +52,7 @@ struct QueueReceipt: Equatable, Identifiable {
       history = request.historyCount
       unchanged = request.alreadyCompleteCount - history
       shared = request.sharedCount
+      attempts = request.failedAttempts.isEmpty ? nil : request.failedAttempts
       failed = request.failedCount
       partial = request.partialFailureCount
       skipped = request.skippedCount

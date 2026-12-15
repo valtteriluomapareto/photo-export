@@ -31,6 +31,7 @@ final class ExportManager {
     let profile: ExportAssetProfile
     var outputs: Set<ExportVariant>
     var sharedOutputs: Set<ExportVariant> = []
+    var retry: RetryTarget?
     var settings: ExportSettingsSnapshot { request.settings }
     var selection: ExportVersionSelection { settings.selection }
     var livePhotosPaired: Bool { settings.livePhotosPaired }
@@ -72,6 +73,24 @@ final class ExportManager {
 
   /// Per-asset progress has its own observable owner. Views track only the progress
   /// fields they read; the forwarders below preserve the manager's read surface.
+  @ObservationIgnored weak var retryScheduler: AutoSyncManager?
+  enum RetryFeedback: String {
+    case changed =
+      "The issue, export settings or destination changed. Check Export Issues before retrying."
+    case running = "Retrying selected files…"
+    case stopped = "Retry stopped. Check Export Issues for remaining files."
+    case skipped =
+      "Retry skipped. The file or album changed, is unavailable or no longer needs this export. Check Export Issues."
+    case complete = "Retry complete."
+    case failed = "Retry didn’t finish. Check Export Issues."
+  }
+  private var retryDestination: String?
+  private(set) var retryFeedback: RetryFeedback?
+
+  func retryFeedback(for destination: String?) -> RetryFeedback? {
+    guard let destination, destination == retryDestination else { return nil }
+    return retryFeedback
+  }
   let lastExport: LastExportHistory
   @ObservationIgnored private var pendingReceipt: UUID?
   let progressState: ExportProgressState
@@ -874,6 +893,7 @@ final class ExportManager {
     if !hasActiveExportWork && !queueCoordinator.isProcessing && pendingJobs.isEmpty {
       // A synchronous idle observer can submit work before didDrainQueue.
       captureReceipt()
+      if retryFeedback != .running { retryFeedback = nil }
       exportRequests.removeAll()
       clearQueueWarningMessage()
     }
@@ -891,6 +911,50 @@ final class ExportManager {
       resetProgressCounters()
     }
     return request
+  }
+
+  @discardableResult
+  func retryFailures(_ targets: [RetryTarget]) -> Bool {
+    retryDestination = targets.first?.issue.destinationId
+    guard !targets.isEmpty, !hasActiveExportWork, activeRunContext == nil,
+      targets.allSatisfy({ $0.isCurrent() })
+    else {
+      retryFeedback = .changed
+      return false
+    }
+    retryFeedback = .running
+    var seen: Set<ExportIssue.Key> = []
+    for target in targets where seen.insert(target.issue.id).inserted {
+      startSingleScopeExport(
+        in: target.store, scope: "retry",
+        title: "Retry · \(target.issue.scopeLabel) · \(target.issue.variantLabel)",
+        alreadyDoneMessage: "This file is already saved.",
+        failureMessage: "Couldn’t retry this file."
+      ) { manager, request in
+        request.retryIssue = target.issue
+        let asset = await manager.photoKitReader.readAsset(
+          id: target.issue.assetId, livePhotosPaired: request.settings.livePhotosPaired)
+        try manager.checkRequest(request)
+        guard let asset, target.isCurrent(), target.accepts(asset.descriptor) else {
+          manager.skipRetry()
+          request.admit(jobs: 0, alreadyComplete: 0, deferred: 1)
+          return .alreadyComplete
+        }
+        var job = ExportJob(
+          assetLocalIdentifier: target.issue.assetId, placement: target.placement,
+          request: request, asset: asset.descriptor)
+        job.outputs = [target.variant]
+        job.retry = target
+        manager.admit([job], request: request, scanned: 1, deferred: 0, previouslyShared: 0)
+        return .enqueued(1)
+      }
+    }
+    return true
+  }
+
+  private func skipRetry() {
+    retryFeedback = .skipped
+    noteManualPreparationFailure(RetryFeedback.skipped.rawValue)
   }
 
   func startExportMonth(year: Int, month: Int) {
@@ -1452,7 +1516,11 @@ final class ExportManager {
     progressState.beginSourceUpdates()
     defer { progressState.endSourceUpdates() }
     logger.info("Cancelling current export and clearing queue due to destination change")
-    if destinationChanged { importCoordinator.clearPreviousBackupMissing() }
+    if destinationChanged {
+      retryFeedback = nil
+      retryDestination = nil
+      importCoordinator.clearPreviousBackupMissing()
+    }
     teardownActiveWork()
     finalizeActiveRun(result: .cancelled, cancelReason: .userCancelled)
   }
@@ -1540,6 +1608,7 @@ final class ExportManager {
     progressState.nextRequestID = nil
     progressState.queue = .init()
     progressState.notice = nil
+    if retryFeedback == .running { retryFeedback = .stopped }
     for request in exportRequests { request.interrupt() }
     captureReceipt()
     #if DEBUG
@@ -1998,6 +2067,9 @@ final class ExportManager {
     let summary = manualSummary(failureMessage: feedback.failureMessage)
     manualRunFeedback = nil
     progressState.manualSummary = summary
+    if retryFeedback == .running {
+      retryFeedback = summary?.result == .completed ? .complete : .failed
+    }
   }
 
   /// Roll up the same placement outcomes used by request details. Pre-scan history
@@ -2043,7 +2115,7 @@ final class ExportManager {
     -> ExportFailureSignal?
   {
     var inFlight: (assetId: String, variant: ExportVariant)?
-    var intendedVariant: ExportVariant = .original
+    var intendedVariant: ExportVariant = job.retry?.variant ?? .original
     do {
       try throwIfCancelledOrStale(gen)
       let root = exportDestination.selectedFolderURL
@@ -2068,6 +2140,14 @@ final class ExportManager {
       guard exportDestination.selectedFolderURL == root,
         recordStoreRouter.destinationId(for: job.placement) == destinationId
       else { throw CancellationError() }
+      if let retry = job.retry {
+        guard let metadata, retry.accepts(metadata.descriptor),
+          await photoKitReader.contains(id: retry.issue.assetId, in: job.placement),
+          await retry.isCurrentAlbum()
+        else { throw RetryTarget.Stale() }
+        try throwIfCancelledOrStale(gen)
+        try retry.check()
+      }
       guard let metadata else {
         try throwIfCancelledOrStale(gen)
         effects.failures.insert(.original)
@@ -2091,9 +2171,13 @@ final class ExportManager {
       // PhotoKit when an asset is already exported elsewhere.
       let existingVariants = recordStoreRouter.variants(
         forAssetId: descriptor.id, placement: job.placement)
-      let missing = ExportCompletionPolicy.missingVariants(
+      var missing = ExportCompletionPolicy.missingVariants(
         required: required, variants: existingVariants
       ).subtracting(reservations.sharedFailures(for: job))
+      if let retry = job.retry {
+        guard missing.contains(retry.variant) else { throw RetryTarget.Stale() }
+        missing = [retry.variant]
+      }
       if missing.isEmpty {
         logger.debug(
           "All required variants already .done for id: \(descriptor.id, privacy: .public)")
@@ -2193,13 +2277,16 @@ final class ExportManager {
       // `.originalPairedVideo` (if present) at `<stem>_orig.mov`; otherwise both land at the
       // bare stem. The image-side `.edited` flag is sufficient: a Live Photo whose still side
       // is edited always has its motion side considered edited too.
-      let pairOriginalWithSuffix = required.contains(.edited)
+      let pinnedStem = try job.retry?.savedStem(in: existingVariants)
+      let pairOriginalWithSuffix = pinnedStem == nil && required.contains(.edited)
       // A stem chosen for the whole group skips names another asset's records hold, so no
       // member is later written at a name another record claims, or pushed alone onto
       // another stem.
 
-      var groupStem = ExportDestinationResolver.inheritedGroupStem(
-        from: existingRecord, descriptor: descriptor, resources: resources)
+      var groupStem =
+        pinnedStem
+        ?? ExportDestinationResolver.inheritedGroupStem(
+          from: existingRecord, descriptor: descriptor, resources: resources)
 
       // Pre-allocate a paired stem when we will write multiple files at the same stem in
       // this run with no inherited stem to anchor them. This guarantees every member of
@@ -2306,6 +2393,7 @@ final class ExportManager {
         attemptedVariant = true
         do {
           try throwIfCancelledOrStale(gen)
+          try job.retry?.check()
           let nextGroupStem = try await variantExporter.exportSingleVariant(
             variant: variant,
             descriptor: descriptor,
@@ -2327,13 +2415,14 @@ final class ExportManager {
           // Photos can cancel one resource while the task and destination are still
           // valid. Only an actual loss of ownership should interrupt the queue.
           try variantExporter.checkOwnership(destinationContext, placement: job.placement)
+          try job.retry?.check()
           logger.error(
             "Variant \(variant.rawValue, privacy: .public) failed for id: \(descriptor.id, privacy: .public) error: \(String(describing: error), privacy: .public)"
           )
           effects.failures.insert(variant)
           let failure = await recordVariantFailed(
             assetId: descriptor.id, placement: job.placement, variant: variant,
-            error: error, at: Date())
+            error: error, at: Date(), retry: job.retry)
           inFlight = nil
           if failure.category.stopsCurrentExportRun { return failure }
         }
@@ -2353,14 +2442,19 @@ final class ExportManager {
       // re-queueing the asset every run.
       let currentVariantsForFallback = recordStoreRouter.variants(
         forAssetId: descriptor.id, placement: job.placement)
-      if ExportCompletionPolicy.shouldRunEditedFallback(
-        variants: currentVariantsForFallback, required: required)
+      if job.retry == nil,
+        ExportCompletionPolicy.shouldRunEditedFallback(
+          variants: currentVariantsForFallback, required: required)
       {
         return await runEditedFallbackOriginal(
           descriptor: descriptor, resources: resources, destDir: destDir,
           relPath: relPath, job: job, generation: gen, inFlight: &inFlight,
           subfolder: subfolder, effects: effects, context: destinationContext)
       }
+    } catch is RetryTarget.Stale {
+      guard isCurrent(gen) else { return nil }
+      effects.deferred = true
+      skipRetry()
     } catch is CancellationError {
       effects.cancelled = true
       logger.info(
@@ -2379,11 +2473,16 @@ final class ExportManager {
       // Prefer the actual in-flight variant. Directory/access failures can precede
       // byte production; attribute those to the intended required variant rather
       // than inventing original history for an edited-only job.
+      if let retry = job.retry, !retry.isCurrent() {
+        effects.deferred = true
+        skipRetry()
+        return nil
+      }
       let failedVariant = inFlight?.variant ?? intendedVariant
       effects.failures.insert(failedVariant)
       let failure = await recordVariantFailed(
         assetId: job.assetLocalIdentifier, placement: job.placement, variant: failedVariant,
-        error: error, at: Date())
+        error: error, at: Date(), retry: job.retry)
       if failure.category.stopsCurrentExportRun { return failure }
     }
     return nil
@@ -2563,7 +2662,21 @@ final class ExportManager {
         return
       }
       request.captureFailures(effects, asset: job.assetLocalIdentifier, placement: job.placement)
+      if !effects.failures.isEmpty {
+        let variants = recordStoreRouter.variants(
+          forAssetId: job.assetLocalIdentifier, placement: job.placement)
+        for variant in effects.failures {
+          if let record = variants[variant], record.status == .failed {
+            request.failedAttempts.append(
+              FailedAttempt(
+                assetID: job.assetLocalIdentifier, placement: job.placement,
+                variant: variant, record: record))
+          }
+        }
+      }
       request.settle(effects)
+      if effects.failures.isEmpty && !effects.deferred { job.retry?.acknowledge() }
+      guard ownsRequest(request) else { return }
       reservations.settle(
         job, failures: effects.failures,
         through: isPreparingExport ? exportRequests.last?.submission : nil)
@@ -2721,12 +2834,24 @@ final class ExportManager {
   func isRetryVariantDone(scope: AutoSyncRetryScopeKey, assetId: String, variant: ExportVariant)
     -> Bool
   {
-    recordStoreRouter.isRetryVariantDone(scope: scope, assetId: assetId, variant: variant)
+    // Targeted requests acknowledge the specific entry after flush. Manual-idle
+    // pruning must not clear an unrelated or newer attempt on their behalf.
+    if exportRequests.allSatisfy({ $0.retryIssue != nil }) && !exportRequests.isEmpty {
+      return false
+    }
+    if exportRequests.contains(where: { request in
+      guard let target = request.retryIssue else { return false }
+      return target.scopeKey == scope && target.assetId == assetId && target.variant == variant
+    }) {
+      return false
+    }
+    return recordStoreRouter.isRetryVariantDone(scope: scope, assetId: assetId, variant: variant)
   }
 
   private func recordVariantFailed(
     assetId: String, placement: ExportPlacement, variant: ExportVariant,
-    failure: ExportFailureSignal, reason: ExportVariantReason? = nil, at date: Date
+    failure: ExportFailureSignal, reason: ExportVariantReason? = nil, at date: Date,
+    retry: RetryTarget? = nil
   ) async {
     let owner = generation
     guard isCurrent(owner), !Task.isCancelled else { return }
@@ -2744,6 +2869,7 @@ final class ExportManager {
     do {
       try await recordStoreRouter.withMutationAdmission(placement: placement) {
         try throwIfCancelledOrStale(owner)
+        try retry?.check()
         recordStoreRouter.markVariantFailed(
           assetId: assetId, placement: placement, variant: variant,
           error: failure.localizedDescription, reason: reason, at: date)
@@ -2757,12 +2883,13 @@ final class ExportManager {
   @discardableResult
   private func recordVariantFailed(
     assetId: String, placement: ExportPlacement, variant: ExportVariant,
-    error: Error, at date: Date
+    error: Error, at date: Date, retry: RetryTarget? = nil
   ) async -> ExportFailureSignal {
     let failure = AutoSyncFailureCategory.classify(error)
     await recordVariantFailed(
       assetId: assetId, placement: placement, variant: variant, failure: failure,
-      reason: error is EditedResourceUnavailableError ? .editedResourceUnavailable : nil, at: date)
+      reason: error is EditedResourceUnavailableError ? .editedResourceUnavailable : nil, at: date,
+      retry: retry)
     return failure
   }
 
@@ -2778,14 +2905,14 @@ final class ExportManager {
   func recordVariantFailed(
     assetId: String, placement: ExportPlacement, variant: ExportVariant,
     sentinelMessage: String, reason: ExportVariantReason?, category: AutoSyncFailureCategory,
-    at date: Date
+    at date: Date, retry: RetryTarget? = nil
   ) async {
     await recordVariantFailed(
       assetId: assetId, placement: placement, variant: variant,
       failure: AutoSyncFailureCategory.sentinel(
         category: category, signature: reason?.legacySignature ?? sentinelMessage,
         message: sentinelMessage),
-      reason: reason, at: date)
+      reason: reason, at: date, retry: retry)
   }
 
   // VariantExporter records in-progress state through the router and acknowledges

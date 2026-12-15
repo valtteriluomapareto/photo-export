@@ -38,7 +38,7 @@ struct AssetDetailStatusRow: Equatable {
         return make(record, label: label)
       }
       guard status.required.contains(variant) else { return nil }
-      if status.activity.writing == variant && record?.status != .failed {
+      if status.activity.writing == variant {
         return Self(text: "\(label): Exporting", color: .primary)
       }
       if status.activity.queued.contains(variant)
