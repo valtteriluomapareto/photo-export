@@ -223,7 +223,8 @@ The shared-album pane shows an in-app banner with the same warning so the choice
 - Works with local folders, external drives, or mounted network volumes
 - Selection persists across app launches via security-scoped bookmarks
 - Re-selecting the same folder keeps an active export and its history running; choosing a different folder cancels the old run
-- Drive status indicator in the toolbar (connected/disconnected)
+- The toolbar destination menu shows the selected volume, full path and available space when macOS reports it. Unknown space does not mean the drive is full.
+- Choose **Open Backup Folder** to browse the destination or reveal a saved month, Favorites or an album in Finder. Browsing never creates a folder. **Choose Export Folder…** changes the destination. **Import Existing Backup…** uses the same checks as the File menu.
 - Destination problems stay visible in the main window and disable export controls whether Auto Export is on or off. Reconnect an unavailable drive or share, or restore access with **Choose Folder**
 
 ## Tracking and resume

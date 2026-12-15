@@ -97,6 +97,7 @@ struct PhotoExportApp: App {
         destinationManager: exportDestinationManager, recordStore: core.exportRecordStore
       )
       .recordStoreAlertHost()
+      .environment(\.destinationConflict, lifecycleCoordinator.migrationConflict != nil)
       .photoExportEnvironment(core)
       // Store screenshots are a light set whatever the Mac's appearance.
       .preferredColorScheme(core.composition.isScreenshotMode ? .light : nil)
@@ -219,6 +220,19 @@ private struct AboutCommand: View {
 
 struct ImportBackupAction {
   let callAsFunction: () -> Void
+
+  @MainActor static func available(
+    drive: ExportDestinationManager, manager: ExportManager,
+    allowed: @escaping () -> Bool, present: @escaping () -> Void
+  ) -> Self? {
+    let token = DestinationMenuToken(drive)
+    guard allowed(), token.canImport(drive, manager) else { return nil }
+    return Self {
+      guard allowed(), token.canImport(drive, manager) else { return }
+      present()
+      manager.startImport()
+    }
+  }
 }
 
 struct ImportBackupActionKey: FocusedValueKey {
@@ -236,11 +250,16 @@ private struct ImportBackupCommand: View {
   @FocusedValue(\.importBackupAction) private var importAction
 
   var body: some View {
-    Button("Import Existing Backup\u{2026}") {
-      importAction?.callAsFunction()
-    }
-    .keyboardShortcut("i", modifiers: [.command, .shift])
-    .disabled(importAction == nil)
+    ImportBackupButton(action: importAction)
+      .keyboardShortcut("i", modifiers: [.command, .shift])
+  }
+}
+
+struct ImportBackupButton: View {
+  let action: ImportBackupAction?
+  var body: some View {
+    Button("Import Existing Backup…") { action?.callAsFunction() }
+      .disabled(action == nil)
   }
 }
 

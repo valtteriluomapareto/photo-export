@@ -185,6 +185,12 @@ final class CollectionExportRecordStore {
   private typealias HeldLanding = (context: FinalCommitContext<Snapshot, LogOp>, replay: () -> Void)
   @ObservationIgnored private var commitsLandedWhileLoading: [String: [HeldLanding]] = [:]
   @ObservationIgnored private var configuredDestinationId: String?
+  /// Menu readiness follows configuration changes, independent of individual file writes.
+  func isConfigured(for id: String?) -> Bool {
+    _ = state
+    return id != nil && configuredDestinationId == id
+  }
+
   var destinationId: String? {
     trackRecords()
     return configuredDestinationId

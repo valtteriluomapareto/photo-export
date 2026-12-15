@@ -176,6 +176,8 @@ RULES = [
     ("photo-export/Views/Settings/AutoExportRecoveryPrompt.swift", ("autoexport",)),
     ("photo-export/Views/Shared/AutoSync*.swift", ("autoexport",)),
     ("photo-export/Views/Export/AutoSyncAwareExportButton.swift", ("autoexport",)),
+    ("photo-export/Views/Export/DestinationMenu.swift", ("destination", "import")),
+    ("photo-export/Destination/DestinationMenuState.swift", ("destination", "import")),
     ("photo-export/Views/Export/DestinationStatusBanner.swift", ("destination",)),
     ("photo-export/Views/Export/ImportView.swift", ("import",)),
     ("photo-export/Views/Export/ImportPresentation.swift", ("import",)),
