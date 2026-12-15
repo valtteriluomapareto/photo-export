@@ -326,6 +326,11 @@ func bumpGeneration()
 
 **Rule**: every async task that mutates state captures `let gen = generation` *synchronously* before the first `await`, then uses `[weak self]` + `guard self.isCurrent(gen) else { return }` at every checkpoint. Throwing paths use `try throwIfCancelledOrStale(gen)`.
 
+Interactive starts use `ExportCommands.request`. Confirmation binds the original action to the
+automatic run UUID and destination. Stop binds to the queue batch UUID. Before manual teardown,
+`AutoSyncManager.holdAfterManualStop()` records a per-destination hold so synchronous idle
+publication cannot restart pending work. Stopping automatic work explicitly disables Auto Export.
+
 **Which methods bump generation** (and so cancel anything running under the old gen):
 
 - `cancelAndClear()` (on `ExportManager`, via `queueCoordinator.bumpGeneration()`)

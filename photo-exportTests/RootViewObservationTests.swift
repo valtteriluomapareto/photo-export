@@ -699,7 +699,7 @@ import Testing
           ])
         }
         #expect(
-          await observe(in: f.window) { exportControl(f)?.isAccessibilityEnabled?() == false })
+          await observe(in: f.window) { exportControl(f)?.isAccessibilityEnabled?() == true })
         try #require(
           await observe(in: f.window) {
             f.window.map { NativeViewAccess.button("Pause export", in: $0) != nil } == true

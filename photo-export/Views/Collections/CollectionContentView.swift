@@ -74,7 +74,7 @@ struct CollectionContentView: View, Equatable {
         assets: viewModel.assets, hasCompleteSnapshot: viewModel.hasCompleteSnapshot(for: scope),
         versionSelection: versionSelection, livePhotosPaired: livePhotosPaired,
         placement: placement, availability: exportAvailability,
-        title: exportButtonTitle, help: exportHelp, action: onExportCollection
+        scope: title, title: exportButtonTitle, help: exportHelp, action: onExportCollection
       ).equatable().id(selection)
 
       ScrollView {

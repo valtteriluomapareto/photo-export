@@ -86,7 +86,8 @@ struct MonthContentView: View, Equatable {
           for: .timeline(year: year, month: month)),
         versionSelection: versionSelection, livePhotosPaired: livePhotosPaired,
         placement: .timeline(year: year, month: month), availability: availability,
-        title: "Export Month", help: exportHelp, action: onExportMonth
+        scope: "\(MonthFormatting.name(for: month)) \(String(year))", title: "Export Month",
+        help: exportHelp, action: onExportMonth
       ).equatable()
 
       // Grid of thumbnails

@@ -114,10 +114,12 @@ struct ExportToolbarView: ToolbarContent {
 
   // MARK: - Primary Actions
 
-  @State private var isShowingSupersedeConfirm = false
+  @State private var prompt: ExportCommands.Takeover?
 
   private var primaryActions: some View {
     let presentation = self.presentation
+    let reason = ExportCommands.unavailableReason(
+      exportManager, store: section == .timeline ? .timeline : .collection)
     #if DEBUG
       // swiftlint:disable:next redundant_discardable_let
       let _ = bodyCounter?.record("export-toolbar-actions")
@@ -128,41 +130,23 @@ struct ExportToolbarView: ToolbarContent {
     // All button; 12pt gives them room to read as separate controls.
     return HStack(alignment: .center, spacing: 12) {
       Button(presentation.label) {
-        handlePrimaryAction()
+        let target = presentation.action
+        prompt = ExportCommands.request(
+          exportManager, store: section == .timeline ? .timeline : .collection,
+          label: presentation.label
+        ) {
+          startManualExport(target)
+        }
       }
       .buttonStyle(.borderedProminent)
       .controlSize(.large)
       .tint(.accentColor)
       .keyboardShortcut("e", modifiers: .command)
       .accessibilityIdentifier("manual-export-primary")
-      .disabled(!presentation.isEnabled)
-      .help(presentation.help)
-      .confirmationDialog(
-        "Auto Export is running",
-        isPresented: $isShowingSupersedeConfirm,
-        titleVisibility: .visible
-      ) {
-        Button("Run \(presentation.label) Now", role: .destructive) {
-          ExportCommands.startManual(exportManager, confirm: true, perform: startManualExport)
-        }
-        Button("Cancel", role: .cancel) {}
-      } message: {
-        Text(
-          "Auto Export is currently running. Cancel it and run your manual export instead? Any in-progress file finishes; any remaining queued items stay pending and Auto Export will resume once your manual run completes."
-        )
-      }
+      .disabled(!presentation.isEnabled || reason != nil)
+      .help(presentation.availability.canStart ? reason ?? presentation.help : presentation.help)
+      .exportTakeover($prompt, manager: exportManager)
 
-      // Pause + Cancel are conditional: they exist only when there's an
-      // active or pausable export. The previous design used `.opacity(0)` to
-      // reserve toolbar space so the layout wouldn't shift when state changed,
-      // but the toolbar's "Icon and Text" customization mode renders an item's
-      // text caption regardless of opacity — so an invisible Pause icon was
-      // leaving a ghost "Pause" caption underneath Export All. Conditionally
-      // rendering avoids that at the cost of a small reflow when an export
-      // starts (pause/cancel slide in from Export All's right). The reflow is
-      // bounded to the trailing-edge primaryAction position and only happens
-      // on state transitions a user just triggered, so it reads as feedback
-      // rather than jitter.
       if exportManager.canTogglePause {
         Button {
           if exportManager.isPaused {
@@ -180,28 +164,7 @@ struct ExportToolbarView: ToolbarContent {
         .accessibilityLabel(exportManager.isPaused ? "Resume export" : "Pause export")
       }
 
-      if exportManager.hasActiveExportWork {
-        Button {
-          // Cancel ⇒ disable Auto Export. Without this, AutoSync's debounce
-          // re-fires within ~30s of a cancelled run (it sees dirty state
-          // surviving the cancel and re-schedules), so "Cancel" felt to the
-          // user like "pause for 30 seconds." Treating Cancel as "stop, and
-          // don't restart automatically" matches the button's plain-language
-          // meaning. The user can re-enable Auto Export from Settings.
-          ExportCommands.cancel(exportManager, autoSync: autoSyncManager)
-        } label: {
-          Label("Cancel", systemImage: "xmark.circle")
-        }
-        .help(
-          autoSyncManager.isEnabled
-            ? "Cancel and clear queue. Also turns Auto Export off."
-            : "Cancel and clear queue"
-        )
-        .accessibilityLabel(
-          autoSyncManager.isEnabled
-            ? "Cancel and clear queue. Also turns Auto Export off."
-            : "Cancel and clear queue")
-      }
+      if exportManager.hasActiveExportWork { QueueStopButton() }
     }
   }
 
@@ -217,14 +180,8 @@ struct ExportToolbarView: ToolbarContent {
       activeRunSource: exportManager.activeRunContext?.source)
   }
 
-  private func handlePrimaryAction() {
-    if !ExportCommands.startManual(exportManager, perform: startManualExport) {
-      isShowingSupersedeConfirm = true
-    }
-  }
-
-  private func startManualExport() {
-    switch presentation.action {
+  private func startManualExport(_ target: ManualToolbarAction) {
+    switch target {
     case .timelineAll:
       exportManager.startExportAll()
     case .timelineSelection(let buckets):

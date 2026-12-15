@@ -34,6 +34,90 @@ struct AutoSyncRetryLifecycleTests {
     manager.attach(to: builder.environment)
   }
 
+  @Test(arguments: [false, true])
+  func manualStopKeepsAutomaticWorkButSuppressesOldTriggers(relaunch: Bool) async throws {
+    let builder = FakeAutoSyncEnvironmentBuilder()
+    var auto = AutoSyncManager()
+    let h = await ExportManagerHarness(label: "ManualStop", destinationId: "retry-A")
+    defer {
+      h.manager.cancelAndClear()
+      h.dest.cleanup()
+      h.store.drainSynchronously()
+      h.collectionStore.drainSynchronously()
+      try? FileManager.default.removeItem(at: h.storeRoot)
+    }
+    let retry = retryState(at: builder.clock.now())
+    try builder.retryStore.save(retry, destinationId: "retry-A")
+    attach(auto, builder)
+    let before = builder.clock.now()
+    builder.photos.push(.init(insertedLocalIdentifiers: ["before"], observedAt: before))
+    let stale = builder.clock.scheduledCallbacks
+    h.manager.queueCoordinator.pause()
+    h.photoLib.favoritesAssets = [TestAssetFactory.makeAsset(id: "photo")]
+    h.manager.startExportFavorites()
+    for task in h.manager.currentPreparationTasks { await task.value }
+    builder.exportRunner.subject.send(
+      .init(activeContext: nil, isManualActive: true, isAutoSyncActive: false))
+    builder.clock.advance(by: 25)
+    ExportCommands.cancel(h.manager, autoSync: auto)
+    builder.exportRunner.subject.send(.idle)
+    #expect(auto.isEnabled && builder.userDefaults.bool(forKey: AutoSyncManager.enabledDefaultsKey))
+    #expect(h.manager.queueCount == 0 && !h.manager.isPaused)
+    if relaunch {
+      auto = AutoSyncManager()
+      auto.attach(to: builder.environment)
+    }
+    builder.destination.subject.send(destination("retry-B"))
+    builder.destination.subject.send(destination())
+    builder.photos.push(.init(insertedLocalIdentifiers: ["late"], observedAt: before))
+    builder.clock.advance(by: 240)
+    #expect(auto.state == .idle)
+    #expect(builder.exportRunner.receivedContexts.isEmpty)
+    #expect(
+      builder.dirtyStore.load(destinationId: "retry-A").scope(.timeline).pendingAssetIds == [
+        "before", "late",
+      ])
+    #expect(builder.retryStore.load(destinationId: "retry-A") == retry)
+    if relaunch {
+      auto.runNow()
+    } else {
+      builder.photos.push(.init(insertedLocalIdentifiers: ["new"], observedAt: builder.clock.now()))
+    }
+    for callback in stale { callback() }
+    #expect(auto.activeRunFanOutTask == nil)
+    builder.clock.advance(by: 30)
+    // An overdue retry can schedule its immediate run on the next timer turn.
+    builder.clock.advance(by: 0)
+    let run = try #require(auto.activeRunFanOutTask)
+    await run.value
+    #expect(builder.exportRunner.receivedContexts.count == 1)
+  }
+
+  @Test(arguments: [false, true])
+  func onlyNewWorkReleasesAStopWhileDestinationIsValidating(newWork: Bool) async throws {
+    let builder = FakeAutoSyncEnvironmentBuilder()
+    var auto = AutoSyncManager()
+    attach(auto, builder)
+    let before = builder.clock.now()
+    auto.holdAfterManualStop()
+    builder.destination.subject.send(.none)
+    auto = AutoSyncManager()
+    auto.attach(to: builder.environment)
+    builder.clock.advance(by: 10)
+    builder.photos.push(.init(insertedLocalIdentifiers: ["late"], observedAt: before))
+    builder.photos.push(.init(deletedLocalIdentifiers: ["gone"], observedAt: builder.clock.now()))
+    if newWork {
+      builder.photos.push(.init(insertedLocalIdentifiers: ["new"], observedAt: builder.clock.now()))
+    }
+    builder.destination.subject.send(destination())
+    builder.clock.advance(by: 120)
+    if newWork {
+      let run = try #require(auto.activeRunFanOutTask)
+      await run.value
+    }
+    #expect(builder.exportRunner.receivedContexts.count == (newWork ? 1 : 0))
+  }
+
   private func failureSummary(at date: Date, signature: String = "network") -> ExportRunSummary {
     let failure = ExportRunFailureDetail(
       assetId: "asset", placement: .timeline(year: 2026, month: 9),

@@ -9,6 +9,7 @@ struct AssetGridSummary: View, Equatable {
   let livePhotosPaired: Bool
   let placement: ExportPlacement?
   let availability: ManualExportAvailability
+  let scope: String
   let title: String
   let help: String
   let action: () -> Void
@@ -53,19 +54,22 @@ struct AssetGridSummary: View, Equatable {
           .font(.subheadline).foregroundStyle(.secondary)
       }
       Spacer()
-      AutoSyncAwareExportButton(button, action: action)
-        .buttonStyle(.bordered)
-        .accessibilityIdentifier(
-          placement?.kind == .timeline ? "month-export-primary" : "collection-export-primary"
-        )
-        .disabled(reason != nil)
-        .help(
-          reason
-            ?? (checking
-              ? "Add this selection after checking for overlapping items."
-              : appending ? "Add \(pending) pending items to the end of the queue." : help)
-        )
-        .accessibilityHint(reason ?? help)
+      AutoSyncAwareExportButton(
+        button, store: placement?.kind == .timeline ? .timeline : .collection,
+        scope: "\(scope) · \(pending) pending", action: action
+      )
+      .buttonStyle(.bordered)
+      .accessibilityIdentifier(
+        placement?.kind == .timeline ? "month-export-primary" : "collection-export-primary"
+      )
+      .disabled(reason != nil)
+      .help(
+        reason
+          ?? (checking
+            ? "Add this selection after checking for overlapping items."
+            : appending ? "Add \(pending) pending items to the end of the queue." : help)
+      )
+      .accessibilityHint(reason ?? help)
     }
   }
 
@@ -131,6 +135,6 @@ struct AssetGridSummary: View, Equatable {
       && lhs.versionSelection == rhs.versionSelection
       && lhs.livePhotosPaired == rhs.livePhotosPaired
       && lhs.placement == rhs.placement && lhs.availability == rhs.availability
-      && lhs.title == rhs.title && lhs.help == rhs.help
+      && lhs.scope == rhs.scope && lhs.title == rhs.title && lhs.help == rhs.help
   }
 }

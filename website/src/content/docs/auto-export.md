@@ -52,7 +52,10 @@ Manual exports (any **Export Year / Month / Folder / Album** button, in the tool
 
 ## Stopping a run
 
-The toolbar's **Cancel** button stops the current export and also **turns Auto Export off** so it doesn't restart itself a few seconds later. The reasoning: pressing Cancel during an automatic run usually means "stop, don't keep going" — not "pause for 30 seconds." Re-enable Auto Export from **Settings → Auto Export** whenever you're ready to resume the watch.
+Choose **Pause** if you want to resume this queue later. **Stop Queue** clears the entire queue, including pending scans. Saved files stay on disk and a write in progress may finish.
+
+- When you stop a manual export, Auto Export keeps its setting and remembers pending changes. For that destination it waits for a new Photos change or **Export Now**, even if you quit and reopen the app.
+- During an automatic run, **Stop and Turn Off Auto Export** stops this queue and future automatic runs. Re-enable it in **Settings → Auto Export** when you're ready.
 
 Turning Auto Export off in **Settings** or from the menu bar also stops an automatic run that is in progress. Files already exported stay where they are, and the rest is exported the next time Auto Export runs. A manual export you started yourself keeps going.
 

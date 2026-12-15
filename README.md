@@ -33,6 +33,8 @@ Photo Backup/
 
 Photo Export remembers progress for each destination and skips completed files on repeat runs. You can add a month or album to a running or paused queue. Overlapping selections share work in the same folder and keep separate album copies. A paused queue waits for **Resume**. The manual export count excludes identical files it finds already on disk. [Auto Export](https://valtteriluomapareto.github.io/photo-export/auto-export/) adds new photos while the app is running. Removing a photo from Photos leaves its exported copies in place.
 
+**⌘E** runs the named toolbar action. Use **⌥⌘E** to export the current pane or selected folder tiles. **Stop Queue** keeps saved files and clears the whole queue. Stopping a manual export leaves Auto Export enabled if it was on. Stopping an automatic run asks you to turn it off.
+
 ## What gets saved
 
 | In Photos | On disk |

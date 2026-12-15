@@ -54,7 +54,7 @@ A few extras that work in both views:
 - Edited videos render through Photos and may take longer than copying — especially for 4K or iCloud-only originals. The export progress strip may briefly show `(downloading…)` while Photos prepares the source, then `(rendering…)` while the edit is applied.
 - **File → Import Existing Backup...** (Cmd+Shift+I) rebuilds local state to match the destination on disk. It adopts any files that are already there as exported — in the year/month folders and in the Favorites, album and shared-album folders — and prunes records for files that have since been deleted — useful both on a fresh install and when you've manually cleared part of a backup folder.
 
-Export progress appears in a strip at the top of the content column, below the toolbar. Use the toolbar controls to pause, resume, or cancel. Import progress appears in its own sheet.
+Export progress appears in a strip at the top of the content column, below the toolbar. Use **Pause** to keep your place or **Stop Queue** to clear the queue. Files already saved stay on disk. Import progress appears in its own sheet. After an import, **Export Remaining Timeline** fills in the Timeline. Open Collections to export Favorites and albums separately.
 
 While a manual export is running or paused, open a month or album to see how many photos are exported, queued or pending. **Add to Queue** appends the pending items. A month already covered by a queued year adds no duplicate work. If you turn on **Include originals**, you can add the newly required files. Choose **Resume** to continue a paused queue.
 

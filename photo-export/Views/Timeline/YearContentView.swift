@@ -64,7 +64,12 @@ struct YearContentView: View {
       HStack {
         summaryView
         Spacer()
-        AutoSyncAwareExportButton("Export Year") {
+        AutoSyncAwareExportButton(
+          "Export Year", store: .timeline,
+          scope: totalCount.flatMap {
+            $0.year == year ? "\(String(year)) · \($0.count) photos" : nil
+          } ?? String(year)
+        ) {
           exportManager.startExportYear(year: year)
         }
         .buttonStyle(.bordered)

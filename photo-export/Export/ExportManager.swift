@@ -791,7 +791,7 @@ final class ExportManager {
   /// on ExportProgressState's existing coalesced presentation path.
   @ObservationIgnored private(set) var exportRequests: [ExportRequest] = []
 
-  private func destinationID(for store: ExportRequest.Store) -> String? {
+  func destinationID(for store: ExportRequest.Store) -> String? {
     store == .timeline ? exportRecordStore.destinationId : collectionExportRecordStore.destinationId
   }
 
@@ -1254,6 +1254,11 @@ final class ExportManager {
         }
         let result = try await self.runBulkEnqueueLoop(items: targets, generation: gen) { target in
           try await self.enqueueCollection(selection: target, request: request)
+        }
+        if case .allUserCollections = source, targets == [.favorites],
+          request.admittedCount == 0, request.alreadyCompleteCount == 0, result.completed
+        {
+          return .completed(result.totals, zeroEnqueueMessage: "No albums to export.")
         }
         return result.completed
           ? .completed(

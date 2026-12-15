@@ -77,6 +77,9 @@ final class TestClock: AutoSyncClock {
 
   /// Number of scheduled-but-not-yet-fired closures. Exposed for test assertions on
   /// cancellation behavior.
+  /// Simulate a callback already dispatched when its timer was cancelled.
+  var scheduledCallbacks: [() -> Void] { pending.map(\.work) }
+
   var pendingCount: Int { pending.count }
 
   fileprivate func cancel(_ id: UUID) {
