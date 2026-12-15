@@ -93,9 +93,8 @@ struct ExportMonthResumeTests {
       try #require(firstStarted)
       let first = try f.captureCurrentTask()
       f.manager.queueCoordinator.enqueue([
-        .init(
-          assetLocalIdentifier: "other", placement: .timeline(year: 2025, month: 2),
-          settings: originalSettings)
+        f.manager.queuedTestJob(
+          "other", placement: .timeline(year: 2025, month: 2), settings: originalSettings)
       ])
       f.manager.pause()
       await f.gate.release()
@@ -253,9 +252,7 @@ struct ExportMonthResumeTests {
       let first = try f.captureCurrentTask()
       // Park a real successor. Pausing an empty queue now ends the run.
       f.manager.queueCoordinator.enqueue([
-        .init(
-          assetLocalIdentifier: "other", placement: .timeline(year: 2025, month: 2),
-          selection: .edited)
+        f.manager.queuedTestJob("other", placement: .timeline(year: 2025, month: 2))
       ])
       f.manager.pause()
       await f.gate.releaseAll()

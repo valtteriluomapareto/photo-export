@@ -1476,6 +1476,8 @@ struct ExportManagerRunExportTests {
       editedEligible = false
       await gate.releaseAll()
       _ = await run.value
+      #expect(harness.manager.exportRequests.first?.deferredCount == 1)
+      #expect(harness.manager.exportRequests.first?.writtenCount == 0)
       #expect(harness.writer.writeCalls.count == 1)
       #expect(harness.writer.writeCalls.first?.resource.type == .photo)
     } cleanup: {

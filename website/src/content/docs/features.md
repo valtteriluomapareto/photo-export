@@ -55,6 +55,12 @@ Photo Export can keep an external drive (or any folder) automatically in sync wi
 - Handles both images and videos, including edits made in Photos
 - Export progress in the content-column strip below the toolbar (count, current filename, and download/render status)
 
+If a manual export finishes with failures, the **exported** count includes items
+that wrote at least one new file and finished successfully. A photo saved to a
+month and an album counts once in each location. An identical file recognized
+on disk adds no new export. If a Live Photo’s still saves but its video fails,
+the item counts once as failed and the still stays on disk.
+
 ### Album folder names
 
 New sibling albums whose names differ only by case get distinct folder names, for example

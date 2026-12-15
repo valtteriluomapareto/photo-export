@@ -172,6 +172,8 @@ struct DestinationFailureStopTests {
     f.start()
     await f.manager.waitForQueueDrained()
     #expect(f.writer.writeCalls.count == 1)
+    #expect(f.manager.exportRequests.first?.remainingCount == 4)
+    #expect(f.manager.exportRequests.first?.failedCount == 1)
     #expect(try await f.reloadVariants(f.ids[0])[.original]?.status == .failed)
     for id in f.ids.dropFirst() { #expect(f.variants(id).isEmpty) }
     #expect(f.manager.progressState.manualSummary?.completedCount == 1)

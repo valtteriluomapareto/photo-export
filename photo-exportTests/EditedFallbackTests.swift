@@ -66,6 +66,9 @@ struct EditedFallbackTests {
     await h.manager.waitForQueueDrained()
 
     let record = h.store.exportInfo(assetId: "edit-gone")
+    let request = try #require(h.manager.exportRequests.first)
+    #expect(request.failedVariantCount == 1 && request.partialFailureCount == 1)
+    #expect(request.writtenCount == 0)
     #expect(record?.variants[.edited]?.status == .failed)
     // After a successful fallback write, `.edited.lastError` is the explicit
     // `editedUnavailableOriginalBackedUpMessage` sentinel — that's what the

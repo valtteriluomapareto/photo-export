@@ -644,9 +644,7 @@ import Testing
         ]
         f.writer.checkpoint = gate
         f.manager.queueCoordinator.enqueue([
-          .init(
-            assetLocalIdentifier: "held", placement: .timeline(year: 2026, month: 9),
-            selection: .edited)
+          f.manager.queuedTestJob("held", placement: .timeline(year: 2026, month: 9))
         ])
         f.manager.queueCoordinator.processQueueIfNeeded()
         try #require(await gate.waitForEnter(count: 1))

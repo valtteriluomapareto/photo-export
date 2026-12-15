@@ -1,0 +1,95 @@
+import Foundation
+
+/// One accepted start, shared by every job it produces. Retain counts, never the asset list.
+/// Generation protects cancellation. Batch identity separates consecutive runs in one generation.
+@MainActor
+final class ExportRequest: Equatable {
+  enum Store { case timeline, collection }
+
+  nonisolated static func == (lhs: ExportRequest, rhs: ExportRequest) -> Bool { lhs === rhs }
+
+  let id = UUID()
+  let batchID: UUID
+  let source: ExportRunSource
+  let generation: Int
+  let store: Store
+  let destinationID: String?
+  let root: URL?
+  nonisolated let settings: ExportSettingsSnapshot
+
+  nonisolated init(
+    batchID: UUID, source: ExportRunSource, generation: Int, store: Store,
+    destinationID: String?, root: URL?, settings: ExportSettingsSnapshot
+  ) {
+    self.batchID = batchID
+    self.source = source
+    self.generation = generation
+    self.store = store
+    self.destinationID = destinationID
+    self.root = root
+    self.settings = settings
+  }
+
+  private(set) var scanning = true
+  private(set) var incompleteScan = false
+  private(set) var interrupted = false
+  private(set) var admittedCount = 0
+  private(set) var writtenCount = 0
+  private(set) var adoptedCount = 0
+  private(set) var alreadyCompleteCount = 0
+  private(set) var deferredCount = 0
+  private(set) var failedCount = 0
+  private(set) var failedVariantCount = 0
+  private(set) var partialFailureCount = 0
+  private(set) var settledCount = 0
+
+  /// Includes the job removed from the queue while the writer is running.
+  var remainingCount: Int { admittedCount - settledCount }
+
+  func admit(jobs: Int, alreadyComplete: Int, deferred: Int) {
+    admittedCount += jobs
+    alreadyCompleteCount += alreadyComplete
+    deferredCount += deferred
+  }
+
+  func markIncomplete() { incompleteScan = true }
+
+  func finishScan(failed: Bool) {
+    scanning = false
+    if failed { markIncomplete() }
+  }
+
+  func interrupt() {
+    guard scanning || remainingCount > 0 else { return }
+    interrupted = true
+    if scanning { finishScan(failed: true) }
+  }
+
+  /// A placement is counted once. Partial failures are a subset of failures.
+  func settle(_ effects: ExportJobEffects, historyFailed: Bool = false) {
+    settledCount += 1
+    failedVariantCount += effects.failures.count
+    if historyFailed || !effects.failures.isEmpty {
+      failedCount += 1
+      if effects.wrote || effects.adopted { partialFailureCount += 1 }
+    } else if effects.deferred {
+      deferredCount += 1
+    } else if effects.wrote {
+      writtenCount += 1
+    } else if effects.adopted {
+      adoptedCount += 1
+    } else {
+      alreadyCompleteCount += 1
+    }
+  }
+}
+
+/// Private to one executing placement. Only the owning job may settle it after flushing history.
+@MainActor
+final class ExportJobEffects {
+  var wrote = false
+  var adopted = false
+  var cancelled = false
+  var deferred = false
+  var failures: Set<ExportVariant> = []
+}

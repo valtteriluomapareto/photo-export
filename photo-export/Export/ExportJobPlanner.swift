@@ -12,7 +12,7 @@ enum ExportJobPlanner {
   ///
   /// - `isExported(asset)` returns `true` (the record store already has every required
   ///   variant `.done`, or the asset is covered by the edited-fallback case).
-  /// - `shouldSkipForRetry(asset, placement, settings.selection)` returns `true` (AutoSync retry
+  /// - `shouldSkipForRetry(asset, placement, request.settings.selection)` returns `true` (AutoSync retry
   ///   backoff for every required variant of this asset at this placement).
   ///
   /// Check already-exported first, then the retry gate. Order is observable —
@@ -22,15 +22,15 @@ enum ExportJobPlanner {
   static func plan(
     assets: [AssetDescriptor],
     placement: ExportPlacement,
-    settings: ExportSettingsSnapshot,
+    request: ExportRequest,
     isExported: (AssetDescriptor) -> Bool,
     shouldSkipForRetry: (AssetDescriptor, ExportPlacement, ExportVersionSelection) -> Bool
   ) -> [ExportManager.ExportJob] {
     assets.compactMap { asset in
       if isExported(asset) { return nil }
-      if shouldSkipForRetry(asset, placement, settings.selection) { return nil }
+      if shouldSkipForRetry(asset, placement, request.settings.selection) { return nil }
       return ExportManager.ExportJob(
-        assetLocalIdentifier: asset.id, placement: placement, settings: settings)
+        assetLocalIdentifier: asset.id, placement: placement, request: request)
     }
   }
 
@@ -41,22 +41,26 @@ enum ExportJobPlanner {
   static func planTimelineYear(
     assets: [AssetDescriptor],
     year: Int,
-    settings: ExportSettingsSnapshot,
+    request: ExportRequest,
+    onUndated: () -> Void = {},
     isExported: (AssetDescriptor) -> Bool,
     shouldSkipForRetry: (AssetDescriptor, ExportPlacement, ExportVersionSelection) -> Bool,
     calendar: Calendar = .current
   ) -> [ExportManager.ExportJob] {
     assets.compactMap { asset in
-      guard let created = asset.creationDate else { return nil }
+      guard let created = asset.creationDate else {
+        onUndated()
+        return nil
+      }
       let month = calendar.component(.month, from: created)
       let placement = ExportPlacement.timeline(year: year, month: month)
       // NOTE: `isExported` here uses the same predicate the caller would have used inline
       // — it does NOT take a placement, because the timeline store keys records by asset
       // alone (the year/month are persisted on the record, not the lookup key).
       if isExported(asset) { return nil }
-      if shouldSkipForRetry(asset, placement, settings.selection) { return nil }
+      if shouldSkipForRetry(asset, placement, request.settings.selection) { return nil }
       return ExportManager.ExportJob(
-        assetLocalIdentifier: asset.id, placement: placement, settings: settings)
+        assetLocalIdentifier: asset.id, placement: placement, request: request)
     }
   }
 }
