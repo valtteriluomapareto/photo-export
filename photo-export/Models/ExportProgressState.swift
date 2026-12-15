@@ -23,6 +23,7 @@ final class ExportProgressState {
   }
 
   struct Presentation: Equatable {
+    var receipt: QueueReceipt?
     var queue = Queue()
     var placement: ExportPlacement?
     var notice: Notice?
@@ -34,6 +35,7 @@ final class ExportProgressState {
       return queue.preparing ? .preparing : .idle
     }
     var group: String? {
+      if let current = receipt?.current { return current.title }
       if let date = placement?.timelineYearMonth {
         return "\(MonthFormatting.name(for: date.month)) \(String(date.year))"
       }
@@ -47,6 +49,16 @@ final class ExportProgressState {
     var renderActivity: RenderActivity?
     var emptyRunMessage: String?
     var queueWarningMessage: String?
+  }
+
+  @ObservationIgnored var requests: [ExportRequest] = []
+  @ObservationIgnored var activeRequestID: UUID?
+  @ObservationIgnored var nextRequestID: UUID?
+  var currentReceipt: QueueReceipt? {
+    QueueReceipt(
+      requests: requests,
+      active: queue.writing ? activeRequestID : (queue.paused ? nextRequestID : nil),
+      paused: queue.paused && !queue.writing)
   }
 
   private(set) var presentation = Presentation()
@@ -174,7 +186,8 @@ final class ExportProgressState {
     // sources after storage so the outer publication cannot restore an obsolete snapshot.
     while true {
       let next = Presentation(
-        queue: queue, placement: currentJobPlacement ?? nextPlacement, notice: notice,
+        receipt: currentReceipt, queue: queue, placement: currentJobPlacement ?? nextPlacement,
+        notice: notice,
         manualSummary: manualSummary, totalJobsEnqueued: totalJobsEnqueued,
         totalJobsCompleted: totalJobsCompleted, currentAssetFilename: currentAssetFilename,
         renderActivity: renderActivity, emptyRunMessage: emptyRunMessage,

@@ -963,6 +963,13 @@ source transaction. A requested pause while writing means Pausing. A scan may
 still be active at equal job counters. Only actual drain after all scans can
 finish a run. Destination interruption and confirmed Stop retain distinct notices.
 
+Queue Details and Stop use `QueueReceipt`, an in-memory value snapshot of accepted
+requests in submission order. A group owns its admitted jobs even when another
+request shares work. Processed equals settled placements. History matches and
+pre-admission deferrals never increase processed or unfinished counts. An
+incomplete scan can have additional unknown work. Only failed variants retain
+identifiers for a destination-specific View Issues check.
+
 Manual terminal feedback lives on `ExportProgressState.manualSummary`, not on the
 AutoSync run publications. Legacy actions keep their nil `activeRunContext` and do not
 emit new `completedRunsPublisher` values. Capture manual ownership before run-context

@@ -19,6 +19,33 @@ struct EmptyRunMessageTests {
     return (h.manager, h.photoLib, h.dest, h.store)
   }
 
+  @Test func emptyPhotosScansDoNotClaimCompletedHistory() async {
+    let (manager, _, destination, _) = await makeTestHarness()
+    defer { destination.cleanup() }
+    manager.startExportFavorites()
+    await manager.waitForQueueDrained()
+    #expect(manager.emptyRunMessage == "No photos or videos to export.")
+    manager.startExportAll()
+    await manager.waitForQueueDrained()
+    #expect(manager.emptyRunMessage == "No photos or videos to export.")
+    #expect(manager.progressState.presentation.receipt?.groups.first?.state == .empty)
+  }
+
+  @Test func selectedEmptyFoldersCannotClaimCompletedHistory() async {
+    let (manager, photos, destination, _) = await makeTestHarness()
+    defer { destination.cleanup() }
+    photos.collectionTree = ["A", "B"].map { id in
+      PhotoCollectionDescriptor(
+        id: "folder:\(id)", localIdentifier: id, title: id, kind: .folder,
+        pathComponents: [], children: [])
+    }
+    manager.startExportCollectionsSelection(items: [
+      .folder(collectionId: "A"), .folder(collectionId: "B"),
+    ])
+    await manager.waitForQueueDrained()
+    #expect(manager.emptyRunMessage == "No photos or videos to export.")
+  }
+
   @Test func noAlbumsAndNoFavoritesIsDifferentFromCompleteHistory() async {
     let (manager, photos, destination, _) = await makeTestHarness()
     defer { destination.cleanup() }
@@ -52,13 +79,18 @@ struct EmptyRunMessageTests {
     manager.startExportFavorites()
     for task in manager.currentPreparationTasks { await task.value }
     #expect(old.remaining(manager) == 2)
-    manager.cancelAndClear()
+    old.confirm(manager, autoSync: AutoSyncManager())
+    let receipt = try #require(manager.progressState.presentation.receipt)
+    #expect(receipt.remaining == 2)
+    #expect(receipt.groups.map(\.shared) == [0, 1])
+    #expect(receipt.groups.allSatisfy { $0.state == .stopped })
     manager.queueCoordinator.pause()
     manager.startExportFavorites()
     for task in manager.currentPreparationTasks { await task.value }
     old.confirm(manager, autoSync: AutoSyncManager())
     #expect(manager.isPaused && manager.queueCount == 2)
     #expect(old.remaining(manager) == nil)
+    #expect(manager.progressState.presentation.receipt?.id != receipt.id)
   }
 
   @Test func staleAutomaticConsentCannotReplaceANewRun() async throws {

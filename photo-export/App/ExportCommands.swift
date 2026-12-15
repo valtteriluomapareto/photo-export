@@ -76,7 +76,7 @@ enum ExportCommands {
       guard manager.hasActiveExportWork, manager.exportRequests.first?.batchID == id else {
         return nil
       }
-      return manager.queueCount
+      return manager.progressState.currentReceipt?.remaining ?? manager.queueCount
     }
 
     func confirm(_ manager: ExportManager, autoSync: AutoSyncManager) {

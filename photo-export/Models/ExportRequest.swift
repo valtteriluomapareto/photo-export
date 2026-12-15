@@ -32,6 +32,21 @@ final class ExportRequest: Equatable {
     self.settings = settings
   }
 
+  var title = "Export"
+  var usesPlacementTitle = false
+  private(set) var historyCount = 0
+  private(set) var skippedCount = 0
+  private(set) var failures: Set<ExportIssue.Key> = []
+
+  func captureFailures(_ effects: ExportJobEffects, asset: String, placement: ExportPlacement) {
+    for variant in effects.failures {
+      failures.insert(
+        .init(
+          source: placement.kind == .timeline ? .timeline : .collection(placement.id),
+          assetId: asset, variantRaw: variant.rawValue))
+    }
+  }
+
   private(set) var sharedCount = 0
   private(set) var scanning = true
   private(set) var incompleteScan = false
@@ -51,6 +66,8 @@ final class ExportRequest: Equatable {
 
   func admit(jobs: Int, alreadyComplete: Int, deferred: Int, shared: Int = 0) {
     sharedCount += shared
+    historyCount += alreadyComplete
+    skippedCount += deferred
     admittedCount += jobs
     alreadyCompleteCount += alreadyComplete
     deferredCount += deferred

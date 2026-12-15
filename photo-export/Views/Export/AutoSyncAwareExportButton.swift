@@ -69,7 +69,8 @@ struct QueueStopConfirmation: View {
   let stop: ExportCommands.Stop
 
   var body: some View {
-    let remaining = stop.remaining(manager)
+    let receipt = manager.progressState.presentation.receipt
+    let remaining = receipt?.id == stop.id ? stop.remaining(manager) : nil
     VStack(alignment: .leading, spacing: 14) {
       Text("Stop the entire export queue?").font(.headline)
       if let remaining {
@@ -78,6 +79,13 @@ struct QueueStopConfirmation: View {
           manager.isPreparingExport
             ? "\(count) remaining so far. Stop will also end the scan."
             : "\(count) remaining across the queue.")
+        if let receipt = manager.progressState.currentReceipt {
+          let pending = receipt.groups.filter { $0.remaining > 0 || $0.scanning }
+          ForEach(pending.prefix(3)) { group in
+            Text("\(group.title) · \(group.remaining) remaining").lineLimit(2)
+          }
+          if pending.count > 3 { Text("And \(pending.count - 3) more groups") }
+        }
         Text("Files already saved will stay on disk. An item being saved may finish.")
         if manager.canTogglePause && !manager.isPaused {
           Text("Use Pause if you want to resume this queue later.")

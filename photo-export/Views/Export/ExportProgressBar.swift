@@ -5,6 +5,9 @@ struct ExportProgressBar: View {
   /// Display progress through the owner's coalesced snapshot while actions validate
   /// against the exact current summary identity.
   @Environment(ExportProgressState.self) private var progressState
+  @Environment(ExportManager.self) private var manager
+  @State private var detailsID: UUID?
+  @FocusState private var detailsFocused: Bool
 
   #if DEBUG
     @Environment(\.bodyInvalidationCounter) private var counter
@@ -29,7 +32,7 @@ struct ExportProgressBar: View {
       // swiftlint:disable:next redundant_discardable_let
       let _ = counter?.record("export-progress-body")
     #endif
-    Group {
+    VStack(spacing: 0) {
       switch ExportProgressPresentation.content(for: progressState.presentation) {
       case .hidden:
         EmptyView()
@@ -40,12 +43,13 @@ struct ExportProgressBar: View {
           if let warning = progressState.presentation.queueWarningMessage {
             queueWarningBanner(message: warning)
           }
-          QueueProgressRow(snapshot: progressState.presentation)
+          QueueProgressRow(detailsID: $detailsID, snapshot: progressState.presentation)
         }
       case .notice(let notice):
         HStack {
           Label(notice.message, systemImage: "stop.circle")
           Spacer()
+          detailsButton
           Button("Dismiss", systemImage: "xmark") {
             if progressState.notice?.id == notice.id { progressState.notice = nil }
           }.labelStyle(.iconOnly)
@@ -57,7 +61,31 @@ struct ExportProgressBar: View {
       }
     }
     .transaction { $0.animation = nil }
-    .task(id: progressState.presentation.manualSummary?.id) {
+    .popover(
+      isPresented: Binding(
+        get: { detailsID != nil && detailsID == progressState.presentation.receipt?.id },
+        set: { if !$0 { detailsID = nil } }
+      )
+    ) {
+      if let receipt = progressState.presentation.receipt, receipt.id == detailsID {
+        QueueDetails(
+          snapshot: progressState.presentation, receipt: receipt,
+          showIssues: issueAction(for: receipt)
+        )
+        #if DEBUG
+          .onAppear { counter?.record("details-open") }
+          .onDisappear { counter?.record("details-closed") }
+        #endif
+      }
+    }
+    .onChange(of: progressState.presentation.receipt?.id) { _, id in
+      if detailsID != id { detailsID = nil }
+    }
+    .onChange(of: detailsID) { old, new in
+      if new == nil && old == progressState.presentation.receipt?.id { detailsFocused = true }
+    }
+    .task(id: detailsID == nil ? progressState.presentation.manualSummary?.id : nil) {
+      guard detailsID == nil else { return }
       guard let summary = progressState.presentation.manualSummary,
         !summary.isDismissed, summary.result == .completed
       else { return }
@@ -65,8 +93,27 @@ struct ExportProgressBar: View {
       #if DEBUG
         counter?.record("progress-expiry-finished:\(summary.id)")
       #endif
-      guard !Task.isCancelled else { return }
+      guard !Task.isCancelled, detailsID == nil else { return }
       progressState.dismissManualSummary(id: summary.id)
+    }
+  }
+
+  @ViewBuilder private var detailsButton: some View {
+    if let receipt = progressState.presentation.receipt {
+      Button("Details") {
+        guard progressState.presentation.receipt?.id == receipt.id else { return }
+        detailsID = receipt.id
+      }.focused($detailsFocused)
+    }
+  }
+
+  private func issueAction(for receipt: QueueReceipt) -> (() -> Void)? {
+    guard manager.hasIssues(for: receipt) else { return nil }
+    return {
+      guard manager.hasIssues(for: receipt) else { return }
+      detailsID = nil
+      selectedSettingsTab = .exportIssues
+      if let settingsOpener { settingsOpener() } else { openSettings() }
     }
   }
 
@@ -74,11 +121,7 @@ struct ExportProgressBar: View {
     let dismiss = {
       progressState.dismissManualSummary(id: summary.id)
     }
-    let showIssues = {
-      guard progressState.canShowIssues(for: summary.id) else { return }
-      selectedSettingsTab = .exportIssues
-      if let settingsOpener { settingsOpener() } else { openSettings() }
-    }
+    let showIssues = progressState.presentation.receipt.flatMap(issueAction)
     return VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 8) {
         Image(
@@ -88,7 +131,12 @@ struct ExportProgressBar: View {
         .foregroundStyle(summary.result == .completed ? Color.green : .orange)
         Text(summary.message)
         Spacer(minLength: 0)
-        if summary.result == .failed { Button("View Issues", action: showIssues) }
+        detailsButton
+        if summary.result == .failed, let showIssues {
+          Button("View Issues") {
+            if progressState.canShowIssues(for: summary.id) { showIssues() }
+          }
+        }
         Button("Dismiss", systemImage: "xmark", action: dismiss)
           .labelStyle(.iconOnly)
           .help("Dismiss export summary")
@@ -149,6 +197,7 @@ struct ExportProgressBar: View {
         .lineLimit(1)
         .truncationMode(.tail)
       Spacer(minLength: 0)
+      detailsButton
     }
     .padding(.horizontal, 16)
     .padding(.vertical, 6)

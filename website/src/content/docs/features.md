@@ -54,6 +54,8 @@ Photo Export can keep an external drive (or any folder) automatically in sync wi
 - Albums under folders preserve their hierarchy on disk (e.g. `Collections/Albums/Trips/Iceland/`)
 - Handles both images and videos, including edits made in Photos
 - The bottom bar shows processed items across the whole queue. **Details** shows the current file, download or render activity and remaining count. A photo or video counts once per location, even when it produces several files. Processed items include failures.
+- **Details** lists requests in order with their original settings and destination. It separates newly exported items, files already present, previously recorded exports, failures and unfinished work. A partially saved item counts as one failure. Where two requests share work, the first owns it.
+- A stopped scan can leave more items undiscovered. The unfinished count covers only jobs already found. A successful result stays visible while you read its details.
 
 If a manual export finishes with failures, the **exported** count includes items
 that wrote at least one new file and finished successfully. A photo saved to a
