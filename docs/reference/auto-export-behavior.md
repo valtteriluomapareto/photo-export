@@ -209,6 +209,14 @@ The former login-controller comments specified:
 
 > On `unregister()`, poll status when the Settings window becomes key; if status remains `.enabled`, surface a 'Still showing in Login Items? Open Login Items…' hint because System Settings does not notify the app.
 
+A confirmed manual Stop leaves Auto Export enabled. The reducer stores the stop time
+for that destination in `AutoSync.manualStops` before queue teardown. Dirty work and
+retry history survive. While held, launch, history replay, remounts, debounce and retry
+callbacks cannot start a run. Timer identities reject late callbacks. A relevant Photos
+change observed after the stop releases older holds, even before bookmark validation
+finishes. Explicit Export Now releases the current destination's hold. Turning
+Auto Export off clears holds. Stopping an automatic queue explicitly turns it off.
+
 These are status/reporting instructions, not a promise of closed-app execution.
 Quitting the app stops Auto Export. Manual exports requested during automatic work use the
 existing confirmation/supersession path. Detailed cancellation ownership remains in

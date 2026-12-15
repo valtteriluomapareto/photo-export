@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Sheet view that shows import progress and results for "Import Existing Backup…".
 struct ImportView: View {
+  @State private var prompt: ExportCommands.Takeover?
   @Environment(ExportManager.self) private var exportManager
   @Environment(ExportRecordStore.self) private var exportRecordStore
   @Environment(CollectionExportRecordStore.self) private var collectionExportRecordStore
@@ -218,6 +219,13 @@ struct ImportView: View {
         .multilineTextAlignment(.center)
       }
 
+      Text(
+        "Export remaining photos and videos to Timeline. Export Favorites and albums separately from Collections."
+      )
+      .font(.caption)
+      .foregroundStyle(.secondary)
+      .multilineTextAlignment(.center)
+
       HStack(spacing: 12) {
         Button("Close") {
           dismiss()
@@ -225,16 +233,17 @@ struct ImportView: View {
         .buttonStyle(.bordered)
         .keyboardShortcut(.cancelAction)
 
-        Button("Export Remaining") {
-          dismiss()
-          // Brief delay to let the sheet dismiss before starting export
-          Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 300_000_000)
+        Button("Export Remaining Timeline") {
+          prompt = ExportCommands.request(
+            exportManager, store: .timeline, label: "Export Remaining Timeline"
+          ) {
+            dismiss()
             exportManager.startExportAll()
           }
         }
         .buttonStyle(.borderedProminent)
-        .disabled(!timelineExportAvailability.canStart)
+        .disabled(!ExportCommands.canStart(exportManager, store: .timeline))
+        .exportTakeover($prompt, manager: exportManager)
         .help(
           timelineExportAvailability.unavailableHelp(
             destinationHelp: exportDestinationManager.exportUnavailableHelp) ?? "")

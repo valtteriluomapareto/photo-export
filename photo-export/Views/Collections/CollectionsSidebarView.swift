@@ -267,9 +267,9 @@ struct CollectionsSidebarView: View {
   /// Triggered from a folder row's context menu when the row is part of a multi-
   /// selection. Mirrors the toolbar's collections-branch dispatch: normalize the set
   /// (expanding folders, deduping, partitioning) and hand to `ExportManager`.
-  fileprivate func runCurrentCollectionsMultiSelectExport() {
+  fileprivate var runCurrentCollectionsMultiSelectExport: () -> Void {
     let items = selectionSet.filter(\.isCollection)
-    exportManager.startExportCollectionsSelection(items: items)
+    return { exportManager.startExportCollectionsSelection(items: items) }
   }
 
   private func loadCountBatch(source: Int) async {
@@ -451,11 +451,11 @@ private struct CollectionRow: View {
 }
 
 private struct FolderRow: View {
+  @State private var prompt: ExportCommands.Takeover?
   #if DEBUG
     @Environment(\.bodyInvalidationCounter) private var bodyCounter
   #endif
   @Environment(ExportManager.self) private var exportManager
-  @EnvironmentObject private var exportDestinationManager: ExportDestinationManager
   @Environment(CollectionExportRecordStore.self) private var collectionExportRecordStore
 
   let descriptor: PhotoCollectionDescriptor
@@ -469,12 +469,6 @@ private struct FolderRow: View {
   /// Closure that runs the current Collections multi-select export. Owned by
   /// `CollectionsSidebarView` so it can reach the live `selectionSet` + tree.
   let runMultiExport: () -> Void
-
-  private var exportAvailability: ManualExportAvailability {
-    ManualExportAvailability(
-      destinationCanExport: exportDestinationManager.canExportNow,
-      history: collectionExportRecordStore.state)
-  }
 
   var body: some View {
     #if DEBUG
@@ -499,24 +493,29 @@ private struct FolderRow: View {
         // Finder-style: right-click on a row in the multi-selection acts on the
         // whole selection. The toolbar already advertises this action; the menu
         // matches so the two surfaces never contradict.
-        Button("Export \(multiSelectionCount) Items") {
-          runMultiExport()
+        let label = "Export \(multiSelectionCount) Items"
+        Button(label) {
+          prompt = ExportCommands.request(
+            exportManager, store: .collection, label: label, perform: runMultiExport)
         }
-        .disabled(!exportAvailability.canStart || exportManager.hasActiveExportWork)
+        .disabled(!ExportCommands.canStart(exportManager, store: .collection))
       } else {
         Button("Export Folder") {
           if let id = descriptor.localIdentifier {
-            exportManager.startExportFolder(folderId: id)
+            prompt = ExportCommands.request(
+              exportManager, store: .collection, label: "Export Folder",
+              scope: "\(descriptor.title) · \(albumCount) albums"
+            ) {
+              exportManager.startExportFolder(folderId: id)
+            }
           }
         }
         .disabled(
-          descriptor.localIdentifier == nil
-            || albumCount == 0
-            || !exportAvailability.canStart
-            || exportManager.hasActiveExportWork
-        )
+          descriptor.localIdentifier == nil || albumCount == 0
+            || !ExportCommands.canStart(exportManager, store: .collection))
       }
     }
+    .exportTakeover($prompt, manager: exportManager)
   }
 
   /// Mirrors `CollectionRow.countBadge` but aggregates across every descendant album so

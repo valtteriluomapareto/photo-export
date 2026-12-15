@@ -17,6 +17,20 @@ struct PhotoLibraryCatchUpCoalesceTests {
 
   typealias Trigger = PhotoLibraryPersistentChangeAdapter.ReconcileTrigger
 
+  @Test func pendingCatchUpKeepsActualObservationAcrossStop() {
+    let stop = Date()
+    let before = stop.addingTimeInterval(-5)
+    let after = stop.addingTimeInterval(5)
+    var pending = PhotoLibraryPersistentChangeAdapter.PendingCatchUp(
+      trigger: .observer, observedAt: before)
+    pending.merge(.safetyNet, at: after)
+    #expect(pending.trigger == .safetyNet)
+    #expect(pending.observedAt == before)
+    pending.merge(.observer, at: after)
+    pending.merge(.observer, at: before)
+    #expect(pending.observedAt == after)
+  }
+
   /// No pending trigger ⇒ the incoming one becomes the follow-up.
   @Test func noPendingReturnsIncoming() {
     #expect(

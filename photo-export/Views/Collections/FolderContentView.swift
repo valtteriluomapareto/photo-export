@@ -56,6 +56,7 @@ private struct FolderPane: View {
     self.photoLibraryService = photoLibraryService
   }
 
+  @State private var prompt: ExportCommands.Takeover?
   @State private var folder: PhotoCollectionDescriptor?
   /// Photo counts keyed by descriptor id (album id or subfolder id). Subfolder values
   /// are recursive sums of all descendant albums.
@@ -80,8 +81,14 @@ private struct FolderPane: View {
       HStack(alignment: .center, spacing: 12) {
         summaryView
         Spacer()
-        AutoSyncAwareExportButton(exportButtonTitle) {
-          startExport()
+        AutoSyncAwareExportButton(exportButtonTitle, store: .collection, scope: title) {
+          [ids = selectedAlbumIds, narrowed = hasSelection] in
+          if narrowed {
+            guard !ids.isEmpty else { return }
+            exportManager.startExportAlbums(collectionIds: ids)
+          } else {
+            exportManager.startExportFolder(folderId: folderId)
+          }
         }
         .buttonStyle(.bordered)
         .disabled(!canExport)
@@ -93,6 +100,7 @@ private struct FolderPane: View {
     .padding(.horizontal)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(keyboardShortcutsHost)
+    .exportTakeover($prompt, manager: exportManager)
     .task(id: folderId + "|\(photoLibraryManager.libraryRefresh.revision)") {
       let source = photoLibraryManager.libraryRevision
       await photoLibraryManager.libraryRefresh.loadTree()
@@ -256,7 +264,6 @@ private struct FolderPane: View {
 
   private var canExport: Bool {
     guard folder != nil, exportAvailability.canStart else { return false }
-    guard !exportManager.hasActiveExportWork else { return false }
     if hasSelection {
       return !selectedAlbumIds.isEmpty
     }
@@ -297,15 +304,6 @@ private struct FolderPane: View {
     return "Export every photo in every album under this folder that isn't already exported."
   }
 
-  private func startExport() {
-    guard folder != nil else { return }
-    if hasSelection {
-      exportManager.startExportAlbums(collectionIds: selectedAlbumIds)
-    } else {
-      exportManager.startExportFolder(folderId: folderId)
-    }
-  }
-
   // MARK: - Context menu (right-click on a tile)
 
   /// Finder-style right-click semantics: if the user right-clicks a tile that's part
@@ -328,9 +326,14 @@ private struct FolderPane: View {
       if albumIds.isEmpty {
         return
       }
-      exportManager.startExportAlbums(collectionIds: albumIds)
+      prompt = ExportCommands.request(
+        exportManager, store: .collection, label: label,
+        scope: targetIds.count == 1 ? child.title : title
+      ) {
+        exportManager.startExportAlbums(collectionIds: albumIds)
+      }
     }
-    .disabled(albumIds.isEmpty || !exportAvailability.canStart)
+    .disabled(albumIds.isEmpty || !ExportCommands.canStart(exportManager, store: .collection))
   }
 
   /// The set of tile ids the right-click action should target. If the clicked tile is

@@ -42,6 +42,9 @@ final class AutoSyncManager: ObservableObject {
   private var environment: AutoSyncEnvironment?
   private var reducerState: AutoSyncReducer.State = .initial
   private var subscriptions: Set<AnyCancellable> = []
+  private static let manualStopsKey = "AutoSync.manualStops"
+  private var debounceIDs: [AutoSyncReason: UUID] = [:]
+  private var retryTimerID: UUID?
   private var debounceTokens: [AutoSyncReason: AutoSyncCancellable] = [:]
   private var retryTimerToken: AutoSyncCancellable?
   private var retryTimerDeferredDestinationId: String?
@@ -91,6 +94,8 @@ final class AutoSyncManager: ObservableObject {
     }
     isAttached = true
     self.environment = environment
+    reducerState.manualStops =
+      environment.userDefaults.dictionary(forKey: Self.manualStopsKey) as? [String: Date] ?? [:]
 
     // Subscribe to publishers FIRST so the initial `enabledChanged` dispatch sees the
     // persisted destination / scope / import / run-state values already loaded into
@@ -344,6 +349,14 @@ final class AutoSyncManager: ObservableObject {
     dispatch(.runNowRequested)
   }
 
+  /// Install the hold before the queue emits idle, including the first half of a pause.
+  func holdAfterManualStop() {
+    guard isEnabled else { return }
+    cancelActiveFanOut()
+    retryTimerDeferredDestinationId = nil
+    dispatch(.manualQueueStopped)
+  }
+
   /// User toggles Auto Export. Persists the flag and dispatches the event.
   func setEnabled(_ enabled: Bool) {
     environment?.userDefaults.set(enabled, forKey: Self.enabledDefaultsKey)
@@ -394,6 +407,9 @@ final class AutoSyncManager: ObservableObject {
     }
     let now = environment.clock.now()
     let (next, effects) = AutoSyncReducer.reduce(event, in: reducerState, now: now)
+    if reducerState.manualStops != next.manualStops {
+      environment.userDefaults.set(next.manualStops, forKey: Self.manualStopsKey)
+    }
     reducerState = next
     // Equatable guard: skip the `@Published` assignment when the value is
     // unchanged. Prevents the willChange storm during attach (5+ initial replays
@@ -415,14 +431,20 @@ final class AutoSyncManager: ObservableObject {
         scheduleDebounce(reason: reason, fireAt: fireAt, clock: environment.clock)
 
       case .cancelDebounce(let reason):
+        debounceIDs[reason] = nil
         debounceTokens.removeValue(forKey: reason)?.cancel()
 
       case .scheduleRetryTimer(let fireAt):
+        let tokenID = UUID()
+        retryTimerID = tokenID
         retryTimerToken?.cancel()
         let delay = max(0, fireAt.timeIntervalSince(environment.clock.now()))
         let destinationId = reducerState.destination.id
         retryTimerToken = environment.clock.schedule(after: delay) { [weak self] in
-          guard let self, self.reducerState.destination.id == destinationId else { return }
+          guard let self, self.retryTimerID == tokenID,
+            self.reducerState.destination.id == destinationId
+          else { return }
+          self.retryTimerID = nil
           self.retryTimerToken = nil
           if self.activeRunFanOutID != nil {
             self.retryTimerDeferredDestinationId = destinationId
@@ -432,6 +454,7 @@ final class AutoSyncManager: ObservableObject {
         }
 
       case .cancelRetryTimer:
+        retryTimerID = nil
         retryTimerToken?.cancel()
         retryTimerToken = nil
         retryTimerDeferredDestinationId = nil
@@ -581,7 +604,11 @@ final class AutoSyncManager: ObservableObject {
   ) {
     debounceTokens.removeValue(forKey: reason)?.cancel()
     let delay = max(0, fireAt.timeIntervalSince(clock.now()))
+    let tokenID = UUID()
+    debounceIDs[reason] = tokenID
     let token = clock.schedule(after: delay) { [weak self] in
+      guard self?.debounceIDs[reason] == tokenID else { return }
+      self?.debounceIDs[reason] = nil
       self?.debounceTokens.removeValue(forKey: reason)
       // The only path to a run. Access revoked while the app was in the background leaves
       // the cached flag set; the refresh publishes the change synchronously, so the reducer

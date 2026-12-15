@@ -86,11 +86,11 @@ struct ManualToolbarPresentationTests {
     #expect(presentation(availability: .loadingHistory).help == "Loading export history…")
   }
 
-  @Test func manualBusyAndImportDisableWhileAutomaticWorkCanBeSuperseded() {
+  @Test func manualWorkAllowsAppendingWhileImportBlocksAndAutomaticNeedsConsent() {
     #expect(presentation().isEnabled)
     #expect(!presentation(importing: true).isEnabled)
-    #expect(!presentation(active: true).isEnabled)
-    #expect(!presentation(active: true, source: .manual).isEnabled)
+    #expect(presentation(active: true).isEnabled)
+    #expect(presentation(active: true, source: .manual).isEnabled)
     #expect(presentation(active: true, source: .autoSync).isEnabled)
     #expect(
       !presentation(availability: .historyUnavailable, active: true, source: .autoSync).isEnabled)
