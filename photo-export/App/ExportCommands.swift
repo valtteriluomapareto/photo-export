@@ -82,7 +82,7 @@ enum ExportCommands {
     func confirm(_ manager: ExportManager, autoSync: AutoSyncManager) {
       guard remaining(manager) != nil, automatic == manager.manualExportShouldConfirmSupersede
       else { return }
-      cancel(manager, autoSync: autoSync)
+      manager.stopQueue { cancel(manager, autoSync: autoSync) }
     }
   }
 

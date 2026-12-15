@@ -62,19 +62,6 @@ extension View {
   }
 }
 
-struct QueueStopButton: View {
-  @Environment(ExportManager.self) private var manager
-  @State private var stop: ExportCommands.Stop?
-
-  var body: some View {
-    Button("Stop Queue…") { stop = ExportCommands.Stop(manager) }
-      .help("Review what will stop across the entire export queue.")
-      .sheet(item: $stop) { confirmation in
-        QueueStopConfirmation(stop: confirmation)
-      }
-  }
-}
-
 struct QueueStopConfirmation: View {
   @Environment(ExportManager.self) private var manager
   @EnvironmentObject private var autoSync: AutoSyncManager
@@ -91,9 +78,10 @@ struct QueueStopConfirmation: View {
           manager.isPreparingExport
             ? "\(count) remaining so far. Stop will also end the scan."
             : "\(count) remaining across the queue.")
-        Text(
-          "Files already saved will stay on disk. An item being saved may finish. Use Pause if you want to resume this queue later."
-        )
+        Text("Files already saved will stay on disk. An item being saved may finish.")
+        if manager.canTogglePause && !manager.isPaused {
+          Text("Use Pause if you want to resume this queue later.")
+        }
         if stop.automatic {
           Text("This also turns off future Auto Exports until you enable them again in Settings.")
         } else if autoSync.isEnabled {

@@ -97,19 +97,8 @@ struct LibraryRootView: View {
         sidebar
       },
       content: {
-        // Persistent progress strip sits above the content column only —
-        // not above the sidebar, where it would visually attach to the
-        // year/month tree it has nothing to do with. Using
-        // `safeAreaInset` here means the inset auto-collapses to zero
-        // height when the bar is hidden, so an idle queue gives the
-        // grid its full real estate back.
         contentArea
-          .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 0) {
-              DestinationStatusBanner()
-              ExportProgressBar()
-            }
-          }
+          .safeAreaInset(edge: .top, spacing: 0) { DestinationStatusBanner() }
       },
       detail: {
         SelectedAssetDetailPane(selection: assetSelection, focusedSelection: focusedSelection)
@@ -117,6 +106,7 @@ struct LibraryRootView: View {
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     )
+    .safeAreaInset(edge: .bottom, spacing: 0) { ExportProgressBar() }
     .toolbar {
       ToolbarItem(placement: .navigation) {
         sectionPicker

@@ -241,6 +241,7 @@ CORE_ONLY = [
     "photo-export/Views/Export/ExportIssueMetadataRequest.swift",
     "photo-export/Views/Export/ExportIssuesView.swift",
     "photo-export/Views/Export/ExportProgressBar.swift",
+    "photo-export/Views/Export/QueueProgressRow.swift",
     "photo-export/Views/Export/ExportProgressPresentation.swift",
     "photo-export/Views/Export/ExportToolbarView.swift",
     "photo-export/Views/Export/ManualToolbarPresentation.swift",

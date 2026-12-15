@@ -194,8 +194,9 @@ struct ManualExportSummaryTests {
     #expect(result.result == .failed && f.manager.progressState.manualSummary == nil)
   }
 
-  @Test(arguments: [false, true])
-  func livePhotoCountsOneItemEvenWhenBothVariantsFail(bothFail: Bool) async throws {
+  @Test(arguments: [false, true], [false, true])
+  func livePhotoCountsOneItemEvenWhenBothVariantsFail(bothFail: Bool, automatic: Bool) async throws
+  {
     let f = await Fixture()
     defer { f.close() }
     f.seed(["live"])
@@ -205,8 +206,20 @@ struct ManualExportSummaryTests {
     ]
     f.manager.livePhotosPairedExport = true
     if bothFail { f.writer.writeError = CocoaError(.fileReadUnknown) }
-    f.manager.startExportMonth(year: 2026, month: 9)
-    await f.manager.waitForQueueDrained()
+    if automatic {
+      f.photos.yearCounts = [(2026, 1)]
+      let result = await f.manager.runExport(
+        context: .init(
+          source: .autoSync, visibility: .background, scope: .timelineFullLibrary,
+          selection: .edited))
+      #expect(result.failedCount == (bothFail ? 2 : 1))
+      #expect(
+        f.manager.progressState.presentation.notice?.message
+          == "Auto Export finished with 1 failed item.")
+    } else {
+      f.manager.startExportMonth(year: 2026, month: 9)
+      await f.manager.waitForQueueDrained()
+    }
     let request = try #require(f.manager.exportRequests.first)
     #expect(request.failedCount == 1 && request.writtenCount == 0)
     #expect(request.failedVariantCount == (bothFail ? 2 : 1))

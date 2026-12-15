@@ -78,6 +78,9 @@ struct ExportPreparationAdmissionTests {
       let resolved = await finished(autoRun)
       try #require(resolved)
       #expect(await autoRun.value.result == .failed)
+      #expect(
+        ExportProgressPresentation.content(for: harness.manager.progressState.presentation)
+          == .active)
     }
   }
 }

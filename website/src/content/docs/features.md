@@ -53,7 +53,7 @@ Photo Export can keep an external drive (or any folder) automatically in sync wi
 - Automatic folder creation in `<year>/<month>/` for the timeline and `Collections/...` for albums and favorites
 - Albums under folders preserve their hierarchy on disk (e.g. `Collections/Albums/Trips/Iceland/`)
 - Handles both images and videos, including edits made in Photos
-- Export progress in the content-column strip below the toolbar (count, current filename, and download/render status)
+- The bottom bar shows processed items across the whole queue. **Details** shows the current file, download or render activity and remaining count. A photo or video counts once per location, even when it produces several files. Processed items include failures.
 
 If a manual export finishes with failures, the **exported** count includes items
 that wrote at least one new file and finished successfully. A photo saved to a
@@ -238,7 +238,7 @@ The shared-album pane shows an in-app banner with the same warning so the choice
 - Cancel and restart exports safely: a cancelled scan cannot change the new run’s progress or completion. A file already moved into place finishes its timestamps and history update for the original destination before a replacement export proceeds, avoiding a duplicate on retry. History storage failures retain the completed file for non-destructive Retry; process-crash recovery remains separate. An unfinished download, render or conversion cannot damage a restarted export or add failures to its result.
 - **⌘E** runs the toolbar action. **⌥⌘E** exports the current month, year, collection, folder or selected folder tiles. **⇧⌘E** runs Auto Export Now.
 - **Stop Queue** asks before clearing the whole queue. Stopping a manual export keeps your Auto Export preference. Stopping an automatic export turns it off after confirmation.
-- Queue progress visible in the content-column strip below the toolbar; Pause, Resume and Stop Queue controls remain in the toolbar
+- While **Pausing**, the current item can finish. Choose **Keep Exporting** to reverse the pause or **Resume** once paused. Queue controls are also available in the File menu.
 
 ## Existing backup import
 

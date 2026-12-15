@@ -167,7 +167,7 @@ import Testing
       f.show(progress: progress)
       try #require(
         await observe(in: f.window) {
-          contains("0/4 assets", in: f)
+          contains("Export queue · 0 of 4 items", in: f)
             && contains("Currently exporting first.JPG", in: f)
         })
       try await f.renderBarrier()
@@ -182,11 +182,11 @@ import Testing
       #expect(progress.totalJobsCompleted == 2)
       #expect(progress.totalJobsEnqueued == 5)
       #expect(f.counter.count(for: "export-progress-body") - bodies == 0)
-      #expect(contains("0/4 assets", in: f))
+      #expect(contains("Export queue · 0 of 4 items", in: f))
       clock.advance(by: 0.2)
       try #require(
         await observe(in: f.window) {
-          contains("2/5 assets", in: f)
+          contains("Export queue · 2 of 5 items", in: f)
             && contains("Rendering edited latest.JPG", in: f)
         })
       #expect(f.counter.count(for: "export-progress-body") > bodies)
@@ -356,7 +356,7 @@ import Testing
           f.window.map { NativeViewAccess.button("Dismiss", in: $0) == nil } == true
         }
         #expect(hidden)
-        #expect(!contains("3/3 assets", in: f))
+        #expect(!contains("Export queue · 3 of 3 items", in: f))
         #expect(f.manager.progressState.totalJobsCompleted == 3)
       } cleanup: {
         await expiry.releaseAll()
