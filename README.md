@@ -31,7 +31,7 @@ Photo Backup/
                 └── IMG_3124.HEIC
 ```
 
-Photo Export remembers progress for each destination and skips completed files on repeat runs. [Auto Export](https://valtteriluomapareto.github.io/photo-export/auto-export/) adds new photos while the app is running. Removing a photo from Photos leaves its exported copies in place.
+Photo Export remembers progress for each destination and skips completed files on repeat runs. The manual export count excludes identical files it finds already on disk. [Auto Export](https://valtteriluomapareto.github.io/photo-export/auto-export/) adds new photos while the app is running. Removing a photo from Photos leaves its exported copies in place.
 
 ## What gets saved
 

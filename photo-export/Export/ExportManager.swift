@@ -27,16 +27,16 @@ final class ExportManager {
     /// - Which record store records the result (timeline → `exportRecordStore`,
     ///   collection kinds → `collectionExportRecordStore`), routed by `RecordStoreRouter`.
     let placement: ExportPlacement
-    let settings: ExportSettingsSnapshot
+    let request: ExportRequest
+    var settings: ExportSettingsSnapshot { request.settings }
     var selection: ExportVersionSelection { settings.selection }
     var livePhotosPaired: Bool { settings.livePhotosPaired }
     var videoLayout: ExportVideoLayout { settings.videoLayout }
 
-    init(assetLocalIdentifier: String, placement: ExportPlacement, settings: ExportSettingsSnapshot)
-    {
+    init(assetLocalIdentifier: String, placement: ExportPlacement, request: ExportRequest) {
       self.assetLocalIdentifier = assetLocalIdentifier
       self.placement = placement
-      self.settings = settings
+      self.request = request
     }
 
     /// Year derived from the placement. Defined for timeline jobs; returns `0` for
@@ -335,9 +335,6 @@ final class ExportManager {
 
   private struct ManualRunFeedback {
     let generation: Int
-    var completedCount = 0
-    var failedCount = 0
-    var failureSignals = 0
     var failureMessage: String?
   }
   @ObservationIgnored private var manualRunFeedback: ManualRunFeedback?
@@ -489,14 +486,16 @@ final class ExportManager {
   /// incomplete run; with nothing queued it resolves an active run as `.failed`.
   @discardableResult
   private func trackPreparation(
-    generation gen: Int, priority: TaskPriority? = nil,
+    request: ExportRequest, priority: TaskPriority? = nil,
     operation: @escaping @MainActor () async -> ScanEnd
   ) -> Task<Void, Never> {
     beginRunActivityIfNeeded()
-    let id = UUID()
+    let gen = request.generation
+    let id = request.id
     let task = Task(priority: priority) { [weak self] in
       let end = await operation()
       guard let self else { return }
+      if self.isCurrent(gen) { request.finishScan(failed: end == .failed) }
       self.preparationTasks[id] = nil
       let preparing = !self.preparationTasks.isEmpty
       if self.isPreparingExport != preparing { self.isPreparingExport = preparing }
@@ -768,9 +767,35 @@ final class ExportManager {
     }
   }
 
-  private enum ExportStoreScope { case timeline, collection }
+  /// Current or most recently settled batch, in submission order. UI refresh stays
+  /// on ExportProgressState's existing coalesced presentation path.
+  @ObservationIgnored private(set) var exportRequests: [ExportRequest] = []
 
-  private func canStartExport(in scope: ExportStoreScope, logTag: String) -> Bool {
+  private func destinationID(for store: ExportRequest.Store) -> String? {
+    store == .timeline ? exportRecordStore.destinationId : collectionExportRecordStore.destinationId
+  }
+
+  private func ownsDestination(_ request: ExportRequest) -> Bool {
+    request.root == exportDestination.selectedFolderURL
+      && request.destinationID == destinationID(for: request.store)
+  }
+
+  /// Empty and failed scans also need this check. They may never enqueue a job.
+  private func ownsRequest(_ request: ExportRequest) -> Bool {
+    guard isCurrent(request.generation) else { return false }
+    guard ownsDestination(request) else {
+      interruptForDestinationUnavailable()
+      return false
+    }
+    return true
+  }
+
+  private func checkRequest(_ request: ExportRequest) throws {
+    try Task.checkCancellation()
+    guard ownsRequest(request) else { throw CancellationError() }
+  }
+
+  private func canStartExport(in scope: ExportRequest.Store, logTag: String) -> Bool {
     guard !isImporting else {
       logger.warning("\(logTag, privacy: .public) ignored: import in progress")
       return false
@@ -796,16 +821,24 @@ final class ExportManager {
 
   /// Call after entry-specific bulk/empty-input rejection, before the first await.
   private func prepareExport(
-    selectionOverride: ExportVersionSelection? = nil
-  ) -> (settings: ExportSettingsSnapshot, generation: Int) {
-    let settings = ExportSettingsSnapshot(manager: self, selectionOverride: selectionOverride)
+    in store: ExportRequest.Store, selectionOverride: ExportVersionSelection?
+  ) -> ExportRequest {
+    if !hasActiveExportWork && !queueCoordinator.isProcessing && pendingJobs.isEmpty {
+      exportRequests.removeAll()
+    }
+    let request = ExportRequest(
+      batchID: exportRequests.first?.batchID ?? activeRunContext?.runId ?? UUID(),
+      source: activeRunContext?.source ?? .manual, generation: generation, store: store,
+      destinationID: destinationID(for: store), root: exportDestination.selectedFolderURL,
+      settings: ExportSettingsSnapshot(manager: self, selectionOverride: selectionOverride))
+    exportRequests.append(request)
     clearEmptyRunMessage()
     clearQueueWarningMessage()
     // A paused queue with pending jobs must accumulate progress instead of resetting.
     if !isRunning && !queueCoordinator.isProcessing && pendingJobs.isEmpty {
       resetProgressCounters()
     }
-    return (settings, generation)
+    return request
   }
 
   func startExportMonth(year: Int, month: Int) {
@@ -823,42 +856,45 @@ final class ExportManager {
       }
     }
     startSingleScopeExport(
-      scope: "month", alreadyDoneMessage: "This month is already exported.",
+      in: .timeline, scope: "month", alreadyDoneMessage: "This month is already exported.",
       failureMessage: "Could not scan this month. Try exporting again."
-    ) { manager, settings, gen in
-      try await manager.enqueueMonth(year: year, month: month, settings: settings, generation: gen)
+    ) { manager, request in
+      try await manager.enqueueMonth(year: year, month: month, request: request)
     }
   }
 
   func startExportYear(year: Int) {
     guard canStartExport(in: .timeline, logTag: "startExportYear") else { return }
     startSingleScopeExport(
-      scope: "year", alreadyDoneMessage: "This year is already exported.",
+      in: .timeline, scope: "year", alreadyDoneMessage: "This year is already exported.",
       failureMessage: "Could not scan this year. Try exporting again."
-    ) { manager, settings, gen in
-      try await manager.enqueueYear(year: year, settings: settings, generation: gen)
+    ) { manager, request in
+      try await manager.enqueueYear(year: year, request: request)
     }
   }
 
   /// Admission and Month's queued-resume path run before this shared preparation.
   /// Wrapper closures capture scope identifiers; only the owned task promotes the manager.
   private func startSingleScopeExport(
+    in store: ExportRequest.Store,
     selectionOverride: ExportVersionSelection? = nil,
     scope: String, alreadyDoneMessage: String, failureMessage: String,
     enqueue:
-      @escaping @MainActor (ExportManager, ExportSettingsSnapshot, Int) async throws
+      @escaping @MainActor (ExportManager, ExportRequest) async throws
       -> EnqueueOutcome
   ) {
-    let (settings, gen) = prepareExport(selectionOverride: selectionOverride)
-    trackPreparation(generation: gen) { [weak self] in
-      guard let self, self.isCurrent(gen) else { return .finished }
+    let request = prepareExport(in: store, selectionOverride: selectionOverride)
+    trackPreparation(request: request) { [weak self] in
+      guard let self, self.ownsRequest(request) else { return .finished }
       do {
-        let outcome = try await enqueue(self, settings, gen)
-        guard self.isCurrent(gen) else { return .finished }
-        if outcome == .alreadyComplete { self.setEmptyRunMessage(alreadyDoneMessage) }
+        let outcome = try await enqueue(self, request)
+        guard self.ownsRequest(request) else { return .finished }
+        if outcome == .alreadyComplete && request.deferredCount == 0 && !request.incompleteScan {
+          self.setEmptyRunMessage(alreadyDoneMessage)
+        }
         return .finished
       } catch {
-        guard self.isCurrent(gen) else { return .finished }
+        guard self.ownsRequest(request) else { return .finished }
         self.handleScanFailure(failureMessage, scope: scope, error: error)
         return .failed
       }
@@ -871,9 +907,10 @@ final class ExportManager {
   func startExportAll(selectionOverride: ExportVersionSelection? = nil) -> Task<Void, Never>? {
     guard canStartExport(in: .timeline, logTag: "startExportAll") else { return nil }
     guard !isPreparingExport else { return nil }
-    let (settings, gen) = prepareExport(selectionOverride: selectionOverride)
+    let request = prepareExport(in: .timeline, selectionOverride: selectionOverride)
+    let gen = request.generation
     return runBulkExportTask(
-      generation: gen,
+      request: request,
       logTag: "startExportAll",
       partialScanWarning: "Couldn't list every year. Continuing with the photos already queued.",
       body: { [weak self] in
@@ -881,7 +918,7 @@ final class ExportManager {
         let allYears = try self.photoLibraryService.availableYears()
         let result = try await self.runBulkEnqueueLoop(items: allYears, generation: gen) { year in
           try await self.enqueueYear(
-            year: year, settings: settings, generation: gen)
+            year: year, request: request)
         }
         return result.completed
           ? .completed(
@@ -918,9 +955,10 @@ final class ExportManager {
       setEmptyRunMessage("No timeline items selected.")
       return
     }
-    let (settings, gen) = prepareExport(selectionOverride: selectionOverride)
+    let request = prepareExport(in: .timeline, selectionOverride: selectionOverride)
+    let gen = request.generation
     runBulkExportTask(
-      generation: gen,
+      request: request,
       logTag: "startExportTimelineSelection",
       partialScanWarning:
         "Couldn't scan every item in the selection. Continuing with the photos already queued.",
@@ -928,14 +966,14 @@ final class ExportManager {
         guard let self else { return .stale }
         let yearsResult = try await self.runBulkEnqueueLoop(items: years, generation: gen) { year in
           try await self.enqueueYear(
-            year: year, settings: settings, generation: gen)
+            year: year, request: request)
         }
         guard yearsResult.completed else { return .stale }
         let monthsResult = try await self.runBulkEnqueueLoop(
           items: months, generation: gen, startingFrom: yearsResult.totals
         ) { m in
           try await self.enqueueMonth(
-            year: m.year, month: m.month, settings: settings, generation: gen)
+            year: m.year, month: m.month, request: request)
         }
         return monthsResult.completed
           ? .completed(
@@ -955,12 +993,12 @@ final class ExportManager {
   func startExportFavorites(selectionOverride: ExportVersionSelection? = nil) {
     guard canStartExport(in: .collection, logTag: "startExportFavorites") else { return }
     startSingleScopeExport(
-      selectionOverride: selectionOverride,
+      in: .collection, selectionOverride: selectionOverride,
       scope: "favorites", alreadyDoneMessage: "Favorites are already exported.",
       failureMessage: "Could not scan Favorites. Try exporting again."
-    ) { manager, settings, gen in
+    ) { manager, request in
       try await manager.enqueueCollection(
-        selection: .favorites, settings: settings, generation: gen)
+        selection: .favorites, request: request)
     }
   }
 
@@ -1069,23 +1107,25 @@ final class ExportManager {
   /// the cancellation/supersession path has already cleared their old state.
   @discardableResult
   private func runBulkExportTask(
-    generation gen: Int,
+    request: ExportRequest,
     logTag: String,
     partialScanWarning: String,
     body: @escaping @MainActor () async throws -> BulkExportOutcome
   ) -> Task<Void, Never> {
-    trackPreparation(generation: gen, priority: .utility) { [weak self] in
-      guard let self, self.isCurrent(gen) else { return .finished }
+    return trackPreparation(request: request, priority: .utility) { [weak self] in
+      guard let self, self.ownsRequest(request) else { return .finished }
       do {
         let outcome = try await body()
-        if self.isCurrent(gen), case .completed(let totals, let zeroEnqueueMessage) = outcome,
-          totals.totalEnqueued == 0 && !totals.sawUnauthorized
+        guard self.ownsRequest(request) else { return .finished }
+        if case .completed(let totals, let zeroEnqueueMessage) = outcome,
+          totals.totalEnqueued == 0 && !totals.sawUnauthorized && request.deferredCount == 0
+            && !request.incompleteScan
         {
           self.setEmptyRunMessage(zeroEnqueueMessage)
         }
         return .finished
       } catch {
-        guard self.isCurrent(gen) else { return .finished }
+        guard self.ownsRequest(request) else { return .finished }
         self.logger.error(
           "\(logTag, privacy: .public) failed: \(String(describing: error), privacy: .public)"
         )
@@ -1147,9 +1187,10 @@ final class ExportManager {
   ) {
     guard canStartExport(in: .collection, logTag: logTag) else { return }
     guard !isPreparingExport else { return }
-    let (settings, gen) = prepareExport(selectionOverride: selectionOverride)
+    let request = prepareExport(in: .collection, selectionOverride: selectionOverride)
+    let gen = request.generation
     runBulkExportTask(
-      generation: gen, logTag: logTag, partialScanWarning: partialScanWarning,
+      request: request, logTag: logTag, partialScanWarning: partialScanWarning,
       body: { [weak self] in
         guard let self else { return .stale }
         let tree: [PhotoCollectionDescriptor]
@@ -1157,14 +1198,18 @@ final class ExportManager {
           tree = []
         } else {
           tree = try await self.photoLibraryService.loadCollectionTree()
-          try self.throwIfCancelledOrStale(gen)
+          try self.checkRequest(request)
         }
         let targets: [LibrarySelection]
         switch source {
         case .selection(let items):
           let buckets = CollectionsSelectionBuckets.normalize(items) { folderId in
             guard let folder = PhotoCollectionDescriptor.findFolder(id: folderId, in: tree)
-            else { return [] }
+            else {
+              request.markIncomplete()
+              self.noteManualPreparationFailure("A selected folder no longer exists.")
+              return []
+            }
             return PhotoCollectionDescriptor.albumLocalIds(under: folder)
           }
           targets =
@@ -1185,7 +1230,10 @@ final class ExportManager {
           }
         case .folder(let folderId):
           guard let folder = PhotoCollectionDescriptor.findFolder(id: folderId, in: tree) else {
-            return .completed(.init(), zeroEnqueueMessage: "That folder no longer exists.")
+            request.markIncomplete()
+            self.noteManualPreparationFailure("That folder no longer exists.")
+            self.setEmptyRunMessage("That folder no longer exists.")
+            return .completed(.init(), zeroEnqueueMessage: emptyMessage)
           }
           targets = PhotoCollectionDescriptor.albumLocalIds(under: folder).map {
             .album(collectionId: $0)
@@ -1194,7 +1242,7 @@ final class ExportManager {
           targets = ids.map { .album(collectionId: $0) }
         }
         let result = try await self.runBulkEnqueueLoop(items: targets, generation: gen) { target in
-          try await self.enqueueCollection(selection: target, settings: settings, generation: gen)
+          try await self.enqueueCollection(selection: target, request: request)
         }
         return result.completed
           ? .completed(
@@ -1212,11 +1260,12 @@ final class ExportManager {
   func startExportSharedAlbum(collectionId: String) {
     guard canStartExport(in: .collection, logTag: "startExportSharedAlbum") else { return }
     startSingleScopeExport(
-      scope: "shared-album", alreadyDoneMessage: "This shared album is already exported.",
+      in: .collection, scope: "shared-album",
+      alreadyDoneMessage: "This shared album is already exported.",
       failureMessage: "Could not scan this shared album. Try exporting again."
-    ) { manager, settings, gen in
+    ) { manager, request in
       try await manager.enqueueCollection(
-        selection: .sharedAlbum(collectionId: collectionId), settings: settings, generation: gen)
+        selection: .sharedAlbum(collectionId: collectionId), request: request)
     }
   }
 
@@ -1224,11 +1273,11 @@ final class ExportManager {
   func startExportAlbum(collectionId: String) {
     guard canStartExport(in: .collection, logTag: "startExportAlbum") else { return }
     startSingleScopeExport(
-      scope: "album", alreadyDoneMessage: "This album is already exported.",
+      in: .collection, scope: "album", alreadyDoneMessage: "This album is already exported.",
       failureMessage: "Could not scan this album. Try exporting again."
-    ) { manager, settings, gen in
+    ) { manager, request in
       try await manager.enqueueCollection(
-        selection: .album(collectionId: collectionId), settings: settings, generation: gen)
+        selection: .album(collectionId: collectionId), request: request)
     }
   }
 
@@ -1240,11 +1289,15 @@ final class ExportManager {
   @discardableResult
   private func enqueueCollection(
     selection: LibrarySelection,
-    settings: ExportSettingsSnapshot,
-    generation gen: Int
+    request: ExportRequest
   ) async throws -> EnqueueOutcome {
-    try throwIfCancelledOrStale(gen)
-    guard photoLibraryService.isAuthorized else { return unauthorizedScan() }
+    let gen = request.generation
+    let settings = request.settings
+    try checkRequest(request)
+    guard photoLibraryService.isAuthorized else {
+      request.markIncomplete()
+      return unauthorizedScan()
+    }
 
     // Resolve the placement. For `.album` and `.sharedAlbum`, the resolver needs the
     // collection tree to find the descriptor and any colliding siblings; for
@@ -1278,9 +1331,10 @@ final class ExportManager {
     )
 
     var skippedCount = 0
-    let newJobs = try await planAssetsProgressively(in: scope, generation: gen) { assets in
+    let (newJobs, scannedCount) = try await planAssetsProgressively(in: scope, generation: gen) {
+      assets in
       ExportJobPlanner.plan(
-        assets: assets, placement: placement, settings: settings,
+        assets: assets, placement: placement, request: request,
         isExported: {
           collectionExportRecordStore.isExported(
             asset: $0, placement: placement, settings: settings)
@@ -1290,18 +1344,17 @@ final class ExportManager {
             asset: asset, placement: placement, settings: settings, skippedCount: &skippedCount)
         })
     }
-    try throwIfCancelledOrStale(gen)
-    activeRunBookkeeping?.skippedCount += skippedCount
+    try checkRequest(request)
     // Placement metadata is needed only when writing records. Avoid an unacknowledged
     // metadata append on the empty-queue completion path; real jobs flush it before IO.
     if !newJobs.isEmpty {
       try await collectionExportRecordStore.withMutationAdmission {
-        try throwIfCancelledOrStale(gen)
+        try checkRequest(request)
         collectionExportRecordStore.upsertPlacement(placement)
       }
-      try throwIfCancelledOrStale(gen)
+      try checkRequest(request)
     }
-    queueCoordinator.enqueue(newJobs)
+    admit(newJobs, request: request, scanned: scannedCount, deferred: skippedCount)
     try throwIfCancelledOrStale(gen)
     logger.info(
       "Enqueued \(newJobs.count) assets for export to \(placement.relativePath, privacy: .public)"
@@ -1374,6 +1427,7 @@ final class ExportManager {
   /// correct record store, then zeros queue + run + counter state. The call sites differ
   /// only in their log line and the `finalizeActiveRun` arguments.
   private func teardownActiveWork() {
+    for request in exportRequests { request.interrupt() }
     #if DEBUG
       if controlSettlingWork != nil {
         var tasks = preparationTasks.values.map(\.task)
@@ -1486,26 +1540,30 @@ final class ExportManager {
   // `ExportQueueCoordinator.enqueue`. The three enqueue methods retain only the
   // PhotoKit fetch + `ExportJobPlanner.plan` call.
   private func enqueueMonth(
-    year: Int, month: Int, settings: ExportSettingsSnapshot, generation gen: Int
+    year: Int, month: Int, request: ExportRequest
   ) async throws -> EnqueueOutcome {
-    try throwIfCancelledOrStale(gen)
-    guard photoLibraryService.isAuthorized else { return unauthorizedScan() }
+    let gen = request.generation
+    let settings = request.settings
+    try checkRequest(request)
+    guard photoLibraryService.isAuthorized else {
+      request.markIncomplete()
+      return unauthorizedScan()
+    }
     let placement = ExportPlacement.timeline(year: year, month: month)
     var skippedCount = 0
-    let newJobs = try await planAssetsProgressively(
+    let (newJobs, scannedCount) = try await planAssetsProgressively(
       in: .timeline(year: year, month: month), generation: gen
     ) { assets in
       ExportJobPlanner.plan(
-        assets: assets, placement: placement, settings: settings,
+        assets: assets, placement: placement, request: request,
         isExported: { exportRecordStore.isExported(asset: $0, settings: settings) },
         shouldSkipForRetry: { asset, placement, _ in
           skipForAutoSyncRetry(
             asset: asset, placement: placement, settings: settings, skippedCount: &skippedCount)
         })
     }
-    try throwIfCancelledOrStale(gen)
-    activeRunBookkeeping?.skippedCount += skippedCount
-    queueCoordinator.enqueue(newJobs)
+    try checkRequest(request)
+    admit(newJobs, request: request, scanned: scannedCount, deferred: skippedCount)
     try throwIfCancelledOrStale(gen)
     logger.info("Enqueued \(newJobs.count) assets for export for \(year)-\(month)")
     return newJobs.isEmpty ? .alreadyComplete : .enqueued(newJobs.count)
@@ -1513,28 +1571,47 @@ final class ExportManager {
 
   @discardableResult
   private func enqueueYear(
-    year: Int, settings: ExportSettingsSnapshot, generation gen: Int
+    year: Int, request: ExportRequest
   ) async throws -> EnqueueOutcome {
-    try throwIfCancelledOrStale(gen)
-    guard photoLibraryService.isAuthorized else { return unauthorizedScan() }
+    let gen = request.generation
+    let settings = request.settings
+    try checkRequest(request)
+    guard photoLibraryService.isAuthorized else {
+      request.markIncomplete()
+      return unauthorizedScan()
+    }
     var skippedCount = 0
-    let newJobs = try await planAssetsProgressively(
+    var undated = 0
+    let (newJobs, scannedCount) = try await planAssetsProgressively(
       in: .timeline(year: year, month: nil), generation: gen
     ) { assets in
       ExportJobPlanner.planTimelineYear(
-        assets: assets, year: year, settings: settings,
+        assets: assets, year: year, request: request, onUndated: { undated += 1 },
         isExported: { exportRecordStore.isExported(asset: $0, settings: settings) },
         shouldSkipForRetry: { asset, placement, _ in
           skipForAutoSyncRetry(
             asset: asset, placement: placement, settings: settings, skippedCount: &skippedCount)
         })
     }
-    try throwIfCancelledOrStale(gen)
-    activeRunBookkeeping?.skippedCount += skippedCount
-    queueCoordinator.enqueue(newJobs)
+    try checkRequest(request)
+    if undated > 0 {
+      request.markIncomplete()
+      activeRunBookkeeping?.incompleteScan = true
+      noteManualPreparationFailure("Some photos have no date and could not be placed in a month.")
+    }
+    admit(newJobs, request: request, scanned: scannedCount - undated, deferred: skippedCount)
     try throwIfCancelledOrStale(gen)
     logger.info("Enqueued \(newJobs.count) assets for export for year \(year)")
     return newJobs.isEmpty ? .alreadyComplete : .enqueued(newJobs.count)
+  }
+
+  private func admit(
+    _ jobs: [ExportJob], request: ExportRequest, scanned: Int, deferred: Int
+  ) {
+    request.admit(
+      jobs: jobs.count, alreadyComplete: scanned - jobs.count - deferred, deferred: deferred)
+    activeRunBookkeeping?.skippedCount += deferred
+    queueCoordinator.enqueue(jobs)
   }
 
   /// Preserve scope-atomic enqueue while keeping each planning turn small. Buffers
@@ -1542,13 +1619,15 @@ final class ExportManager {
   private func planAssetsProgressively(
     in scope: PhotoFetchScope, generation gen: Int,
     plan: ([AssetDescriptor]) -> [ExportJob]
-  ) async throws -> [ExportJob] {
+  ) async throws -> (jobs: [ExportJob], scanned: Int) {
     try throwIfCancelledOrStale(gen)
     var jobs: [ExportJob] = []
+    var scanned = 0
     for try await batch in photoLibraryService.fetchAssetsProgressive(
       in: scope, mediaType: nil, batchSize: 200)
     {
       try throwIfCancelledOrStale(gen)
+      scanned += batch.count
       var index = 0
       while index < batch.count {
         let end = min(index + 200, batch.count)
@@ -1559,7 +1638,7 @@ final class ExportManager {
       }
     }
     try throwIfCancelledOrStale(gen)
-    return jobs
+    return (jobs, scanned)
   }
 
   /// Runs an export and returns its terminal summary. Wraps the existing fire-and-forget
@@ -1752,11 +1831,27 @@ final class ExportManager {
     guard isCurrent(gen), !hasActiveExportWork, let feedback = manualRunFeedback,
       feedback.generation == gen
     else { return }
+    let summary = manualSummary(failureMessage: feedback.failureMessage)
     manualRunFeedback = nil
-    guard feedback.completedCount > 0 || feedback.failureMessage != nil else { return }
-    progressState.manualSummary = ManualExportSummary(
-      completedCount: feedback.completedCount, failedCount: feedback.failedCount,
-      failureMessage: feedback.failureMessage)
+    progressState.manualSummary = summary
+  }
+
+  /// Roll up the same placement outcomes used by request details. Pre-scan history
+  /// matches never entered the queue, so they don't inflate its processed count.
+  private func manualSummary(failureMessage: String?) -> ManualExportSummary? {
+    guard manualRunFeedback != nil else { return nil }
+    var completed = 0
+    var failed = 0
+    var written = 0
+    for request in exportRequests where request.source == .manual {
+      completed += request.settledCount
+      failed += request.failedCount
+      written += request.writtenCount
+    }
+    guard completed > 0 || failureMessage != nil else { return nil }
+    return ManualExportSummary(
+      completedCount: completed, failedCount: failed, failureMessage: failureMessage,
+      unchangedCount: completed - failed - written)
   }
 
   // MARK: - Export Logic
@@ -1780,7 +1875,9 @@ final class ExportManager {
     try queueCoordinator.throwIfCancelledOrStale(gen)
   }
 
-  private func export(job: ExportJob, generation gen: Int) async -> ExportFailureSignal? {
+  private func export(job: ExportJob, generation gen: Int, effects: ExportJobEffects) async
+    -> ExportFailureSignal?
+  {
     var inFlight: (assetId: String, variant: ExportVariant)?
     var intendedVariant: ExportVariant = .original
     do {
@@ -1809,6 +1906,7 @@ final class ExportManager {
       else { throw CancellationError() }
       guard let metadata else {
         try throwIfCancelledOrStale(gen)
+        effects.failures.insert(.original)
         await recordVariantFailed(
           assetId: job.assetLocalIdentifier, placement: job.placement, variant: .original,
           sentinelMessage: "Asset not found", reason: nil, category: .assetMissing, at: Date())
@@ -1846,6 +1944,7 @@ final class ExportManager {
                 assetId: descriptor.id, placement: job.placement, variant: $0)
           })
       else {
+        effects.deferred = true
         activeRunBookkeeping?.skippedCount += 1
         return nil
       }
@@ -2035,7 +2134,10 @@ final class ExportManager {
         guard
           isAutoSyncVariantEligible(
             assetId: descriptor.id, placement: job.placement, variant: variant)
-        else { continue }
+        else {
+          effects.deferred = true
+          continue
+        }
         attemptedVariant = true
         do {
           try throwIfCancelledOrStale(gen)
@@ -2052,17 +2154,18 @@ final class ExportManager {
             inFlight: &inFlight,
             subfolder: subfolder,
             mayAdoptExisting: !Self.pairedVideoFollows(variant, in: orderedVariants),
-            context: destinationContext
+            effects: effects, context: destinationContext
           )
           try throwIfCancelledOrStale(gen)
           if let nextGroupStem { groupStem = nextGroupStem }
-        } catch is CancellationError {
-          throw CancellationError()
         } catch {
-          try throwIfCancelledOrStale(gen)
+          // Photos can cancel one resource while the task and destination are still
+          // valid. Only an actual loss of ownership should interrupt the queue.
+          try variantExporter.checkOwnership(destinationContext, placement: job.placement)
           logger.error(
             "Variant \(variant.rawValue, privacy: .public) failed for id: \(descriptor.id, privacy: .public) error: \(String(describing: error), privacy: .public)"
           )
+          effects.failures.insert(variant)
           let failure = await recordVariantFailed(
             assetId: descriptor.id, placement: job.placement, variant: variant,
             error: error, at: Date())
@@ -2072,6 +2175,7 @@ final class ExportManager {
       }
 
       if !attemptedVariant {
+        effects.deferred = true
         activeRunBookkeeping?.skippedCount += 1
         return nil
       }
@@ -2090,12 +2194,15 @@ final class ExportManager {
         return await runEditedFallbackOriginal(
           descriptor: descriptor, resources: resources, destDir: destDir,
           relPath: relPath, job: job, generation: gen, inFlight: &inFlight,
-          subfolder: subfolder, context: destinationContext)
+          subfolder: subfolder, effects: effects, context: destinationContext)
       }
     } catch is CancellationError {
+      effects.cancelled = true
       logger.info(
         "Export cancelled for id: \(job.assetLocalIdentifier, privacy: .public)")
-      if let inFlight, self.isCurrent(gen) {
+      if let inFlight, self.isCurrent(gen),
+        recordStoreRouter.destinationId(for: job.placement) == job.request.destinationID
+      {
         recordStoreRouter.removeInProgressVariant(
           assetId: inFlight.assetId, placement: job.placement, variant: inFlight.variant)
       }
@@ -2108,6 +2215,7 @@ final class ExportManager {
       // byte production; attribute those to the intended required variant rather
       // than inventing original history for an edited-only job.
       let failedVariant = inFlight?.variant ?? intendedVariant
+      effects.failures.insert(failedVariant)
       let failure = await recordVariantFailed(
         assetId: job.assetLocalIdentifier, placement: job.placement, variant: failedVariant,
         error: error, at: Date())
@@ -2153,7 +2261,7 @@ final class ExportManager {
     job: ExportJob,
     generation gen: Int,
     inFlight: inout (assetId: String, variant: ExportVariant)?,
-    subfolder: String? = nil, context: ExportDestinationContext
+    subfolder: String? = nil, effects: ExportJobEffects, context: ExportDestinationContext
   ) async -> ExportFailureSignal? {
     guard
       isAutoSyncVariantEligible(
@@ -2187,7 +2295,7 @@ final class ExportManager {
         generation: gen,
         inFlight: &inFlight,
         subfolder: subfolder,
-        acceptsEditedFallback: true, context: context
+        acceptsEditedFallback: true, effects: effects, context: context
       )
       try throwIfCancelledOrStale(gen)
       // Mark `.edited` with the explicit fallback sentinel so future runs
@@ -2202,10 +2310,11 @@ final class ExportManager {
       logger.info(
         "Edited fallback wrote original for id: \(descriptor.id, privacy: .public) stem: \(stem, privacy: .public)"
       )
-    } catch is CancellationError {
-      logger.info("Edited fallback cancelled for id: \(descriptor.id, privacy: .public)")
     } catch {
-      guard isCurrent(gen) else { return nil }
+      guard isCurrent(gen), !Task.isCancelled, ownsDestination(job.request) else {
+        effects.cancelled = true
+        return nil
+      }
       logger.error(
         "Edited fallback failed for id: \(descriptor.id, privacy: .public) error: \(String(describing: error), privacy: .public)"
       )
@@ -2218,6 +2327,7 @@ final class ExportManager {
       // rewrites it to `.failed`. Record the failure here so the
       // store reflects what actually happened. The asset is still re-queued
       // on the next run because `.original` is now `.failed` (not `.done`).
+      effects.failures.insert(.original)
       let failure = await recordVariantFailed(
         assetId: descriptor.id, placement: job.placement, variant: .original,
         error: error, at: Date())
@@ -2266,37 +2376,30 @@ final class ExportManager {
   /// existing `export(job:generation:)` body so the coordinator's drain loop doesn't need to
   /// know about it.
   func performExport(job: ExportJob, generation gen: Int) async {
-    let admittedRoot = exportDestination.selectedFolderURL
-    let failureSignalsBefore = manualRunFeedback?.failureSignals ?? 0
+    let effects = ExportJobEffects()
+    let request = job.request
+    guard gen == request.generation, ownsRequest(request) else { return }
     do {
       await recordStoreRouter.waitForCancellationCleanup()
       try throwIfCancelledOrStale(gen)
       await variantExporter.waitForFinalCommit(onWait: finalCommitWaitObserver)
       try throwIfCancelledOrStale(gen)
       try await recordStoreRouter.flush(placement: job.placement)
-      guard isCurrent(gen) else { return }
-      guard exportDestination.selectedFolderURL == admittedRoot else {
-        interruptForDestinationUnavailable()
-        return
-      }
-      let stop = await export(job: job, generation: gen)
-      guard isCurrent(gen) else { return }
+      guard ownsRequest(request) else { return }
+      let stop = await export(job: job, generation: gen, effects: effects)
+      guard ownsRequest(request) else { return }
       try await recordStoreRouter.flush(placement: job.placement)
-      guard isCurrent(gen) else { return }
       // Selection precedes async validation. The old identity can still be active
       // when a writer rejects its stale root, or when a completed commit is flushed.
-      guard exportDestination.selectedFolderURL == admittedRoot else {
+      guard ownsRequest(request) else { return }
+      if effects.cancelled {
         interruptForDestinationUnavailable()
         return
       }
+      request.settle(effects)
       if let stop {
         stopForDestinationFailure(stop)
         return
-      }
-      guard manualRunFeedback?.generation == gen else { return }
-      manualRunFeedback?.completedCount += 1
-      if (manualRunFeedback?.failureSignals ?? 0) > failureSignalsBefore {
-        manualRunFeedback?.failedCount += 1
       }
     } catch {
       progressState.beginSourceUpdates()
@@ -2305,15 +2408,14 @@ final class ExportManager {
       logger.error(
         "Stopping export because progress could not be saved: \(error.localizedDescription, privacy: .public)"
       )
+      guard ownsRequest(request) else { return }
+      request.settle(effects, historyFailed: true)
       // Preserve feedback before teardown clears counters and ownership. This
       // synchronous publication cannot be overtaken by a replacement generation.
-      let stopped = manualRunFeedback.map {
-        ManualExportSummary(
-          completedCount: $0.completedCount + 1, failedCount: $0.failedCount + 1,
-          failureMessage:
-            "Export stopped because progress could not be saved. Resolve the export history alert before retrying."
-        )
-      }
+      let stopped = manualSummary(
+        failureMessage:
+          "Export stopped because progress could not be saved. Resolve the export history alert before retrying."
+      )
       // Preserve final-file records retained by the store for non-destructive Retry.
       let totals = (enqueued: totalJobsEnqueued, completed: totalJobsCompleted + 1)
       teardownActiveWork()
@@ -2328,11 +2430,7 @@ final class ExportManager {
     let message = Self.destinationStopMessage(for: failure.category)
     // This job will not receive the coordinator's normal completion increment.
     let totals = (enqueued: totalJobsEnqueued, completed: totalJobsCompleted + 1)
-    let stopped = manualRunFeedback.map {
-      ManualExportSummary(
-        completedCount: $0.completedCount + 1, failedCount: $0.failedCount + 1,
-        failureMessage: message)
-    }
+    let stopped = manualSummary(failureMessage: message)
     teardownActiveWork()
     progressState.manualSummary = stopped
     // An unreachable destination is transient, like an unmount; the other stops need the
@@ -2448,7 +2546,6 @@ final class ExportManager {
   ) async {
     let owner = generation
     guard isCurrent(owner), !Task.isCancelled else { return }
-    if manualRunFeedback?.generation == owner { manualRunFeedback?.failureSignals += 1 }
     activeRunBookkeeping?.failedCount += 1
     activeRunBookkeeping?.failures.append(
       ExportRunFailureDetail(

@@ -85,6 +85,251 @@ struct ManualExportSummaryTests {
     func synchronize(_ handle: FileHandle) throws { try production.synchronize(handle) }
   }
 
+  @Test func adoptingAnExistingFileDoesNotInflateNewWrites() async throws {
+    let f = await Fixture()
+    defer { f.close() }
+    f.seed(["already", "new", "broken"], missing: ["broken"])
+    let resource = try #require(f.photos.resourcesByAssetId["already"]?.first)
+    let folder = f.destination.rootURL.appendingPathComponent("2026/09")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try FakeAssetResourceWriter.content(for: resource, assetId: "already")
+      .write(to: folder.appendingPathComponent("already.JPG"))
+
+    f.manager.startExportMonth(year: 2026, month: 9)
+    await f.manager.waitForQueueDrained()
+    let summary = try #require(f.manager.progressState.manualSummary)
+    #expect(summary.completedCount == 3)
+    #expect(summary.failedCount == 1)
+    #expect(summary.exportedCount == 1)
+    let request = try #require(f.manager.exportRequests.first)
+    #expect(request.writtenCount == 1 && request.adoptedCount == 1)
+    #expect(request.failedCount == 1 && request.remainingCount == 0)
+    #expect(summary.message == "1 exported · 1 failed")
+    #expect(f.timeline.exportInfo(assetId: "already")?.variants[.original]?.status == .done)
+    #expect(
+      try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == [
+        "already.JPG", "new.JPG",
+      ])
+  }
+
+  @Test func aPausedRequestCannotFollowTheStoreToAnotherDestination() async throws {
+    let f = await Fixture()
+    defer { f.close() }
+    f.seed(["old"])
+    f.manager.queueCoordinator.pause()
+    f.manager.startExportMonth(year: 2026, month: 9)
+    for task in f.manager.currentPreparationTasks { await task.value }
+    #expect(f.manager.pendingJobs.count == 1)
+    await f.timeline.configureAndWait(for: "B")
+    f.manager.resume()
+    await f.manager.waitForQueueDrained()
+    let request = try #require(f.manager.exportRequests.first)
+    #expect(request.destinationID == "A" && request.interrupted)
+    #expect(request.remainingCount == 1 && request.writtenCount == 0)
+    #expect(f.writer.writeCalls.isEmpty)
+    #expect(f.timeline.exportInfo(assetId: "old") == nil)
+    #expect(f.manager.progressState.manualSummary == nil)
+  }
+
+  @Test func appendedScopesKeepSeparateIdentitiesAndCountEachPlacementOnce() async throws {
+    let f = await Fixture()
+    defer { f.close() }
+    f.seed(["same"])
+    f.photos.favoritesAssets = try #require(f.photos.assetsByYearMonth["2026-9"])
+    f.manager.queueCoordinator.pause()
+    f.manager.startExportYear(year: 2026)
+    for task in f.manager.currentPreparationTasks { await task.value }
+    f.manager.startExportYear(year: 2026)
+    for task in f.manager.currentPreparationTasks { await task.value }
+    f.manager.startExportFavorites()
+    for task in f.manager.currentPreparationTasks { await task.value }
+    let batch = f.manager.exportRequests
+    try #require(batch.count == 3)
+    #expect(Set(batch.map(\.id)).count == 3)
+    #expect(Set(batch.map(\.batchID)).count == 1)
+    f.manager.startExportMonth(year: 2026, month: 9)
+    await f.manager.waitForQueueDrained()
+    #expect(f.manager.exportRequests == batch)
+    #expect(batch.map(\.writtenCount) == [1, 0, 1])
+    #expect(batch.map(\.alreadyCompleteCount) == [0, 1, 0])
+    #expect(batch.allSatisfy { $0.remainingCount == 0 })
+    #expect(f.manager.progressState.manualSummary?.exportedCount == 2)
+    #expect(f.writer.writeCalls.count == 1)
+
+    f.manager.startExportYear(year: 2026)
+    await f.manager.waitForQueueDrained()
+    let next = try #require(f.manager.exportRequests.first)
+    #expect(next.batchID != batch[0].batchID)
+    #expect(next.alreadyCompleteCount == 1 && next.admittedCount == 0)
+    #expect(f.manager.progressState.manualSummary == nil)
+  }
+
+  @Test func rejectedProgressiveScopeDoesNotCreditItsFirstPage() async throws {
+    let f = await Fixture()
+    defer { f.close() }
+    f.seed(["first"])
+    f.seed(["done", "held", "other"], year: 2027, month: 1)
+    let page = try #require(f.photos.assetsByYearMonth["2027-1"])
+    f.timeline.markVariantExported(
+      assetId: "done", variant: .original, year: 2027, month: 1, relPath: "2027/01/",
+      filename: "done.JPG", exportedAt: Date())
+    f.photos.progressiveStreamOverride = { scope in
+      guard case .timeline(2027, _) = scope else { return nil }
+      return AsyncThrowingStream { stream in
+        stream.yield(page)
+        stream.finish(throwing: CocoaError(.fileReadUnknown))
+      }
+    }
+    f.photos.yearCounts = [(2026, 1), (2027, 3)]
+    f.manager.autoSyncEligibilityCheck = { id, _, _, _ in id != "held" }
+    let result = await f.manager.runExport(
+      context: ExportRunContext(
+        source: .autoSync, visibility: .background, scope: .timelineFullLibrary, selection: .edited)
+    )
+    let request = try #require(f.manager.exportRequests.first)
+    #expect(request.incompleteScan && request.writtenCount == 1)
+    #expect(request.admittedCount == 1 && request.alreadyCompleteCount == 0)
+    #expect(request.deferredCount == 0 && result.skippedCount == 0)
+    #expect(result.result == .failed && f.manager.progressState.manualSummary == nil)
+  }
+
+  @Test(arguments: [false, true])
+  func livePhotoCountsOneItemEvenWhenBothVariantsFail(bothFail: Bool) async throws {
+    let f = await Fixture()
+    defer { f.close() }
+    f.seed(["live"])
+    let date = try #require(f.photos.assetsByYearMonth["2026-9"]?.first?.creationDate)
+    f.photos.assetsByYearMonth["2026-9"] = [
+      TestAssetFactory.makeAsset(id: "live", creationDate: date, isLivePhoto: true)
+    ]
+    f.manager.livePhotosPairedExport = true
+    if bothFail { f.writer.writeError = CocoaError(.fileReadUnknown) }
+    f.manager.startExportMonth(year: 2026, month: 9)
+    await f.manager.waitForQueueDrained()
+    let request = try #require(f.manager.exportRequests.first)
+    #expect(request.failedCount == 1 && request.writtenCount == 0)
+    #expect(request.failedVariantCount == (bothFail ? 2 : 1))
+    #expect(request.partialFailureCount == (bothFail ? 0 : 1))
+    #expect(request.remainingCount == 0)
+  }
+
+  @Test(arguments: [false, true], [false, true])
+  func missingFolderCannotBeHiddenBySuccessfulWork(missing: Bool, appended: Bool) async throws {
+    let f = await Fixture()
+    defer { f.close() }
+    if !missing {
+      f.photos.collectionTree = [
+        PhotoCollectionDescriptor(
+          id: "folder:trips", localIdentifier: "trips", title: "Trips", kind: .folder,
+          pathComponents: [], children: [])
+      ]
+    }
+    f.seed(["kept"])
+    f.photos.favoritesAssets = try #require(f.photos.assetsByYearMonth["2026-9"])
+    if appended {
+      f.manager.queueCoordinator.pause()
+      f.manager.startExportFavorites()
+      for task in f.manager.currentPreparationTasks { await task.value }
+      f.manager.startExportFolder(folderId: "trips")
+      for task in f.manager.currentPreparationTasks { await task.value }
+      f.manager.resume()
+    } else {
+      f.manager.startExportCollectionsSelection(items: [.folder(collectionId: "trips"), .favorites])
+    }
+    await f.manager.waitForQueueDrained()
+    #expect(f.manager.exportRequests.last?.incompleteScan == missing)
+    let summary = try #require(f.manager.progressState.manualSummary)
+    #expect(summary.exportedCount == 1)
+    #expect(summary.result == (missing ? .failed : .completed))
+    #expect((summary.failureMessage != nil) == missing)
+  }
+
+  @Test(arguments: [false, true])
+  func staleEmptyInventoryCannotFinishAnAutomaticRun(fails: Bool) async throws {
+    let f = await Fixture()
+    defer { f.close() }
+    let gate = AsyncCheckpoint()
+    f.photos.inventoryCheckpoint = gate
+    if fails { f.photos.collectionTreeError = CocoaError(.fileReadUnknown) }
+    let run = Task {
+      await f.manager.runExport(
+        context: ExportRunContext(
+          source: .autoSync, visibility: .background, scope: .allAlbumsFull, selection: .edited))
+    }
+    #expect(await reached(gate))
+    f.destination.selectedFolderURL = f.destination.rootURL.appendingPathComponent("other")
+    await gate.releaseAll()
+    let result = await run.value
+    #expect(result.result == .interrupted && result.cancelReason == .destinationUnavailable)
+    #expect(f.manager.exportRequests.first?.interrupted == true)
+    #expect(f.manager.emptyRunMessage == nil)
+    #expect(f.writer.writeCalls.isEmpty)
+  }
+
+  @Test(arguments: [ExportRunSource.manual, .autoSync])
+  func cancelledPhotoRequestDoesNotDisconnectTheDrive(source: ExportRunSource) async throws {
+    let f = await Fixture()
+    defer { f.close() }
+    f.seed(["cancelled", "other"])
+    f.photos.yearCounts = [(2026, 2)]
+    f.writer.writeHook = { [writer = f.writer] _ in
+      if writer.writeCalls.count == 1 { throw CancellationError() }
+    }
+    defer { f.writer.writeHook = nil }
+    let result = await f.manager.runExport(
+      context: ExportRunContext(
+        source: source, visibility: .userVisible, scope: .timelineFullLibrary, selection: .edited))
+    #expect(result.cancelReason == nil && result.result == .failed)
+    #expect(result.failedCount == 1 && result.completedCount == 2)
+    #expect(f.writer.writeCalls.count == 2)
+    let request = try #require(f.manager.exportRequests.first)
+    #expect(!request.interrupted && request.failedCount == 1 && request.writtenCount == 1)
+  }
+
+  @Test func undatedYearResultIsIncompleteRatherThanAlreadyExported() async throws {
+    let f = await Fixture()
+    defer { f.close() }
+    let undated = TestAssetFactory.makeAsset(id: "undated", creationDate: nil)
+    f.photos.progressiveStreamOverride = { _ in
+      AsyncThrowingStream { stream in
+        stream.yield([undated])
+        stream.finish()
+      }
+    }
+    f.manager.startExportYear(year: 2026)
+    await f.manager.waitForQueueDrained()
+    let request = try #require(f.manager.exportRequests.first)
+    #expect(request.incompleteScan && request.alreadyCompleteCount == 0)
+    #expect(f.manager.progressState.manualSummary?.result == .failed)
+    #expect(f.manager.emptyRunMessage == nil)
+  }
+
+  @Test func mixedAdoptionAndWriteCountAsOneNewItem() {
+    let request = ExportRequest(selection: .editedWithOriginals)
+    request.admit(jobs: 1, alreadyComplete: 0, deferred: 0)
+    let effects = ExportJobEffects()
+    effects.adopted = true
+    effects.wrote = true
+    request.settle(effects)
+    #expect(request.writtenCount == 1 && request.adoptedCount == 0 && request.remainingCount == 0)
+  }
+
+  @Test func deferredAutomaticWorkDoesNotCountAsComplete() async throws {
+    let f = await Fixture()
+    defer { f.close() }
+    f.seed(["held"])
+    f.photos.yearCounts = [(2026, 1)]
+    f.manager.autoSyncEligibilityCheck = { _, _, _, _ in false }
+    let result = await f.manager.runExport(
+      context: ExportRunContext(
+        source: .autoSync, visibility: .background, scope: .timelineFullLibrary, selection: .edited)
+    )
+    let request = try #require(f.manager.exportRequests.first)
+    #expect(request.deferredCount == 1 && request.alreadyCompleteCount == 0)
+    #expect(request.writtenCount == 0 && result.skippedCount == 1)
+    #expect(f.manager.emptyRunMessage == nil)
+  }
+
   @Test func legacyManualFailureReportsJobOutcomeWithoutNewRunPublications() async throws {
     let f = await Fixture()
     defer { f.close() }
@@ -129,6 +374,7 @@ struct ManualExportSummaryTests {
     await f.manager.waitForQueueDrained()
     let summary = try #require(f.manager.progressState.manualSummary)
     #expect(summary.completedCount == 0 && summary.result == .failed)
+    #expect(f.manager.exportRequests.first?.incompleteScan == true)
     #expect(summary.failureMessage?.isEmpty == false)
     if unauthorized {
       #expect(
@@ -308,6 +554,8 @@ struct ManualExportSummaryTests {
       await f.manager.waitForQueueDrained()
       let summary = try #require(f.manager.progressState.manualSummary)
       #expect(summary.completedCount == 2 && summary.failedCount == 0)
+      #expect(f.manager.exportRequests.map(\.incompleteScan) == [true, false])
+      #expect(f.manager.exportRequests.map(\.writtenCount) == [1, 1])
       #expect(summary.result == .failed && summary.failureMessage?.isEmpty == false)
       #expect(f.timeline.exportInfo(assetId: "appended")?.variants[.original]?.status == .done)
       f.close()
@@ -331,6 +579,9 @@ struct ManualExportSummaryTests {
     f.manager.startExportMonth(year: 2026, month: 9)
     await f.manager.waitForQueueDrained()
     #expect(f.timeline.state == .persistenceFailed)
+    let request = try #require(f.manager.exportRequests.first)
+    #expect(request.failedCount == 1 && request.writtenCount == 0)
+    #expect(request.remainingCount == 0)
     let summary = try #require(f.manager.progressState.manualSummary)
     #expect(summary.result == .failed && summary.failedCount == 1)
     #expect(summary.failureMessage?.contains("progress could not be saved") == true)

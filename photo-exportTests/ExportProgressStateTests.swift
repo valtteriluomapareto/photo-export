@@ -59,9 +59,7 @@ struct ExportProgressStateTests {
     func enqueue() {
       manager.queueCoordinator.enqueue(
         (1...3).map {
-          .init(
-            assetLocalIdentifier: "queued-\($0)", placement: .timeline(year: 2026, month: 9),
-            selection: .edited)
+          manager.queuedTestJob("queued-\($0)", placement: .timeline(year: 2026, month: 9))
         })
     }
 
@@ -95,9 +93,7 @@ struct ExportProgressStateTests {
         ]
         f.writer.checkpoint = gate
         queue.enqueue([
-          .init(
-            assetLocalIdentifier: "completing",
-            placement: .timeline(year: 2026, month: 9), selection: .edited)
+          f.manager.queuedTestJob("completing", placement: .timeline(year: 2026, month: 9))
         ])
         queue.processQueueIfNeeded()
         try #require(await gate.waitForEnter(count: 1))

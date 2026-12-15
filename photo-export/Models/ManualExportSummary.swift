@@ -6,9 +6,10 @@ struct ManualExportSummary: Equatable, Sendable {
   let completedCount: Int
   let failedCount: Int
   let failureMessage: String?
+  var unchangedCount = 0
   var isDismissed = false
 
-  var exportedCount: Int { max(0, completedCount - failedCount) }
+  var exportedCount: Int { max(0, completedCount - failedCount - unchangedCount) }
   var result: ExportRunResult {
     failedCount == 0 && failureMessage == nil ? .completed : .failed
   }

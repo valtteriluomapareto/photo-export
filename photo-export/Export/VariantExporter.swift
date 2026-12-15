@@ -182,6 +182,7 @@ final class VariantExporter {
     subfolder: String? = nil,
     acceptsEditedFallback: Bool = false,
     mayAdoptExisting: Bool = true,
+    effects: ExportJobEffects? = nil,
     context capturedContext: ExportDestinationContext? = nil
   ) async throws -> String? {
     try queueCoordinator?.throwIfCancelledOrStale(gen)
@@ -226,6 +227,7 @@ final class VariantExporter {
         errMsg = ExportVariantRecovery.editedResourceUnavailableMessage
         reason = .editedResourceUnavailable
       }
+      effects?.failures.insert(variant)
       await host?.recordVariantFailed(
         assetId: descriptor.id, placement: job.placement, variant: variant,
         sentinelMessage: errMsg, reason: reason, category: .resourceMissing, at: Date())
@@ -257,6 +259,7 @@ final class VariantExporter {
         acceptsEditedFallback: acceptsEditedFallback, context: context)
       {
       case .committed:
+        effects?.adopted = true
         measurement?.committed()
         return slot.chosenStem(forFilename: finalURL.lastPathComponent)
       case .collision(let error):
@@ -465,7 +468,7 @@ final class VariantExporter {
         tempURL, slot: slot, markedName: finalURL.lastPathComponent, descriptor: descriptor,
         job: job, variant: variant, relPath: relPath, subfolder: subfolder,
         acceptsEditedFallback: acceptsEditedFallback, mayAdoptExisting: mayAdoptExisting,
-        context: context)
+        effects: effects, context: context)
       inFlight = nil
       measurement?.committed()
       logger.info(
@@ -616,7 +619,7 @@ final class VariantExporter {
     _ stagedURL: URL, slot: ExportDestinationResolver.Slot, markedName: String,
     descriptor: AssetDescriptor, job: ExportManager.ExportJob, variant: ExportVariant,
     relPath: String, subfolder: String?, acceptsEditedFallback: Bool, mayAdoptExisting: Bool,
-    context: ExportDestinationContext
+    effects: ExportJobEffects?, context: ExportDestinationContext
   ) async throws -> String {
     let gen = context.generation
     let destinationIO = context.io
@@ -660,9 +663,12 @@ final class VariantExporter {
       {
       case .committed(let filename):
         if case .adopt = commit {
+          effects?.adopted = true
           logger.info(
             "Adopted existing identical \(filename, privacy: .public) for id: \(descriptor.id, privacy: .public) variant: \(variant.rawValue, privacy: .public)"
           )
+        } else {
+          effects?.wrote = true
         }
         return filename
       case .collision(let error):

@@ -395,9 +395,7 @@ import Testing
         let before = f.counter.count(for: "timeline-month-body:2026-8")
         f.manager.queueCoordinator.enqueue(
           ids.map {
-            .init(
-              assetLocalIdentifier: $0, placement: .timeline(year: 2026, month: 9),
-              selection: .edited)
+            f.manager.queuedTestJob($0, placement: .timeline(year: 2026, month: 9))
           })
         try #require(
           await observe(in: f.window) {
@@ -560,9 +558,7 @@ import Testing
         f.writer.checkpoint = gate
         f.manager.queueCoordinator.enqueue(
           ids.map {
-            .init(
-              assetLocalIdentifier: $0, placement: .timeline(year: 2026, month: 9),
-              selection: .edited)
+            f.manager.queuedTestJob($0, placement: .timeline(year: 2026, month: 9))
           })
         #expect(
           await observe(in: f.window) {
