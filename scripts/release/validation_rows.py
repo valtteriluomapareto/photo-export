@@ -70,6 +70,7 @@ RULES = [
     # Export pipeline.
     ("photo-export/Export/ExportQueueCoordinator.swift", ("cancel", "autoexport")),
     ("photo-export/Export/SystemExportRunActivity.swift", ("local", "cancel", "autoexport")),
+    ("photo-export/Export/AssetQueueActivity.swift", PIPELINE + ("destination", "autoexport")),
     ("photo-export/Export/ExportReservations.swift", PIPELINE + ("destination", "autoexport")),
     ("photo-export/Export/ExportJobPlanner.swift", ("local", "cancel", "autoexport")),
     ("photo-export/Export/ExportSettingsSnapshot.swift", ("local", "edited", "livephoto")),
@@ -161,6 +162,8 @@ RULES = [
     ("photo-export/Views/Shared/FirstRunWindowSizing.swift", ("authorization",)),
     ("photo-export/Views/Shared/LibraryRootView.swift", ("authorization", "collections")),
     ("photo-export/Views/Shared/AssetDetailView.swift", ("preview",)),
+    ("photo-export/Views/Shared/AssetExportStatus.swift", ("preview", "destination")),
+    ("photo-export/Views/Shared/RecordedFileReveal.swift", ("preview", "destination")),
     ("photo-export/Views/Shared/AssetDetailStatusRow.swift", ("preview",)),
     ("photo-export/Views/Shared/CoverTileView.swift", ("collections",)),
     ("photo-export/Views/Shared/CoverTileContent.swift", ("collections",)),

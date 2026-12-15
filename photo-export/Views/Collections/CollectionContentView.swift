@@ -84,7 +84,8 @@ struct CollectionContentView: View, Equatable {
         LazyVGrid(columns: columns, spacing: 10) {
           ForEach(viewModel.assets) { asset in
             CollectionAssetTile(
-              asset: asset, placement: placement, versionSelection: versionSelection,
+              asset: asset, placement: placement, shared: showsReducedQualityBanner,
+              versionSelection: versionSelection,
               livePhotosPaired: livePhotosPaired, selectedAsset: $selectedAsset,
               onSelect: { viewModel.select(assetId: asset.id) })
           }

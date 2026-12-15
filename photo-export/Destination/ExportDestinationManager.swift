@@ -109,7 +109,7 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   private let validationScopeReleaser: ((URL) -> Void)?
 
   private let validationProbe: any DestinationValidationProbing
-  private var validationGeneration = 0
+  private(set) var validationGeneration = 0
   private var validationTask: Task<Void, Never>?
   private var isValidating = false
   private struct ValidationPresentation {
@@ -301,6 +301,7 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
     !needsHistoryCheck && !isValidating && selectedFolderURL != nil && isAvailable && isWritable
   }
   /// Import only reads the backup folder — it does not require write access.
+  var canRevealFiles: Bool { canImportNow && !needsHistoryCheck }
   var canImportNow: Bool { !isValidating && selectedFolderURL != nil && isAvailable }
 
   var exportUnavailableHelp: String {

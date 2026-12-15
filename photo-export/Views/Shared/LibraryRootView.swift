@@ -92,21 +92,27 @@ struct LibraryRootView: View {
       // swiftlint:disable:next redundant_discardable_let
       let _ = bodyCounter?.record("library-root")
     #endif
-    NavigationSplitView(
-      sidebar: {
-        sidebar
-      },
-      content: {
-        contentArea
-          .safeAreaInset(edge: .top, spacing: 0) { DestinationStatusBanner() }
-      },
-      detail: {
-        SelectedAssetDetailPane(selection: assetSelection, focusedSelection: focusedSelection)
-          .environment(photoLibraryManager)
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-      }
-    )
-    .safeAreaInset(edge: .bottom, spacing: 0) { ExportProgressBar() }
+    VStack(spacing: 0) {
+      NavigationSplitView(
+        sidebar: {
+          sidebar
+        },
+        content: {
+          contentArea
+            .safeAreaInset(edge: .top, spacing: 0) { DestinationStatusBanner() }
+        },
+        detail: {
+          SelectedAssetDetailPane(selection: assetSelection, focusedSelection: focusedSelection)
+            .environment(photoLibraryManager)
+            .environment(
+              \.revealDestination,
+              exportDestinationManager.canRevealFiles ? exportDestinationManager.destinationId : nil
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+      )
+      ExportProgressBar()
+    }
     .toolbar {
       ToolbarItem(placement: .navigation) {
         sectionPicker
@@ -486,20 +492,24 @@ struct LibraryRootView: View {
   /// the title via the placement metadata anyway.
   private func albumTitle(forCollectionId id: String) -> String {
     let tree = photoLibraryManager.libraryRefresh.tree ?? []
-    return findTitle(kind: .album, id: id, in: tree) ?? "Album"
+    return PhotoCollectionDescriptor.findTitle(kind: .album, id: id, in: tree) ?? "Album"
   }
 
   private func folderTitle(forCollectionId id: String) -> String {
     let tree = photoLibraryManager.libraryRefresh.tree ?? []
-    return findTitle(kind: .folder, id: id, in: tree) ?? "Folder"
+    return PhotoCollectionDescriptor.findTitle(kind: .folder, id: id, in: tree) ?? "Folder"
   }
 
   private func sharedAlbumTitle(forCollectionId id: String) -> String {
     let tree = photoLibraryManager.libraryRefresh.tree ?? []
-    return findTitle(kind: .sharedAlbum, id: id, in: tree) ?? "Shared Album"
+    return PhotoCollectionDescriptor.findTitle(kind: .sharedAlbum, id: id, in: tree)
+      ?? "Shared Album"
   }
 
-  private func findTitle(
+}
+
+extension PhotoCollectionDescriptor {
+  fileprivate static func findTitle(
     kind: PhotoCollectionDescriptor.Kind, id: String,
     in tree: [PhotoCollectionDescriptor]
   ) -> String? {
@@ -522,7 +532,25 @@ private struct SelectedAssetDetailPane: View {
   @Environment(CollectionExportRecordStore.self) private var collectionExportRecordStore
   let selection: AssetSelectionModel
   let focusedSelection: LibrarySelection?
-  var body: some View { AssetDetailView(asset: selection.asset, placement: placement) }
+  var body: some View {
+    AssetDetailView(asset: selection.asset, placement: placement, scope: scope)
+  }
+
+  private var scope: AssetDetailScope? {
+    switch focusedSelection {
+    case let .timelineMonth(year, month):
+      return .init(kind: .timeline, title: "\(MonthFormatting.name(for: month)) \(year)")
+    case .favorites: return .init(kind: .favorites, title: "Favorites")
+    case .album(let id), .sharedAlbum(let id):
+      let shared = focusedSelection == .sharedAlbum(collectionId: id)
+      guard let tree = photoLibraryManager.libraryRefresh.tree,
+        let title = PhotoCollectionDescriptor.findTitle(
+          kind: shared ? .sharedAlbum : .album, id: id, in: tree)
+      else { return nil }
+      return .init(kind: shared ? .sharedAlbum : .album, title: title.isEmpty ? "Untitled" : title)
+    default: return nil
+    }
+  }
 
   private var placement: ExportPlacement? {
     guard let focusedSelection else { return nil }

@@ -98,7 +98,8 @@ struct MonthContentView: View, Equatable {
         LazyVGrid(columns: columns, spacing: 10) {
           ForEach(viewModel.assets) { asset in
             TimelineAssetTile(
-              asset: asset, versionSelection: versionSelection, livePhotosPaired: livePhotosPaired,
+              asset: asset, placement: .timeline(year: year, month: month),
+              versionSelection: versionSelection, livePhotosPaired: livePhotosPaired,
               selectedAsset: $selectedAsset, onSelect: { viewModel.select(assetId: asset.id) })
           }
         }

@@ -847,6 +847,16 @@ final class ExportRecordStore {
   }
 
   /// Observes this tile's record without subscribing the grid to all record changes.
+  func tileHistory(assetId: String) -> AssetHistory {
+    _ = tileHistoryRevision
+    access(keyPath: \.recordsById[assetId])
+    let record = recordsById[assetId]
+    return AssetHistory(
+      variants: record?.variants ?? [:], destination: configuredDestinationId,
+      ready: state == .ready,
+      recordedYear: record?.year, recordedMonth: record?.month)
+  }
+
   func isExportedForTile(
     asset: AssetDescriptor, selection: ExportVersionSelection, livePhotosPaired: Bool
   ) -> Bool {

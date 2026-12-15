@@ -41,7 +41,7 @@ struct AssetTileObservationTests {
       rootView: Host(
         asset: asset, placement: current, selection: selection
       )
-      .environment(library).environment(h.collectionStore)
+      .environment(library).environment(h.collectionStore).environment(h.manager)
       .environment(\.accessibilityEnabled, true))
     defer {
       window.orderOut(nil)
@@ -53,6 +53,18 @@ struct AssetTileObservationTests {
       try? FileManager.default.removeItem(at: h.storeRoot)
     }
     window.orderFront(nil)
+    try #require(
+      await observe(in: window) {
+        NativeViewAccess.texts(in: window).contains { $0.hasPrefix("Photo, not yet exported") }
+      })
+    var job = h.manager.queuedTestJob(asset.id, placement: current)
+    job.outputs = [.original]
+    h.manager.queueCoordinator.enqueue([job])
+    try #require(
+      await observe(in: window) {
+        NativeViewAccess.texts(in: window).contains { $0.hasPrefix("Photo, queued") }
+      })
+    h.manager.cancelAndClear()
     try #require(
       await observe(in: window) {
         NativeViewAccess.texts(in: window).contains { $0.hasPrefix("Photo, not yet exported") }
