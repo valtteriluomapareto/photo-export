@@ -35,12 +35,6 @@ final class VariantExporter {
     func setCurrentJobVariant(_ variant: ExportVariant?)
     func clearRenderActivity()
 
-    /// Reads the HEIC→JPEG toggle's current value. Read at write
-    /// time so a mid-run toggle change takes effect on the next variant
-    /// without an in-flight reconfigure; the queue is small enough that a
-    /// flip mid-run is bounded.
-    var convertHEICToJPEG: Bool { get }
-
     // Bookkeeping-aware failure recording (updates run-summary failure counters in
     // addition to writing the record). The exporter never bypasses this for the
     // sentinel-message path — bookkeeping is load-bearing for `ExportRunSummary`.
@@ -211,7 +205,7 @@ final class VariantExporter {
     // forwarded so the `.edited` case can synthesize a JPEG from a HEIC source.
     let producer = ResourceSelection.selectProducer(
       variant: variant, from: resources, descriptor: descriptor,
-      convertHEICToJPEG: host?.convertHEICToJPEG ?? false)
+      convertHEICToJPEG: job.settings.convertHEICToJPEG)
 
     guard let originalFilename = producer.originalFilename else {
       let errMsg: String
@@ -272,7 +266,11 @@ final class VariantExporter {
 
     let reuseSource: (url: URL, relativePath: String)?
     if let reuse = recordStoreRouter.findReuseSource(
-      assetId: descriptor.id, variant: variant, currentPlacement: job.placement),
+      assetId: descriptor.id, variant: variant, currentPlacement: job.placement,
+      acceptsFilename: { filename in
+        variant != .edited || descriptor.mediaType != .image
+          || ResourceSelection.sameImageFormat(filename, originalFilename)
+      }),
       case let destinationRoot = context.root
     {
       let sourceRelPath = ExportMediaPathPolicy.relativePath(
@@ -313,7 +311,7 @@ final class VariantExporter {
       }
       try checkOwnership(context, placement: job.placement)
 
-      // Reuse-source copy path: if `(asset, variant)` is already exported under another
+      // Reuse-source copy path: if a compatible output already exists under another
       // placement, copy the existing file rather than re-fetching from PhotoKit. On APFS
       // the copy is a CoW clone (no extra disk usage); on non-APFS it's a real copy.
       // PhotoKit fallback only on source-side errors (the prior `.done` record is stale);

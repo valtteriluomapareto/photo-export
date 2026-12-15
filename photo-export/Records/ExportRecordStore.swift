@@ -838,6 +838,14 @@ final class ExportRecordStore {
       convertHEIC: convertHEIC)
   }
 
+  /// Planning uses the request's settings, even if coverage for the next export has changed.
+  func isExported(asset: AssetDescriptor, settings: ExportSettingsSnapshot) -> Bool {
+    trackRecords()
+    return isExportedUntracked(
+      asset: asset, selection: settings.selection, livePhotosPaired: settings.livePhotosPaired,
+      convertHEIC: settings.convertHEICToJPEG)
+  }
+
   /// Observes this tile's record without subscribing the grid to all record changes.
   func isExportedForTile(
     asset: AssetDescriptor, selection: ExportVersionSelection, livePhotosPaired: Bool

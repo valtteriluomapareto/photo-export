@@ -1384,6 +1384,16 @@ final class CollectionExportRecordStore {
       livePhotosPaired: livePhotosPaired, convertHEIC: convertHEIC)
   }
 
+  /// Planning uses the request's settings, even if coverage for the next export has changed.
+  func isExported(
+    asset: AssetDescriptor, placement: ExportPlacement, settings: ExportSettingsSnapshot
+  ) -> Bool {
+    trackRecords()
+    return isExportedUntracked(
+      asset: asset, placement: placement, selection: settings.selection,
+      livePhotosPaired: settings.livePhotosPaired, convertHEIC: settings.convertHEICToJPEG)
+  }
+
   /// Observes one asset within one placement; aggregate queries retain their shared revision.
   func isExportedForTile(
     asset: AssetDescriptor, placement: ExportPlacement,

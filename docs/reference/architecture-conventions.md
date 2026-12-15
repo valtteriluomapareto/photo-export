@@ -942,7 +942,13 @@ assigns a month per dated asset, and a collection resolves one placement and der
 scope from the selection. Completion is checked before retry eligibility. Only a complete,
 nonempty collection scan admits placement metadata; a partial scan appends no jobs or skips.
 
-`ExportSettingsSnapshot` owns the capture policy for selection, Live Photo paired-video export, and video layout. Add future click-time settings to that value and its capture initializer, then consume them where needed; start methods, enqueue helpers and planners transport the same value. `ExportJob` stores it once, with computed compatibility accessors. Only the manager-reading initializer is `@MainActor`; scalar construction and the value itself remain pure. A run-context selection override must never mutate the toolbar selection. HEIC-to-JPEG conversion deliberately remains live at planning/write time and is excluded from this snapshot.
+`ExportSettingsSnapshot` owns the capture policy for selection, Live Photo paired-video export, video layout, and HEIC conversion. Add future click-time settings to that value and its capture initializer, then consume them where needed; start methods, enqueue helpers and planners transport the same value. `ExportJob` stores it once, with computed compatibility accessors. Only the manager-reading initializer is `@MainActor`; scalar construction and the value itself remain pure. A run-context selection override must never mutate the toolbar selection.
+
+Each accepted request, including each Auto Export scope, uses its captured conversion setting
+for completion filtering, retry eligibility, variant selection, paired names and writing.
+Coverage queries in the UI continue to follow current preferences. The same edited still
+can be HEIC in one placement and JPEG in another. Reuse compares the recorded filename
+extension with the producer's output format and skips incompatible sources.
 
 ## Manual export feedback
 
