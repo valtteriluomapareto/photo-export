@@ -65,6 +65,24 @@ import Testing
         manager.progressState.totalJobsCompleted = 3
       }
 
+      func seedFailure(covered: Bool = false) {
+        let request = ExportRequest(
+          batchID: UUID(), source: .manual, generation: 1, store: .timeline,
+          destinationID: "A", root: manager.exportDestination.selectedFolderURL,
+          settings: .init(selection: .edited))
+        request.admit(jobs: 1, alreadyComplete: 0, deferred: 0)
+        let effects = ExportJobEffects()
+        effects.failures.insert(.original)
+        request.captureFailures(
+          effects, asset: "failed", placement: .timeline(year: 2026, month: 9))
+        request.settle(effects)
+        request.finishScan(failed: false)
+        manager.progressState.requests = [request]
+        timeline.markVariantFailed(
+          assetId: "failed", variant: .original, error: "Write failed",
+          reason: covered ? .pairedVideoUnavailable : nil, at: Date())
+      }
+
       func show(
         initialSize: CGSize = CGSize(width: 800, height: 120),
         progress: ExportProgressState? = nil,
@@ -196,6 +214,7 @@ import Testing
     func multilineFailureFitsFirstLayoutAndMountedReplacements(initialHeight: Double) async throws {
       let f = await Fixture()
       defer { f.close() }
+      f.seedFailure()
       let path =
         "/Volumes/Family Photo Backup/Collections/Albums/"
         + "Summer trips with family and friends/Coastal walks and mountain holidays/"
@@ -259,6 +278,7 @@ import Testing
     {
       let f = await Fixture()
       defer { f.close() }
+      f.seedFailure()
       f.manager.progressState.manualSummary = ManualExportSummary(
         completedCount: 3, failedCount: 1, failureMessage: nil)
       f.show()
@@ -288,6 +308,21 @@ import Testing
       #expect(dismiss.accessibilityPerformPress?() == true)
 
     }
+    @Test func coveredOrUnrelatedFailuresDoNotOfferIssues() async throws {
+      let f = await Fixture()
+      defer { f.close() }
+      f.seedFailure(covered: true)
+      f.timeline.markVariantFailed(
+        assetId: "unrelated", variant: .original, error: "Old issue", at: Date())
+      f.manager.progressState.manualSummary = .init(
+        completedCount: 1, failedCount: 1, failureMessage: nil)
+      f.show()
+      try #require(await observe { contains("0 exported · 1 failed", in: f) })
+      let window = try #require(f.window)
+      #expect(NativeViewAccess.button("View Issues", in: window) == nil)
+      #expect(NativeViewAccess.button("Details", in: window) != nil)
+    }
+
     @Test func settingsSharedEnvironmentSupportsAllTabs() async throws {
       let f = await Fixture()
       defer { f.close() }
@@ -337,6 +372,38 @@ import Testing
       let press = try #require(button.accessibilityPerformPress as (() -> Bool)?)
       _ = press()
       #expect(f.loginService.opened == 1)
+    }
+
+    @Test func openDetailsKeepsResultVisibleAcrossCompletion() async throws {
+      let f = await Fixture()
+      defer { f.close() }
+      let progress = f.manager.progressState
+      let job = f.manager.queuedTestJob("held", placement: .timeline(year: 2026, month: 9))
+      f.manager.queueCoordinator.enqueue([job])
+      progress.totalJobsCompleted = 0
+      progress.requests = [job.request]
+      progress.queue.id = job.request.batchID
+      f.show()
+      let window = try #require(f.window)
+      try #require(
+        await observe(in: window) {
+          NativeViewAccess.button("Details", in: window) != nil
+        })
+      let button = try #require(NativeViewAccess.button("Details", in: window))
+      #expect(button.accessibilityPerformPress?() == true)
+      try #require(await observe(in: window) { f.counter.count(for: "details-open") > 0 })
+      let effects = ExportJobEffects()
+      effects.wrote = true
+      job.request.settle(effects)
+      job.request.finishScan(failed: false)
+      progress.totalJobsCompleted = progress.totalJobsEnqueued
+      progress.manualSummary = .init(completedCount: 1, failedCount: 0, failureMessage: nil)
+      try await f.renderBarrier()
+      #expect(progress.manualSummary?.isDismissed == false)
+      #expect(f.counter.count(for: "details-closed") == 0)
+      progress.requests = []
+      progress.flushPresentation()
+      try #require(await observe(in: window) { f.counter.count(for: "details-closed") > 0 })
     }
 
     @Test func successExpiryHidesCompletedSummary() async throws {

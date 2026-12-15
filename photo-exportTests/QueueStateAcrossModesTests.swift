@@ -120,6 +120,10 @@ struct QueueStateAcrossModesTests {
       m.startExportAlbum(collectionId: "A")
       try #require(await write.waitForEnter(count: 1))
       let batch = try #require(m.progressState.presentation.queue.id)
+      let details = try #require(m.progressState.presentation.receipt)
+      #expect(details.groups.first?.title == "Album-A")
+      #expect(details.groups.first?.state == .exporting)
+      #expect(details.remaining == 1)
       if append {
         h.photoLib.fetchAssetsCheckpointByAlbumId["B"] = scan
         m.startExportAlbum(collectionId: "B")
@@ -141,10 +145,15 @@ struct QueueStateAcrossModesTests {
         for task in m.currentPreparationTasks { await task.value }
         #expect(m.queueCount == 1 && m.isPaused)
         #expect(m.progressState.presentation.remaining == 1)
+        let paused = try #require(m.progressState.presentation.receipt)
+        #expect(paused.groups.map(\.title) == ["Album-A", "Album-B"])
+        #expect(paused.processed == 1 && paused.remaining == 1)
+        #expect(ExportCommands.Stop(m)?.remaining(m) == paused.remaining)
         m.resume()
       }
       await m.waitForQueueDrained()
       #expect(m.progressState.presentation.phase == .idle)
+      #expect(m.progressState.presentation.receipt?.remaining == 0)
       #expect(m.progressState.presentation.manualSummary?.exportedCount == (append ? 2 : 1))
     } cleanup: {
       await write.releaseAll()

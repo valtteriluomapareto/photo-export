@@ -63,7 +63,7 @@ extension ExportProgressState.Presentation {
 struct QueueProgressRow: View {
   @Environment(ExportManager.self) private var manager
   @State private var stop: ExportCommands.Stop?
-  @State private var showsDetails = false
+  @Binding var detailsID: UUID?
   @FocusState private var detailsFocused: Bool
   let snapshot: ExportProgressState.Presentation
 
@@ -79,13 +79,17 @@ struct QueueProgressRow: View {
   }
 
   private func showStop() {
-    guard ownsBatch, !showsDetails else { return }
+    guard ownsBatch, detailsID == nil else { return }
+    manager.progressState.flushPresentation()
+    guard ownsBatch else { return }
     stop = ExportCommands.Stop(manager)
   }
 
   private func showDetails() {
     guard ownsBatch, stop == nil else { return }
-    showsDetails = true
+    manager.progressState.flushPresentation()
+    guard ownsBatch else { return }
+    detailsID = snapshot.receipt?.id
   }
 
   private var commands: QueueActions {
@@ -118,13 +122,11 @@ struct QueueProgressRow: View {
     .background(.bar)
     .overlay(alignment: .top) { Divider() }
     .sheet(item: $stop) { QueueStopConfirmation(stop: $0) }
-    .popover(isPresented: $showsDetails) {
-      QueueDetails(snapshot: snapshot)
-        .onDisappear { detailsFocused = true }
+    .onChange(of: detailsID) { old, new in
+      if new == nil && old == snapshot.receipt?.id { detailsFocused = true }
     }
     .focusedSceneValue(\.queueActions, commands)
     .onChange(of: snapshot.queue.id) {
-      showsDetails = false
       stop = nil
     }
   }
@@ -194,6 +196,7 @@ struct QueueProgressRow: View {
       }
     }
     .fixedSize()
+    .accessibilityLabel("Details")
     .focused($detailsFocused)
   }
 
@@ -217,26 +220,5 @@ struct QueueProgressRow: View {
       }
       .fixedSize()
     }
-  }
-}
-
-private struct QueueDetails: View {
-  let snapshot: ExportProgressState.Presentation
-  var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text(snapshot.title).font(.headline)
-      if let destination = snapshot.queue.destination {
-        Text(destination.path).textSelection(.enabled)
-      }
-      if let group = snapshot.group { Text(group).fontWeight(.medium) }
-      if !snapshot.activity.isEmpty { Text(snapshot.activity) }
-      Text(snapshot.remainingText)
-      Text(
-        "Processed items include failures. A photo or video counts once per export location, even when it produces several files."
-      )
-      .foregroundStyle(.secondary)
-    }
-    .fixedSize(horizontal: false, vertical: true)
-    .padding(16).frame(width: 360)
   }
 }
