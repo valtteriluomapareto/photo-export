@@ -1121,7 +1121,8 @@ struct ExportManagerRunExportTests {
   /// first album's jobs queue, then the second throws, the catch block elects
   /// to drain the partial queue, and `incompleteScan` flips the natural
   /// `.completed` to `.failed` in `finalizeActiveRun`.
-  @Test func allAlbumsFullPartialEnqueueResolvesFailed() async {
+  @Test(arguments: [ExportRunSource.manual, .autoSync])
+  func allAlbumsFullPartialEnqueueResolvesFailed(source: ExportRunSource) async {
     let harness = await makeHarness()
     await withCleanup {
       let asset = TestAssetFactory.makeAsset(id: "a1")
@@ -1141,7 +1142,12 @@ struct ExportManagerRunExportTests {
         domain: "Test", code: 7, userInfo: [NSLocalizedDescriptionKey: "boom"])
 
       let summary = await harness.manager.runExport(
-        context: makeContext(scope: .allAlbumsFull))
+        context: .init(
+          source: source, visibility: source == .manual ? .userVisible : .background,
+          scope: .allAlbumsFull, selection: .edited))
+      if source == .autoSync {
+        #expect(harness.manager.progressState.presentation.notice?.message.contains("scan") == true)
+      }
 
       #expect(summary.result == .failed)
       #expect(summary.completedCount >= 1)

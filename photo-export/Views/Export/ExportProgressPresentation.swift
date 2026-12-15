@@ -6,6 +6,7 @@ enum ExportProgressPresentation {
     case hidden
     case summary(ManualExportSummary)
     case active
+    case notice(ExportProgressState.Notice)
     case empty(String)
   }
 
@@ -13,7 +14,8 @@ enum ExportProgressPresentation {
     if let summary = source.manualSummary {
       return summary.isDismissed ? .hidden : .summary(summary)
     }
-    if source.totalJobsEnqueued > 0 { return .active }
+    if let notice = source.notice { return .notice(notice) }
+    if source.phase != .idle { return .active }
     return source.emptyRunMessage.map(Content.empty) ?? .hidden
   }
 

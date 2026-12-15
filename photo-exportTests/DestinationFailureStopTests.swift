@@ -210,6 +210,17 @@ struct DestinationFailureStopTests {
     #expect(summary.failedCount == 1)
     #expect(summary.failures.count == 1)
     #expect(summary.failures.first?.category == category)
+    let progress = f.manager.progressState
+    if source == .autoSync {
+      let notice = try #require(progress.presentation.notice)
+      #expect(notice.message == ExportManager.destinationStopMessage(for: category))
+      #expect(progress.manualSummary == nil)
+      f.manager.interruptForDestinationUnavailable()
+      #expect(progress.presentation.notice == notice)
+    } else {
+      #expect(progress.presentation.manualSummary?.result == .failed)
+      #expect(progress.presentation.notice == nil)
+    }
     #expect(f.writer.writeCalls.count == 1)
     for id in f.ids.dropFirst() { #expect(f.variants(id).isEmpty) }
     await f.close()

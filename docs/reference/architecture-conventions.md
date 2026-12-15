@@ -957,6 +957,12 @@ extension with the producer's output format and skips incompatible sources.
 
 ## Manual export feedback
 
+The bottom bar reads one `ExportProgressState.Presentation`. It coalesces per-file
+updates over 200 ms and flushes phase transitions within the owning synchronous
+source transaction. A requested pause while writing means Pausing. A scan may
+still be active at equal job counters. Only actual drain after all scans can
+finish a run. Destination interruption and confirmed Stop retain distinct notices.
+
 Manual terminal feedback lives on `ExportProgressState.manualSummary`, not on the
 AutoSync run publications. Legacy actions keep their nil `activeRunContext` and do not
 emit new `completedRunsPublisher` values. Capture manual ownership before run-context

@@ -202,6 +202,9 @@ struct HistoryWriteFailureTests {
       #expect(summary.result == .failed)
       #expect(summary.failedCount == 1)
       #expect(summary.failures.count == 1)
+      #expect(
+        f.manager.progressState.presentation.notice?.message.contains("progress could not be saved")
+          == true)
       #expect(summary.failures.first?.assetId == asset.id)
       #expect(summary.failures.first?.variant == .original)
       #expect(summary.failures.first?.placement.kind == .timeline)

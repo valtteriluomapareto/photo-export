@@ -1,22 +1,7 @@
 import SwiftUI
 
-/// Persistent, full-width progress strip that lives between the toolbar
-/// and the NavigationSplitView content area.
-///
-/// Why this lives outside the toolbar: macOS's toolbar overflow logic
-/// pushes whole `ToolbarItem`s into the `≫` menu when the toolbar is too
-/// narrow to fit them all, with no per-item-priority hook. A progress
-/// indicator that only shows up while you're hovering an overflow menu
-/// is worse than no indicator — the user can't tell if anything is
-/// happening. Anchoring the bar to the window via `safeAreaInset` means
-/// it survives every toolbar overflow state and any sidebar/detail
-/// width.
-///
-/// The bar auto-hides when there is no work and no transient empty-run
-/// message. While hidden it occupies zero height — the content area
-/// keeps its full real estate when the queue is idle.
+/// The library window reserves space below all three columns only while showing feedback.
 struct ExportProgressBar: View {
-  @Environment(ExportManager.self) private var exportManager
   /// Display progress through the owner's coalesced snapshot while actions validate
   /// against the exact current summary identity.
   @Environment(ExportProgressState.self) private var progressState
@@ -55,8 +40,18 @@ struct ExportProgressBar: View {
           if let warning = progressState.presentation.queueWarningMessage {
             queueWarningBanner(message: warning)
           }
-          progressContent
+          QueueProgressRow(snapshot: progressState.presentation)
         }
+      case .notice(let notice):
+        HStack {
+          Label(notice.message, systemImage: "stop.circle")
+          Spacer()
+          Button("Dismiss", systemImage: "xmark") {
+            if progressState.notice?.id == notice.id { progressState.notice = nil }
+          }.labelStyle(.iconOnly)
+        }
+        .padding(12)
+        .background(.bar)
       case .empty(let message):
         emptyRunBanner(message: message)
       }
@@ -110,7 +105,7 @@ struct ExportProgressBar: View {
     // can otherwise shrink its window again on each layout pass.
     .fixedSize(horizontal: false, vertical: true)
     .background(.bar)
-    .overlay(alignment: .bottom) { Divider() }
+    .overlay(alignment: .top) { Divider() }
   }
 
   /// Persistent warning rendered above the progress strip when an enqueue partially
@@ -132,87 +127,8 @@ struct ExportProgressBar: View {
     .padding(.vertical, 6)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(.bar)
-    .overlay(alignment: .bottom) {
+    .overlay(alignment: .top) {
       Divider()
-    }
-  }
-
-  // MARK: - Active progress
-
-  private var progressContent: some View {
-    let total = progressState.presentation.totalJobsEnqueued
-    let done = progressState.presentation.totalJobsCompleted
-    let fraction = total > 0 ? Double(done) / Double(total) : 0
-
-    return HStack(alignment: .center, spacing: 12) {
-      ProgressView(value: fraction)
-        .progressViewStyle(.linear)
-        .frame(maxWidth: 240)
-        .layoutPriority(2)
-
-      Text("\(done)/\(total) assets")
-        .font(.caption)
-        .monospacedDigit()
-        .fixedSize()
-        .layoutPriority(2)
-        .help(progressCountTooltip)
-
-      currentAssetLabel
-        .layoutPriority(1)
-
-      Spacer(minLength: 0)
-    }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 6)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(.bar)
-    .overlay(alignment: .bottom) {
-      Divider()
-    }
-  }
-
-  /// Filename + render-activity hint. The hint is a separate Text so it
-  /// stays visible when the filename middle-truncates.
-  private var currentAssetLabel: some View {
-    HStack(alignment: .center, spacing: 4) {
-      Text(progressState.presentation.currentAssetFilename ?? "")
-        .font(.caption)
-        .foregroundColor(.secondary)
-        .lineLimit(1)
-        .truncationMode(.middle)
-      if let hint = renderActivityHint {
-        Text(hint)
-          .font(.caption)
-          .foregroundColor(.secondary)
-          .lineLimit(1)
-          .fixedSize()
-      }
-    }
-    .accessibilityLabel(
-      ExportProgressPresentation.currentAssetLabel(
-        filename: progressState.presentation.currentAssetFilename,
-        activity: progressState.presentation.renderActivity))
-  }
-
-  private var renderActivityHint: String? {
-    switch progressState.presentation.renderActivity {
-    case .none: return nil
-    case .downloading: return "(downloading…)"
-    case .rendering: return "(rendering…)"
-    }
-  }
-
-  private var progressCountTooltip: String {
-    switch exportManager.versionSelection {
-    case .editedWithOriginals:
-      return
-        "Counts assets, not files. Each adjusted asset writes both an edited file and a "
-        + "_orig companion but counts once. The filename is whichever file is currently "
-        + "being written."
-    case .edited:
-      return
-        "Counts assets. The filename is the file currently being written for the asset "
-        + "in progress."
     }
   }
 
@@ -238,7 +154,7 @@ struct ExportProgressBar: View {
     .padding(.vertical, 6)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(.bar)
-    .overlay(alignment: .bottom) {
+    .overlay(alignment: .top) {
       Divider()
     }
   }

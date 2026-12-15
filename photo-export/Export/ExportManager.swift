@@ -359,7 +359,7 @@ final class ExportManager {
   /// Without this, the pause button shows up during the second case but `pause()` no-ops,
   /// leaving the user unable to park a partially-enqueued batch.
   var canTogglePause: Bool {
-    isRunning || queueCount > 0
+    isRunning || queueCount > 0 || (isPaused && isPreparingExport)
   }
 
   /// `true` when a manual export action (Export Year, Export Month, Export Folder,
@@ -509,6 +509,8 @@ final class ExportManager {
       guard self?.isCurrent(gen) == true else { return }
       let end = await operation()
       guard let self else { return }
+      self.progressState.beginSourceUpdates()
+      defer { self.progressState.endSourceUpdates() }
       if self.isCurrent(gen) { request.finishScan(failed: end == .failed) }
       self.preparationTasks[id] = nil
       let preparing = !self.preparationTasks.isEmpty
@@ -517,6 +519,7 @@ final class ExportManager {
         self.reservations.finishScanning()
       }
       if self.isPreparingExport != preparing { self.isPreparingExport = preparing }
+      if self.isCurrent(gen) { self.progressState.queue.preparing = preparing }
       if self.isCurrent(gen) {
         if end == .failed, self.pendingJobs.isEmpty {
           if self.activeRunContext != nil {
@@ -536,6 +539,11 @@ final class ExportManager {
     preparationTail = task
     preparationTasks[id] = (gen, task)
     if !isPreparingExport { isPreparingExport = true }
+    if isCurrent(gen) {
+      progressState.queue = .init(
+        id: request.batchID, destination: request.root, automatic: request.source == .autoSync,
+        preparing: true, paused: isPaused, writing: isRunning)
+    }
     return task
   }
 
@@ -706,6 +714,7 @@ final class ExportManager {
       .sink { [weak self] running in
         guard let self else { return }
         self.isRunning = running
+        self.progressState.queue.writing = running
         if !running { self.exportDestination.resetDirectoryResolution() }
         self.progressState.flushPresentation()
       }
@@ -713,11 +722,16 @@ final class ExportManager {
     self.queueCoordinator.$isPaused
       .sink { [weak self] in
         self?.isPaused = $0
+        self?.progressState.queue.paused = $0
         self?.progressState.flushPresentation()
       }
       .store(in: &queueCancellables)
     self.queueCoordinator.$queueCount
-      .sink { [weak self] in self?.queueCount = $0 }
+      .sink { [weak self] count in
+        guard let self else { return }
+        self.queueCount = count
+        self.progressState.nextPlacement = count > 0 ? self.pendingJobs.first?.placement : nil
+      }
       .store(in: &queueCancellables)
     self.queueCoordinator.$totalJobsEnqueued
       .sink { [weak self] in self?.progressState.totalJobsEnqueued = $0 }
@@ -1439,9 +1453,28 @@ final class ExportManager {
     logger.info("Interrupting current export — destination unavailable")
     let isIdle = activeRunContext == nil && !hasActiveExportWork && manualRunFeedback == nil
     let keptSummary = isIdle ? progressState.manualSummary : nil
+    let notice =
+      isIdle ? progressState.notice : stopNotice("Export interrupted · Folder unavailable")
     teardownActiveWork()
     progressState.manualSummary = keptSummary
+    progressState.notice = notice
     finalizeActiveRun(result: .interrupted, cancelReason: .destinationUnavailable)
+  }
+
+  private func stopNotice(_ message: String) -> ExportProgressState.Notice {
+    let count = queueCount
+    let detail = isPreparingExport ? "Scan incomplete" : "\(count) unfinished"
+    return .init(message: "\(message) · \(detail)")
+  }
+
+  /// User-confirmed Stop has feedback distinct from supersession and destination changes.
+  func stopQueue(cancel: () -> Void) {
+    progressState.beginSourceUpdates()
+    defer { progressState.endSourceUpdates() }
+    let notice = stopNotice(
+      manualExportShouldConfirmSupersede ? "Auto Export turned off" : "Queue stopped")
+    cancel()
+    if !hasActiveExportWork { progressState.notice = notice }
   }
 
   /// Common in-memory teardown shared by `cancelAndClear` and
@@ -1449,6 +1482,8 @@ final class ExportManager {
   /// correct record store, then zeros queue + run + counter state. The call sites differ
   /// only in their log line and the `finalizeActiveRun` arguments.
   private func teardownActiveWork() {
+    progressState.queue = .init()
+    progressState.notice = nil
     for request in exportRequests { request.interrupt() }
     #if DEBUG
       if controlSettlingWork != nil {
@@ -1820,6 +1855,23 @@ final class ExportManager {
       failures: bookkeeping.failures,
       stoppedBy: stoppedBy
     )
+    if context.source == .autoSync, exportRequests.first?.batchID == context.runId,
+      progressState.notice == nil
+    {
+      if let stoppedBy {
+        progressState.notice = .init(message: Self.destinationStopMessage(for: stoppedBy))
+      } else if effectiveResult == .failed {
+        // AutoSync keeps variant failures. Queue feedback counts each placement only once.
+        let failed = exportRequests.reduce(0) { $0 + $1.failedCount }
+        let message: String
+        if bookkeeping.incompleteScan || failed == 0 {
+          message = "Auto Export could not scan the full selection."
+        } else {
+          message = "Auto Export finished with \(failed) failed \(failed == 1 ? "item" : "items")."
+        }
+        progressState.notice = .init(message: message)
+      }
+    }
     activeRunContext = nil
     activeRunBookkeeping = nil
     // Keep completion-seam subscribers ahead of the awaiter, which dispatches the
@@ -1851,6 +1903,7 @@ final class ExportManager {
     progressState.beginSourceUpdates()
     defer { progressState.endSourceUpdates() }
     progressState.manualSummary = nil
+    progressState.notice = nil
     if activeRunContext?.source == .autoSync {
       manualRunFeedback = nil
     } else if manualRunFeedback?.generation != generation || !isPreparingExport {
@@ -2470,14 +2523,14 @@ final class ExportManager {
       request.settle(effects, historyFailed: true)
       // Preserve feedback before teardown clears counters and ownership. This
       // synchronous publication cannot be overtaken by a replacement generation.
-      let stopped = manualSummary(
-        failureMessage:
-          "Export stopped because progress could not be saved. Resolve the export history alert before retrying."
-      )
+      let message =
+        "Export stopped because progress could not be saved. Resolve the export history alert before retrying."
+      let stopped = manualSummary(failureMessage: message)
       // Preserve final-file records retained by the store for non-destructive Retry.
       let totals = (enqueued: totalJobsEnqueued, completed: totalJobsCompleted + 1)
       teardownActiveWork()
       progressState.manualSummary = stopped
+      if stopped == nil { progressState.notice = .init(message: message) }
       finalizeActiveRun(result: .failed, cancelReason: nil, jobTotals: totals)
     }
   }
@@ -2522,7 +2575,8 @@ final class ExportManager {
   /// Manual feedback waits separately for preparation still building the queue.
   func didDrainQueue() {
     logger.info("Export queue drained")
-    if !isPreparingExport { reservations.clear() }
+    guard !isPreparingExport else { return }
+    reservations.clear()
     finalizeActiveRun(result: .completed, cancelReason: nil)
     finishManualFeedbackIfReady(generation: generation)
     endRunActivityIfIdle()
@@ -2533,6 +2587,8 @@ final class ExportManager {
   /// `currentJobPlacement`. Reset `currentJobVariant` because the variant write hasn't
   /// started yet.
   func setCurrentJob(_ job: ExportJob) {
+    setCurrentAssetFilename(nil)
+    clearRenderActivity()
     if currentJobPlacement != job.placement { currentJobPlacement = job.placement }
     currentJobAssetId = job.assetLocalIdentifier
     currentJobVariant = nil

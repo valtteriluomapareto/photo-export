@@ -11,7 +11,6 @@ struct ExportToolbarView: ToolbarContent {
   /// Drives the primary action button's label and target. Timeline shows
   /// "Export All"; Collections shows "Export All Albums" by default and flips to
   /// "Export Folder" or "Export N Items" depending on the multi-selection shape.
-  /// The pause/cancel buttons are shared because the underlying queue is shared.
   let section: LibrarySection
   /// Current sidebar multi-selection. The toolbar normalizes this into per-section
   /// dispatch buckets at action time. Empty set → the section's "Export All" path.
@@ -124,48 +123,24 @@ struct ExportToolbarView: ToolbarContent {
       // swiftlint:disable:next redundant_discardable_let
       let _ = bodyCounter?.record("export-toolbar-actions")
     #endif
-    // Internal spacing 12pt rather than 8pt — closer to macOS's default
-    // between-button spacing in system toolbars (Mail/Finder/Notes). 8pt
-    // packs the pause + cancel glyphs flush against the prominent Export
-    // All button; 12pt gives them room to read as separate controls.
-    return HStack(alignment: .center, spacing: 12) {
-      Button(presentation.label) {
-        let target = presentation.action
-        prompt = ExportCommands.request(
-          exportManager, store: section == .timeline ? .timeline : .collection,
-          label: presentation.label
-        ) {
-          startManualExport(target)
-        }
+    return Button(presentation.label) {
+      let target = presentation.action
+      prompt = ExportCommands.request(
+        exportManager, store: section == .timeline ? .timeline : .collection,
+        label: presentation.label
+      ) {
+        startManualExport(target)
       }
-      .buttonStyle(.borderedProminent)
-      .controlSize(.large)
-      .tint(.accentColor)
-      .keyboardShortcut("e", modifiers: .command)
-      .accessibilityIdentifier("manual-export-primary")
-      .disabled(!presentation.isEnabled || reason != nil)
-      .help(presentation.availability.canStart ? reason ?? presentation.help : presentation.help)
-      .exportTakeover($prompt, manager: exportManager)
-
-      if exportManager.canTogglePause {
-        Button {
-          if exportManager.isPaused {
-            exportManager.resume()
-          } else {
-            exportManager.pause()
-          }
-        } label: {
-          let pauseLabel = exportManager.isPaused ? "Resume" : "Pause"
-          Label(
-            pauseLabel,
-            systemImage: exportManager.isPaused ? "play.fill" : "pause.fill")
-        }
-        .help(exportManager.isPaused ? "Resume export" : "Pause export")
-        .accessibilityLabel(exportManager.isPaused ? "Resume export" : "Pause export")
-      }
-
-      if exportManager.hasActiveExportWork { QueueStopButton() }
     }
+    .buttonStyle(.borderedProminent)
+    .controlSize(.large)
+    .tint(.accentColor)
+    .keyboardShortcut("e", modifiers: .command)
+    .accessibilityIdentifier("manual-export-primary")
+    .disabled(!presentation.isEnabled || reason != nil)
+    .help(presentation.availability.canStart ? reason ?? presentation.help : presentation.help)
+    .exportTakeover($prompt, manager: exportManager)
+
   }
 
   private var presentation: ManualToolbarPresentation {

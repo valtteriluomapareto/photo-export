@@ -107,6 +107,52 @@ struct QueueStateAcrossModesTests {
     _ = await eventually("waitUntil condition", sourceLocation: sourceLocation) { condition() }
   }
 
+  @Test(arguments: [false, true])
+  func pauseDuringLastWriteWaitsForOutstandingScan(append: Bool) async throws {
+    let h = await makeHarness()
+    let write = AsyncCheckpoint()
+    let scan = AsyncCheckpoint()
+    let m = h.manager
+    try await withCleanup {
+      h.writer.checkpoint = write
+      seedAlbum(h.photoLib, localId: "A", ids: ["one"])
+      seedAlbum(h.photoLib, localId: "B", ids: ["two"])
+      m.startExportAlbum(collectionId: "A")
+      try #require(await write.waitForEnter(count: 1))
+      let batch = try #require(m.progressState.presentation.queue.id)
+      if append {
+        h.photoLib.fetchAssetsCheckpointByAlbumId["B"] = scan
+        m.startExportAlbum(collectionId: "B")
+        try #require(await scan.waitForEnter(count: 1))
+      }
+      m.pause()
+      #expect(m.progressState.presentation.phase == .pausing)
+      m.resume()
+      #expect(m.progressState.presentation.phase == .exporting)
+      m.pause()
+      await write.releaseAll()
+      await waitUntil(!m.isRunning)
+      if append {
+        #expect(m.progressState.presentation.phase == .paused)
+        #expect(m.queueCount == 0 && m.isPreparingExport && m.canTogglePause)
+        #expect(m.progressState.presentation.manualSummary == nil)
+        #expect(m.progressState.presentation.queue.id == batch)
+        await scan.releaseAll()
+        for task in m.currentPreparationTasks { await task.value }
+        #expect(m.queueCount == 1 && m.isPaused)
+        #expect(m.progressState.presentation.remaining == 1)
+        m.resume()
+      }
+      await m.waitForQueueDrained()
+      #expect(m.progressState.presentation.phase == .idle)
+      #expect(m.progressState.presentation.manualSummary?.exportedCount == (append ? 2 : 1))
+    } cleanup: {
+      await write.releaseAll()
+      await scan.releaseAll()
+      cleanupHarness(h)
+    }
+  }
+
   // MARK: - 1. Counter monotonicity across mode switch (the reported bug)
 
   /// Reproduces the user-reported scenario:

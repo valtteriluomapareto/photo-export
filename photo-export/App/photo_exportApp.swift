@@ -137,6 +137,7 @@ struct PhotoExportApp: App {
       }
       CommandGroup(after: .importExport) {
         ImportBackupCommand()
+        QueueMenuCommands()
       }
       CommandGroup(after: .help) {
         SaveDiagnosticReportCommand(
