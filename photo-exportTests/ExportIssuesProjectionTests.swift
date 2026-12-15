@@ -228,14 +228,14 @@ struct ExportIssuesIntegrationTests {
     let manager = AutoSyncManager()
     manager.attach(to: builder.environment)
     let original = try #require(retry.entry(scope: .timeline, assetId: "same", variant: .original))
-    manager.retryFailedVariant(
+    manager.acknowledgeRetry(
       scope: .timeline, assetId: "same", variant: .original,
       expectedDestinationId: "A", expectedEntry: original)
     #expect(try builder.retryStore.load(destinationId: "B") == retry)
     let stale = RetryEntry(
       category: original.category, errorSignature: "older", attemptCount: 1,
       firstFailedAt: date, lastFailedAt: date, nextEligibleAt: date)
-    manager.retryFailedVariant(
+    manager.acknowledgeRetry(
       scope: .timeline, assetId: "same", variant: .original,
       expectedDestinationId: "B", expectedEntry: stale)
     #expect(try builder.retryStore.load(destinationId: "B") == retry)

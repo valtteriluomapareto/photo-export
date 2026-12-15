@@ -767,12 +767,13 @@ final class ExportRecordStore {
     variant: ExportVariant,
     error: String,
     reason: ExportVariantReason? = nil,
-    at date: Date
+    at date: Date, placement: ExportPlacement? = nil
   ) {
     var record =
       recordsById[assetId]
       ?? ExportRecord(
-        id: assetId, year: 0, month: 0, relPath: "")
+        id: assetId, year: placement?.timelineYearMonth?.year ?? 0,
+        month: placement?.timelineYearMonth?.month ?? 0, relPath: placement?.relativePath ?? "")
     var variantRecord =
       record.variants[variant]
       ?? ExportVariantRecord(

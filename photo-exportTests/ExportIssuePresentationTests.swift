@@ -234,7 +234,7 @@ struct ExportIssuePresentationTests {
   @Test func retrySelectionRequiresTheCurrentFailedAttempt() throws {
     let current = issue(.iCloudTransient)
     #expect(current.showsRetry)
-    #expect(!issue(nil).showsRetry)
+    #expect(issue(nil).showsRetry)
     #expect(!issue(.iCloudTransient, reason: .pairedVideoUnavailable).showsRetry)
     let selected = try #require(current.retrySelection(in: [current]))
     #expect(selected.scope == .timeline && selected.variant == .original)
@@ -264,6 +264,7 @@ struct ExportIssuePresentationTests {
     let library: PhotoLibraryManager
     let autoSync = AutoSyncManager()
     let builder = FakeAutoSyncEnvironmentBuilder()
+    let manager: ExportManager
     let counter = BodyInvalidationCounter()
     let window: NSWindow
     let destinationId: String
@@ -313,6 +314,11 @@ struct ExportIssuePresentationTests {
         DestinationSnapshot(
           stableId: destinationId, fingerprint: nil, isAvailable: true, safety: .safe))
       autoSync.attach(to: builder.environment)
+      manager = ExportManager(
+        photoLibraryService: service, exportDestination: destination,
+        exportRecordStore: timeline, collectionExportRecordStore: collections,
+        assetResourceWriter: FakeAssetResourceWriter(), userDefaults: defaults)
+      manager.retryScheduler = autoSync
       window = NSWindow(
         contentRect: NSRect(x: -10_000, y: -10_000, width: 650, height: 500),
         styleMask: [.borderless], backing: .buffered, defer: false)
@@ -332,6 +338,7 @@ struct ExportIssuePresentationTests {
           ExportIssuesView()
         }
       }
+      .environment(manager)
       .environmentObject(destination).environment(timeline).environment(collections)
       .environment(library).environmentObject(autoSync)
       .environment(\.bodyInvalidationCounter, counter)
@@ -345,6 +352,7 @@ struct ExportIssuePresentationTests {
       window.contentView = nil
       window.close()
       counter.reset()
+      manager.cancelAndClear()
       autoSync.setEnabled(false)
       timeline.drainSynchronously()
       collections.drainSynchronously()
@@ -369,9 +377,35 @@ struct ExportIssuePresentationTests {
     #expect(button.isAccessibilityEnabled?() == true)
     let press = try #require(button.accessibilityPerformPress)
     _ = press()
+    // Do not acknowledge the failure before a successful durable write.
     #expect(
       f.autoSync.currentRetryState.entry(scope: .timeline, assetId: "asset", variant: .edited)
-        == nil)
+        != nil)
+    #expect(f.builder.exportRunner.receivedContexts.isEmpty)
+  }
+
+  @Test func switchingBackupClearsRetryFeedbackInOpenSettings() async throws {
+    let f = try await Fixture(created: created, failedAt: failedAt)
+    defer { f.close() }
+    let row = try #require(f.rows.first)
+    let choice = try #require(RetryTarget(row, manager: f.manager))
+    f.timeline.removeVariant(assetId: "asset", variant: .edited)
+    #expect(!f.manager.retryFailures([choice]))
+    f.window.orderFront(nil)
+    let message = ExportManager.RetryFeedback.changed.rawValue
+    try #require(
+      await observe(in: f.window) { NativeViewAccess.containsText(message, in: f.window) })
+    let other = f.root.appendingPathComponent("Second")
+    try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+    await f.destination.persistSelectionAndWait(other)
+    f.manager.cancelAndClear(destinationChanged: true)
+    let id = try #require(f.destination.destinationId)
+    try #require(id != f.destinationId)
+    await f.timeline.configureAndWait(for: id)
+    await f.collections.configureAndWait(for: id)
+    try #require(await observe(in: f.window) { f.counter.count(for: "issue-metadata:\(id):0") > 0 })
+    #expect(!NativeViewAccess.containsText(message, in: f.window))
+    #expect(f.manager.retryFeedback == nil)
   }
 
   /// Passes before: a new failed variant appears while the issue list is already mounted.

@@ -51,6 +51,9 @@ struct LastExportSummary: View {
       }
       Text("This summary describes that export. It doesn’t check which files are on disk now.")
         .foregroundStyle(.secondary).font(.caption)
+      RetryFilesButton(
+        manager: manager, destination: result.destination,
+        attempts: result.groups.flatMap { $0.attempts ?? [] })
       HStack {
         OpenHistoryFolder(result: result, manager: manager)
         if let showIssues { Button("View Issues", action: showIssues) }
@@ -117,5 +120,35 @@ extension LastExport {
   @MainActor func canOpen(_ drive: ExportDestinationManager, manager: ExportManager) -> Bool {
     destination == drive.destinationId && root != nil && root == drive.selectedFolderURL
       && DestinationMenuStatus(drive, manager).canBrowse
+  }
+}
+
+struct RetryFilesButton: View {
+  let manager: ExportManager
+  let destination: String
+  let attempts: [FailedAttempt]
+  var inspector = false
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    if !attempts.isEmpty {
+      let targets = attempts.compactMap { $0.target(for: manager, destination: destination) }
+      if !targets.isEmpty {
+        let ready =
+          !manager.hasActiveExportWork && manager.activeRunContext == nil
+          && targets.allSatisfy { $0.isCurrent() }
+        Button(
+          targets.count == 1
+            ? "Retry \(targets[0].issue.variantLabel)" : "Retry \(targets.count) Failed Files"
+        ) {
+          if manager.retryFailures(targets), !inspector { dismiss() }
+        }
+        .disabled(!ready)
+        .help(
+          ready
+            ? "Retry only the failed files."
+            : "Wait for the current export or restore access to the backup.")
+      }
+    }
   }
 }

@@ -32,10 +32,12 @@ final class ExportRequest: Equatable {
     self.settings = settings
   }
 
+  var retryIssue: ExportIssue?
   var title = "Export"
   var usesPlacementTitle = false
   private(set) var historyCount = 0
   private(set) var skippedCount = 0
+  var failedAttempts: [FailedAttempt] = []
   private(set) var failures: Set<ExportIssue.Key> = []
 
   func captureFailures(_ effects: ExportJobEffects, asset: String, placement: ExportPlacement) {

@@ -41,7 +41,7 @@ final class VariantExporter {
     func recordVariantFailed(
       assetId: String, placement: ExportPlacement, variant: ExportVariant,
       sentinelMessage: String, reason: ExportVariantReason?, category: AutoSyncFailureCategory,
-      at: Date) async
+      at: Date, retry: RetryTarget?) async
   }
 
   // MARK: - Dependencies
@@ -230,7 +230,8 @@ final class VariantExporter {
       effects?.failures.insert(variant)
       await host?.recordVariantFailed(
         assetId: descriptor.id, placement: job.placement, variant: variant,
-        sentinelMessage: errMsg, reason: reason, category: .resourceMissing, at: Date())
+        sentinelMessage: errMsg, reason: reason, category: .resourceMissing, at: Date(),
+        retry: job.retry)
       logger.error(
         "No \(variant.rawValue, privacy: .public) byte source for id: \(descriptor.id, privacy: .public)"
       )
@@ -308,6 +309,10 @@ final class VariantExporter {
         try requireUnclaimed(
           finalURL.lastPathComponent, slot: slot, job: job,
           subfolder: subfolder, variant: variant, descriptor: descriptor)
+        if let retry = job.retry {
+          try retry.check()
+          return
+        }
         recordStoreRouter.markVariantInProgress(
           assetId: descriptor.id, placement: job.placement, variant: variant,
           relPath: relPath, filename: finalURL.lastPathComponent, subfolder: subfolder)
@@ -543,12 +548,21 @@ final class VariantExporter {
       placement: job.placement, subfolder: subfolder, exceptVariant: variant, of: descriptor.id)
     let resolver = destinationResolver
     let files = fileSystem
+    let pinned = try job.retry?.savedStem(
+      in: recordStoreRouter.variants(forAssetId: descriptor.id, placement: job.placement))
     return try await context.io.run {
-      let slot = try resolver.resolveSlot(
+      var slot = try resolver.resolveSlot(
         variant: variant, descriptor: descriptor, originalFilename: originalFilename,
         resources: resources, destDir: destDir, groupStem: groupStem,
         pairOriginalWithSuffix: pairOriginalWithSuffix, interruptedFilename: interruptedFilename,
         isClaimed: claims.isClaimed)
+      if let pinned, case .suffix = slot.policy {
+        guard !claims.isClaimed(slot.filename), !files.fileExists(atPath: slot.naturalURL.path)
+        else {
+          throw CocoaError(.fileWriteFileExists)
+        }
+        slot = .init(directory: destDir, filename: slot.filename, policy: .refuse(stem: pinned))
+      }
       let url = resolver.firstFreeURL(in: slot, isClaimed: claims.isClaimed)
       return PreparedVariant(
         slot: slot, url: url,
@@ -643,7 +657,7 @@ final class VariantExporter {
           guard case .suffix = slot.policy else { throw FileIOService.destinationExistsError() }
           return false
         }
-        if commit.recordedName != markedName {
+        if job.retry == nil, commit.recordedName != markedName {
           markedName = commit.recordedName
           recordStoreRouter.markVariantInProgress(
             assetId: descriptor.id, placement: job.placement, variant: variant,
@@ -743,6 +757,7 @@ final class VariantExporter {
     do {
       task = try await recordStoreRouter.withMutationAdmission(placement: job.placement) {
         try checkOwnership(context, placement: job.placement)
+        try job.retry?.check()
         if case .interrupted = commit {
           try requireUnclaimed(
             commit.recordedName, slot: slot, job: job, subfolder: subfolder,

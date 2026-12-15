@@ -40,7 +40,7 @@ struct VariantExporterTests {
     func recordVariantFailed(
       assetId: String, placement: ExportPlacement, variant: ExportVariant,
       sentinelMessage: String, reason: ExportVariantReason?, category: AutoSyncFailureCategory,
-      at: Date
+      at: Date, retry: RetryTarget?
     ) {
       failureCalls.append(
         (assetId: assetId, variant: variant, message: sentinelMessage, reason: reason))

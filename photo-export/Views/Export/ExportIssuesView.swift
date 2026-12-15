@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Failed variants from current export records, with matching Auto Export retry history.
 struct ExportIssuesView: View {
+  @Environment(ExportManager.self) private var manager: ExportManager?
   @Environment(PhotoLibraryManager.self) private var photoLibraryManager
   @EnvironmentObject private var autoSyncManager: AutoSyncManager
   @State private var loadedMetadata:
@@ -37,6 +38,9 @@ struct ExportIssuesView: View {
       rows: raw.rows.map { $0.enriched(with: metadata[$0.assetId]) },
       unavailableStores: raw.unavailableStores)
     VStack(spacing: 0) {
+      if let feedback = manager?.retryFeedback(for: exportDestinationManager.destinationId) {
+        Text(feedback.rawValue).font(.callout).padding(10).accessibilityIdentifier("retry-feedback")
+      }
       if !current.unavailableStores.isEmpty {
         Text(
           exportDestinationManager.destinationId == nil
@@ -58,8 +62,7 @@ struct ExportIssuesView: View {
       } else {
         issuesList(
           current.rows,
-          canRetry: current.unavailableStores.isEmpty
-            && autoSyncManager.isEnabled && exportDestinationManager.canExportNow)
+          canRetry: exportDestinationManager.canExportNow)
       }
     }
     .frame(minWidth: 460, minHeight: 460)
@@ -162,12 +165,14 @@ struct ExportIssueRow: View {
   let exportDestinationManager: ExportDestinationManager
   @Environment(ExportRecordStore.self) private var exportRecordStore
   @Environment(CollectionExportRecordStore.self) private var collectionExportRecordStore
+  @Environment(ExportManager.self) private var manager: ExportManager?
   @Environment(\.locale) private var locale
   let entry: ExportIssue
   let canRetry: Bool
   let autoExportEnabled: Bool
 
   var body: some View {
+    let target = manager.flatMap { RetryTarget(entry, manager: $0) }
     let primaryLine = entry.primaryLine(locale: locale)
     VStack(alignment: .leading, spacing: 4) {
       HStack {
@@ -192,34 +197,34 @@ struct ExportIssueRow: View {
       HStack {
         Text(timeFooter).font(.caption).foregroundStyle(.tertiary)
         Spacer()
-        if entry.showsRetry {
-          Button("Retry", action: retry).controlSize(.small).disabled(!canRetry)
-            .help(
-              "Retries using your configured Auto Export scopes. You can also export this item manually."
-            )
+        if entry.showsRetry, let manager {
+          Button("Retry") {
+            if let target { manager.retryFailures([target]) }
+          }
+          .controlSize(.small)
+          .disabled(
+            !canRetry || manager.hasActiveExportWork || manager.activeRunContext != nil
+              || target?.isCurrent() != true
+          )
+          .help("Retry only this file with the current export settings.")
         }
       }
-      if !entry.isCovered, entry.retry == nil {
-        Text(
-          entry.scopeKey != nil && entry.variant != nil
-            ? "Use a manual export to retry this item." : "This item can't be retried here."
-        )
-        .font(.caption).foregroundStyle(.secondary)
+      if !entry.isCovered && !entry.showsRetry {
+        Text("This version can’t be retried here.").font(.caption).foregroundStyle(.secondary)
+      } else if entry.showsRetry && !canRetry {
+        Text(exportDestinationManager.exportUnavailableHelp).font(.caption).foregroundStyle(
+          .secondary)
+      } else if entry.showsRetry
+        && (manager?.hasActiveExportWork == true || manager?.activeRunContext != nil)
+      {
+        Text("Wait for the export queue to finish before retrying.").font(.caption).foregroundStyle(
+          .secondary)
+      } else if entry.showsRetry && target?.isCurrent() != true {
+        Text("Check your backup folder, then export the month or collection again.").font(.caption)
+          .foregroundStyle(.secondary)
       }
     }
     .padding(.vertical, 2)
-  }
-
-  private func retry() {
-    let current = ExportIssuesProjection.snapshot(
-      destinationId: exportDestinationManager.destinationId,
-      timeline: exportRecordStore, collections: collectionExportRecordStore,
-      retryState: autoSyncManager.currentRetryState,
-      retryDestinationId: autoSyncManager.currentRetryDestinationId)
-    guard let selection = entry.retrySelection(in: current.rows) else { return }
-    autoSyncManager.retryFailedVariant(
-      scope: selection.scope, assetId: entry.assetId, variant: selection.variant,
-      expectedDestinationId: entry.destinationId, expectedEntry: selection.retry)
   }
 
   private var timeFooter: String {

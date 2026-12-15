@@ -230,7 +230,8 @@ final class RecordStoreRouter {
     switch placement.kind {
     case .timeline:
       timelineStore.markVariantFailed(
-        assetId: assetId, variant: variant, error: error, reason: reason, at: date)
+        assetId: assetId, variant: variant, error: error, reason: reason, at: date,
+        placement: placement)
     case .favorites, .album, .sharedAlbum:
       collectionStore.markVariantFailed(
         assetId: assetId, placement: placement, variant: variant,

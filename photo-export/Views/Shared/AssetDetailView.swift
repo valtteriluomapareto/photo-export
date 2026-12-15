@@ -223,6 +223,25 @@ private struct AssetDetailStatusView: View {
       ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
         Text(row.text).foregroundColor(row.color).lineLimit(3).help(row.text)
       }
+      if let manager, let placement, let destination = history.destination,
+        destination == revealDestination, history.ready
+      {
+        let retryPlacement: ExportPlacement = {
+          if kind == .timeline, let year = history.recordedYear, let month = history.recordedMonth {
+            return .timeline(year: year, month: month)
+          }
+          return placement
+        }()
+        let attempts = history.variants.compactMap { variant, record in
+          record.status == .failed && status.outstanding.contains(variant)
+            ? FailedAttempt(
+              assetID: asset.id, placement: retryPlacement, variant: variant, record: record) : nil
+        }
+        RetryFilesButton(
+          manager: manager, destination: destination, attempts: attempts, inspector: true
+        )
+        .buttonStyle(.link)
+      }
       if kind == .sharedAlbum {
         Text("Shared Albums provide one reduced-quality copy.").foregroundStyle(.secondary)
       }

@@ -108,8 +108,9 @@ history when either category or signature changes. Shared albums have distinct p
 buckets too. Eligibility is checked both while planning and before writing; `skippedCount`
 is an asset/job count, and per-variant retry details remain in `AutoSyncRetryState`.
 The current [failure policy](../../photo-export/Models/AutoSyncFailureCategory.swift) also
-includes collision handling and attempt caps. Explicit Retry clears the selected entry before
-requesting Export Now; it does not turn Auto Export on.
+includes collision handling and attempt caps. Explicit Retry submits a manual request for the selected failed version.
+It preserves the failed record during staging and acknowledges the matching retry entry only
+after successful history persistence. It leaves Auto Export settings and other retry delays intact.
 
 ## Destination safety
 

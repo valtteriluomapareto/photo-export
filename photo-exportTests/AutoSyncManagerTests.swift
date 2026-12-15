@@ -473,11 +473,7 @@ struct AutoSyncManagerTests {
         scope: .timeline, assetId: "seed", variant: .original) != nil)
   }
 
-  @Test func retryFailedVariantClearsBeforeNewFailureLandsCorrectly() async {
-    // Race scenario: user clicks Retry while a multi-scope fan-out is
-    // mid-chain. The cleared entry must remain cleared until a fresh
-    // failure (with attemptCount=1) replaces it — not get resurrected
-    // with the previous attemptCount via a disk-reload.
+  @Test func durableRetryAcknowledgesOnlyTheExpectedAttemptWithoutRunningAutoExport() async throws {
     let manager = AutoSyncManager()
     let builder = FakeAutoSyncEnvironmentBuilder()
 
@@ -504,12 +500,12 @@ struct AutoSyncManagerTests {
       manager.currentRetryState.entry(
         scope: .timeline, assetId: "asset-r", variant: .original)?.attemptCount == 3)
 
-    // User clicks Retry — clears the entry from the in-memory snapshot
-    // and the on-disk store. The cleared state is the source of truth
-    // for the next `.recordRetryFailures` effect — it won't see the
-    // stale attemptCount=3 via a disk-reload.
-    manager.retryFailedVariant(
-      scope: .timeline, assetId: "asset-r", variant: .original)
+    let expected = try #require(
+      seeded.entry(scope: .timeline, assetId: "asset-r", variant: .original))
+    manager.acknowledgeRetry(
+      scope: .timeline, assetId: "asset-r", variant: .original,
+      expectedDestinationId: destId, expectedEntry: expected)
+    #expect(builder.exportRunner.receivedContexts.isEmpty)
 
     #expect(
       manager.currentRetryState.entry(
