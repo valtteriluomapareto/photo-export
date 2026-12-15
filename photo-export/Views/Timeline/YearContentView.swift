@@ -38,6 +38,8 @@ struct YearContentView: View {
     _counts = State(wrappedValue: TimelineSidebarCounts(service: photoLibraryService))
   }
 
+  @State private var countSource: Int?
+  @State private var countedYear: Int?
   @State private var totalCount: PhotoLibraryYearCount?
 
   var body: some View {
@@ -90,27 +92,50 @@ struct YearContentView: View {
         in: .timeline(year: year, month: nil))
       guard source == photoLibraryManager.libraryRevision, !Task.isCancelled else { return }
       totalCount = fresh.map { PhotoLibraryYearCount(year: year, count: $0) }
-      await counts.loadCounts(forYears: [year])
+      await counts.loadCounts(forYears: [year]) { loaded in
+        countedYear = loaded
+        countSource = source
+      }
     }
   }
 
+  private var currentCounts: Bool {
+    countedYear == year && countSource == photoLibraryManager.libraryRevision
+  }
+
   private var summaryView: some View {
-    let text: String
-    if exportRecordStore.state == .loading {
-      // The month tiles' exported badges wait for the history too.
-      text = ManualExportAvailability.loadingHistoryText
-    } else if let totalCount, totalCount.year == year {
-      text = totalCount.count == 1 ? "1 photo" : "\(totalCount.count) photos"
-    } else {
-      text = "Counting\u{2026}"
-    }
-    return HStack(spacing: 8) {
+    HStack(spacing: 8) {
       Image(systemName: "calendar")
-        .foregroundStyle(.secondary)
-      Text(text)
-        .font(.subheadline)
-        .foregroundStyle(.secondary)
+      if exportRecordStore.state == .loading {
+        Text(ManualExportAvailability.loadingHistoryText)
+      } else if let totalCount, totalCount.year == year {
+        let total = totalCount.count
+        let months = counts.monthsWithAssets(for: year)
+        let totals = Dictionary(
+          uniqueKeysWithValues: months.compactMap { month -> (Int, Int)? in
+            guard currentCounts, let pair = counts.countsByYearMonth["\(year)-\(month)"],
+              pair.adjusted != nil
+            else { return nil }
+            return (month, pair.total)
+          })
+        CoverageView(
+          group: .timeline(
+            year: year, counts: totals, total: total, store: exportRecordStore,
+            library: photoLibraryManager)
+        ) { result in
+          let label = total == 1 ? "1 photo" : "\(total) photos"
+          if let exported = result.exported, exported > 0 {
+            Text(verbatim: "\(exported) of \(label) exported")
+          } else {
+            Text(verbatim: label)
+          }
+        }
+      } else {
+        Text("Counting…")
+      }
     }
+    .font(.subheadline)
+    .foregroundStyle(.secondary)
   }
 
   // MARK: - Month grid
@@ -144,13 +169,17 @@ struct YearContentView: View {
             Button {
               navigate(toMonth: month)
             } label: {
-              MonthTileView(
-                year: year,
-                month: month,
-                photoCount: counts.countsByYearMonth["\(year)-\(month)"]?.total,
-                isFullyExported: isMonthFullyExported(month: month),
-                photoLibraryService: photoLibraryService
-              )
+              let pair = counts.countsByYearMonth["\(year)-\(month)"]
+              let current =
+                currentCounts && pair?.adjusted != nil
+              let group = CoverageGroup.timeline(
+                year: year, counts: [month: current ? pair?.total ?? 0 : 0], total: pair?.total,
+                store: exportRecordStore, library: photoLibraryManager)
+              CoverageView(group: group) { result in
+                MonthTileView(
+                  year: year, month: month, photoCount: pair?.total,
+                  isFullyExported: result.complete, photoLibraryService: photoLibraryService)
+              }
             }
             .buttonStyle(.plain)
           }
@@ -158,27 +187,6 @@ struct YearContentView: View {
         .padding(.vertical, 12)
       }
     }
-  }
-
-  // MARK: - Export status
-
-  /// Mirrors the sidebar's records-only formula via
-  /// `ExportRecordStore.sidebarSummary(...)`. Returns `false` while the adjusted count
-  /// for the month is still loading so a tile doesn't briefly flash a checkmark before
-  /// the data lands.
-  private func isMonthFullyExported(month: Int) -> Bool {
-    let key = "\(year)-\(month)"
-    let pair = counts.countsByYearMonth[key]
-    let total = pair?.total ?? 0
-    guard total > 0 else { return false }
-    let adjusted = pair?.adjusted
-    guard
-      let summary = exportRecordStore.sidebarSummary(
-        year: year, month: month, totalCount: total, adjustedCount: adjusted,
-        selection: exportManager.versionSelection,
-        livePhotosPaired: exportManager.livePhotosPairedExport)
-    else { return false }
-    return summary.exportedCount >= total
   }
 
   // MARK: - Navigation

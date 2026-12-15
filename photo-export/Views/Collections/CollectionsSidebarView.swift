@@ -1,36 +1,6 @@
 import Photos
 import SwiftUI
 
-/// Pure helper for the per-collection progress badge in `CollectionsSidebarView`.
-///
-/// Compares the store's `exportedCount` (records that have at least one done
-/// variant) against the live album count. Trusting `summary.status` from the
-/// store would be a bug: that field treats "all stored records are done" as
-/// `.complete`, which is wrong whenever the album has more assets than there
-/// are records (the most common case — every partial export, every newly
-/// added asset). The visible grid header solves this with
-/// `monthSummary(assets:placement:selection:)`; the sidebar can't iterate
-/// the asset list, so it falls back to comparing exported-record-count
-/// against the live count.
-enum CollectionSidebarBadge {
-  enum State: Equatable {
-    case complete
-    case partial(exported: Int, total: Int)
-    case notStarted(total: Int)
-  }
-
-  static func state(liveCount: Int, exportedRecords: Int) -> State {
-    precondition(liveCount > 0, "Caller must guard count > 0 before computing badge state")
-    // Clamp on the way out so an album whose assets were removed after a
-    // larger past export doesn't render `1000/941` partial — there's
-    // nothing left to do for those stale records.
-    let exported = min(exportedRecords, liveCount)
-    if exported >= liveCount { return .complete }
-    if exported > 0 { return .partial(exported: exported, total: liveCount) }
-    return .notStarted(total: liveCount)
-  }
-}
-
 /// Rendering decision for the "Shared Albums" sidebar section. Extracted from
 /// the view so the four-cell truth table — (`hasSharedAlbums`, `hintDismissed`)
 /// → which subview, if any — is unit-testable without instantiating SwiftUI.
@@ -141,7 +111,7 @@ struct CollectionsSidebarView: View {
 
   @State private var tree: [PhotoCollectionDescriptor] = []
   @State private var expandedFolders: Set<String> = []
-  @State private var countsById: [String: Int] = [:]
+  @State private var batch = CollectionCounts()
 
   var body: some View {
     #if DEBUG
@@ -152,7 +122,7 @@ struct CollectionsSidebarView: View {
       Section("Favorites") {
         CollectionRow(
           descriptor: favoritesDescriptor,
-          count: countsById[favoritesDescriptor.id]
+          counts: batch
         )
         .tag(LibrarySelection.favorites)
 
@@ -162,7 +132,7 @@ struct CollectionsSidebarView: View {
         Section("Albums") {
           ForEach(userCollections, id: \.id) { node in
             CollectionTreeNode(
-              descriptor: node, depth: 0, counts: countsById,
+              descriptor: node, depth: 0, counts: batch,
               expandedFolders: $expandedFolders, selectedItems: selectionSet,
               multiSelectionCount: multiSelectionCount,
               runMultiExport: runCurrentCollectionsMultiSelectExport)
@@ -183,7 +153,7 @@ struct CollectionsSidebarView: View {
         Section("Shared Albums") {
           ForEach(sharedAlbums, id: \.id) { node in
             CollectionTreeNode(
-              descriptor: node, depth: 0, counts: countsById,
+              descriptor: node, depth: 0, counts: batch,
               expandedFolders: $expandedFolders, selectedItems: selectionSet,
               multiSelectionCount: multiSelectionCount,
               runMultiExport: runCurrentCollectionsMultiSelectExport)
@@ -317,7 +287,7 @@ struct CollectionsSidebarView: View {
       return
     }
     var fresh: [String: Int] = [:]
-    for (id, _) in requests { fresh[id] = loaded[id] ?? countsById[id] }
+    for (id, _) in requests { fresh[id] = loaded[id] ?? batch.totals[id] }
     func rollUp(_ nodes: [PhotoCollectionDescriptor]) {
       for node in nodes where node.kind == .folder {
         rollUp(node.children)
@@ -326,16 +296,33 @@ struct CollectionsSidebarView: View {
       }
     }
     rollUp(tree)
-    if countsById != fresh { countsById = fresh }
+    let next = CollectionCounts(
+      totals: fresh, failed: Set(requests.map(\.0)).subtracting(loaded.keys), source: source)
+    if batch != next { batch = next }
   }
 
 }
 
 /// Nominal recursion keeps the row identity and avoids rebuilding a type-erased tree.
+private struct CollectionCounts: Equatable {
+  var totals: [String: Int] = [:]
+  var failed: Set<String> = []
+  var source: Int?
+
+  @MainActor func coverage(
+    _ descriptor: PhotoCollectionDescriptor, store: CollectionExportRecordStore,
+    library: PhotoLibraryManager
+  ) -> CoverageGroup {
+    .collection(
+      descriptor, counts: totals, store: store, library: library,
+      current: source == library.libraryRevision, failed: failed)
+  }
+}
+
 private struct CollectionTreeNode: View {
   let descriptor: PhotoCollectionDescriptor
   let depth: Int
-  let counts: [String: Int]
+  let counts: CollectionCounts
   @Binding var expandedFolders: Set<String>
   let selectedItems: Set<LibrarySelection>
   let multiSelectionCount: Int
@@ -344,10 +331,10 @@ private struct CollectionTreeNode: View {
   @ViewBuilder var body: some View {
     switch descriptor.kind {
     case .album:
-      CollectionRow(descriptor: descriptor, count: counts[descriptor.id], depth: depth)
+      CollectionRow(descriptor: descriptor, counts: counts, depth: depth)
         .tag(LibrarySelection.album(collectionId: descriptor.localIdentifier ?? ""))
     case .sharedAlbum:
-      CollectionRow(descriptor: descriptor, count: counts[descriptor.id], depth: depth)
+      CollectionRow(descriptor: descriptor, counts: counts, depth: depth)
         .tag(LibrarySelection.sharedAlbum(collectionId: descriptor.localIdentifier ?? ""))
     case .folder:
       DisclosureGroup(
@@ -371,7 +358,7 @@ private struct CollectionTreeNode: View {
         FolderRow(
           descriptor: descriptor, depth: depth,
           albumCount: PhotoCollectionDescriptor.albumLocalIds(in: descriptor.children).count,
-          photoCount: counts[descriptor.id],
+          counts: counts,
           isInMultiSelection: multiSelectionCount >= 2
             && selectedItems.contains(.folder(collectionId: descriptor.localIdentifier ?? "")),
           multiSelectionCount: multiSelectionCount, runMultiExport: runMultiExport
@@ -392,7 +379,10 @@ private struct CollectionRow: View {
   @Environment(CollectionExportRecordStore.self) private var collectionExportRecordStore
 
   let descriptor: PhotoCollectionDescriptor
-  let count: Int?
+  @Environment(PhotoLibraryManager.self) private var library
+  @Environment(ExportManager.self) private var exportManager
+  let counts: CollectionCounts
+  private var count: Int? { counts.totals[descriptor.id] }
   var depth: Int = 0
 
   var body: some View {
@@ -417,29 +407,10 @@ private struct CollectionRow: View {
     .accessibilityIdentifier("collection-row:\(descriptor.id)")
   }
 
-  @ViewBuilder
   private var countBadge: some View {
-    let snapshot = collectionExportRecordStore.sidebarStatus(for: descriptor).value
-    if let count, count > 0, snapshot.hasPlacement {
-      // Note: this still treats "any variant done" as "asset exported",
-      // so it does not catch the case where a user exported with Include
-      // originals off and later toggled it on. Surfacing that gap
-      // requires the asset list + version selection in the sidebar;
-      // tracked as a separate follow-up.
-      let state = CollectionSidebarBadge.state(
-        liveCount: count, exportedRecords: snapshot.exportedCount)
-      switch state {
-      case .complete:
-        Image(systemName: "checkmark.circle.fill").foregroundColor(.green).font(.caption)
-          .accessibilityLabel("Fully exported")
-      case .partial(let exported, let total):
-        Text("\(exported)/\(total)").foregroundColor(.orange).font(.caption)
-      case .notStarted(let total):
-        Text("\(total)").foregroundColor(.secondary).font(.caption)
-      }
-    } else if let count {
-      Text("\(count)").foregroundColor(.secondary).font(.caption)
-    }
+    CoverageBadge(
+      counts.coverage(descriptor, store: collectionExportRecordStore, library: library),
+      title: descriptor.title, manager: exportManager)
   }
 
   private var tooltip: String {
@@ -461,7 +432,9 @@ private struct FolderRow: View {
   let descriptor: PhotoCollectionDescriptor
   let depth: Int
   let albumCount: Int
-  let photoCount: Int?
+  @Environment(PhotoLibraryManager.self) private var library
+  let counts: CollectionCounts
+  private var photoCount: Int? { counts.totals[descriptor.id] }
   /// True when this row is part of a ≥2-item selection. The context menu flips to
   /// the multi-selection action so right-click doesn't contradict the toolbar.
   let isInMultiSelection: Bool
@@ -518,28 +491,10 @@ private struct FolderRow: View {
     .exportTakeover($prompt, manager: exportManager)
   }
 
-  /// Mirrors `CollectionRow.countBadge` but aggregates across every descendant album so
-  /// a folder summarises its subtree's export progress at a glance. Falls back to a
-  /// plain count text when no live total is available yet (counts load asynchronously).
-  @ViewBuilder
   private var countBadge: some View {
-    if let photoCount, photoCount > 0, albumCount > 0 {
-      let state = CollectionSidebarBadge.state(
-        liveCount: photoCount,
-        exportedRecords: collectionExportRecordStore.sidebarStatus(for: descriptor).value
-          .exportedCount)
-      switch state {
-      case .complete:
-        Image(systemName: "checkmark.circle.fill").foregroundColor(.green).font(.caption)
-          .accessibilityLabel("Fully exported")
-      case .partial(let exported, let total):
-        Text("\(exported)/\(total)").foregroundColor(.orange).font(.caption)
-      case .notStarted(let total):
-        Text("\(total)").foregroundColor(.secondary).font(.caption)
-      }
-    } else if let photoCount {
-      Text("\(photoCount)").foregroundColor(.secondary).font(.caption)
-    }
+    CoverageBadge(
+      counts.coverage(descriptor, store: collectionExportRecordStore, library: library),
+      title: descriptor.title, manager: exportManager)
   }
 
   private var tooltip: String {

@@ -56,7 +56,9 @@ final class TimelineSidebarCounts {
   /// themselves hop back to `@MainActor` to update the observed dicts.
   /// Across years, loading is sequential — that keeps the in-flight count
   /// bounded at 12 fetches at a time even on 30-year libraries.
-  func loadCounts(forYears years: [Int], preferredYear: Int? = nil) async {
+  func loadCounts(forYears years: [Int], preferredYear: Int? = nil, didLoad: ((Int) -> Void)? = nil)
+    async
+  {
     guard !Task.isCancelled else { return }
     generation &+= 1
     let gen = generation
@@ -66,6 +68,7 @@ final class TimelineSidebarCounts {
     for year in ordered {
       guard isCurrent(gen) else { return }
       await loadYear(year, generation: gen)
+      if isCurrent(gen) { didLoad?(year) }
     }
   }
 

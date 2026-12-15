@@ -857,6 +857,17 @@ final class ExportRecordStore {
       convertHEIC: convertHEICToJPEG)
   }
 
+  let coverageIndex = CoverageIndex()
+
+  /// Photos dates can change. Timeline records follow the asset even across months.
+  private(set) var hasSidebarHistory = false
+
+  func matchesCoverage(_ asset: AssetDescriptor, settings: ExportSettingsSnapshot) -> Bool {
+    isExportedUntracked(
+      asset: asset, selection: settings.selection, livePhotosPaired: settings.livePhotosPaired,
+      convertHEIC: settings.convertHEICToJPEG)
+  }
+
   private func isExportedUntracked(
     asset: AssetDescriptor, selection: ExportVersionSelection,
     livePhotosPaired: Bool, convertHEIC: Bool
@@ -1575,11 +1586,14 @@ final class ExportRecordStore {
     let assets = pendingTileAssets
     invalidatesAllTiles = false
     pendingTileAssets = []
+    if hasSidebarHistory != !recordsById.isEmpty { hasSidebarHistory = !recordsById.isEmpty }
     publishSidebarMonths()
     mutationCounter &+= 1
     if allTiles {
+      coverageIndex.reset()
       tileHistoryRevision &+= 1
     } else {
+      coverageIndex.changed(assets)
       for assetId in assets { withMutation(keyPath: \.recordsById[assetId]) {} }
     }
   }

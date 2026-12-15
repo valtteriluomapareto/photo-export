@@ -269,7 +269,9 @@ import Testing
       try #require(
         await observe(in: f.window) {
           badge("1", id: "album:other", in: f)
-            && badge(folder ? "1/2" : "1", id: folder ? "folder:folder" : "album:target", in: f)
+            && badge(
+              folder ? "1 of 2 photos exported" : "1",
+              id: folder ? "folder:folder" : "album:target", in: f)
         })
       try await f.barrier()
       let otherBodies = f.counter.count(for: "collection-row-body:album:other")
@@ -281,7 +283,9 @@ import Testing
       let revisionKey = "sidebar-publication:\(f.records.mutationCounter)"
       try #require(
         await observe(in: f.window) {
-          badge("Fully exported", id: folder ? "folder:folder" : "album:target", in: f)
+          badge(
+            folder ? "2 of 2 photos exported" : "1 of 1 photo exported",
+            id: folder ? "folder:folder" : "album:target", in: f)
             && f.counter.count(for: revisionKey) > 0
         })
       try await f.barrier()
@@ -477,13 +481,14 @@ import Testing
         #expect(
           await observe(in: f.window) {
             folderSummary(exported ? "2/2" : "1/2", in: f)
-              && badge(exported ? "Fully exported" : "1/2", id: id, in: f)
+              && badge(
+                exported ? "2 of 2 photos exported" : "1 of 2 photos exported", id: id, in: f)
           }, sourceLocation: sourceLocation)
       } else {
         let id = f.current.kind == .sharedAlbum ? "shared:target" : "album:target"
         #expect(
           await observe(in: f.window) {
-            badge(exported ? "Fully exported" : "1", id: id, in: f)
+            badge(exported ? "1 of 1 photo exported" : "1", id: id, in: f)
           }, sourceLocation: sourceLocation)
       }
     }
@@ -643,7 +648,7 @@ import Testing
       f.show(selectionOverride: .favorites)
       let original = await observe {
         summary("1/1", in: f)
-          && badge("Fully exported", id: "favorites", in: f)
+          && badge("1 of 1 photo exported", id: "favorites", in: f)
       }
       try #require(original)
       try await f.records.flush()
@@ -657,7 +662,7 @@ import Testing
       await f.records.configureAndWait(for: "A")
       let restored = await observe {
         summary("1/1", in: f)
-          && badge("Fully exported", id: "favorites", in: f)
+          && badge("1 of 1 photo exported", id: "favorites", in: f)
       }
       #expect(restored)
       #expect(

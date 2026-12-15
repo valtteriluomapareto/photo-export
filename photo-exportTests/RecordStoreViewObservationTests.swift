@@ -68,8 +68,8 @@ import Testing
             VStack {
               YearRow(
                 year: 2026, totalAssets: 2, totalCountsByMonth: [9: 2],
-                adjustedCountsByMonth: [9: 0])
-              MonthRow(year: 2026, month: 9, total: 2, adjusted: 0)
+                adjustedCountsByMonth: [9: 0], source: 0)
+              MonthRow(year: 2026, month: 9, total: 2, adjusted: 0, source: 0)
               Spacer()
             }.frame(width: 260)
             CollectionsSidebarView(selectionSet: $collectionSelection, exportManager: manager)
@@ -475,7 +475,11 @@ import Testing
           f.expectBodies(before, atMost: 0)
         }
         f.clock.advance(by: 0.201)
-        try #require(await observe(in: f.window) { f.greenPixels(in: cover) > 5 })
+        try #require(
+          await observe(in: f.window) {
+            f.greenPixels(in: cover) > 5
+              && NativeViewAccess.containsText("2 of 2 photos exported", in: f.window)
+          })
         try await f.barrier()
         f.expectBodies(before, atMost: 1)
       } cleanup: {
@@ -513,14 +517,14 @@ import Testing
             await observe(in: f.window) {
               collection
                 ? NativeViewAccess.texts(identifiedBy: "collection-row:favorites", in: f.window)
-                  .contains("Fully exported")
+                  .contains("Favorites, 2 of 2 photos exported")
                   && NativeViewAccess.texts(
                     identifiedBy: "collection-row:folder:trips", in: f.window
-                  ).contains { $0.hasSuffix("Fully exported") }
+                  ).contains { $0.hasSuffix("Trips, 2 of 2 photos exported") }
                 : NativeViewAccess.texts(identifiedBy: "timeline-month:2026-9", in: f.window)
-                  .contains("September 2026: 2 of 2 photos exported.")
+                  .contains("September 2026, 2 of 2 photos exported")
                   && NativeViewAccess.texts(identifiedBy: "timeline-year:2026", in: f.window)
-                    .contains("2 of 2 photos exported in 2026.")
+                    .contains("2026, 2 of 2 photos exported")
             })
           try await f.barrier()
           f.expectBodies(own, atMost: 1)

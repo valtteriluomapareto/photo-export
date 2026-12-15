@@ -1406,6 +1406,16 @@ final class CollectionExportRecordStore {
       livePhotosPaired: livePhotosPaired, convertHEIC: convertHEICToJPEG)
   }
 
+  let coverageIndex = CoverageIndex()
+
+  func matchesCoverage(
+    _ asset: AssetDescriptor, placement: ExportPlacement, settings: ExportSettingsSnapshot
+  ) -> Bool {
+    isExportedUntracked(
+      asset: asset, placement: placement, selection: settings.selection,
+      livePhotosPaired: settings.livePhotosPaired, convertHEIC: settings.convertHEICToJPEG)
+  }
+
   private func isExportedUntracked(
     asset: AssetDescriptor, placement: ExportPlacement, selection: ExportVersionSelection,
     livePhotosPaired: Bool, convertHEIC: Bool
@@ -1891,8 +1901,12 @@ final class CollectionExportRecordStore {
     placementsChanged = false
     mutationCounter &+= 1
     if allTiles {
+      coverageIndex.reset()
       tileHistoryRevision &+= 1
     } else {
+      for (id, changes) in Dictionary(grouping: records, by: \.placementId) {
+        coverageIndex.changed(Set(changes.map(\.assetId)), placementId: id)
+      }
       for key in records {
         withMutation(keyPath: \.recordBodies[key.placementId]?[key.assetId]) {}
       }
