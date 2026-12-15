@@ -113,6 +113,9 @@ struct LibraryRootView: View {
         }
       )
       ExportProgressBar()
+        .environment(
+          \.revealDestination,
+          exportDestinationManager.canRevealFiles ? exportDestinationManager.destinationId : nil)
     }
     .toolbar {
       ToolbarItem(placement: .navigation) {

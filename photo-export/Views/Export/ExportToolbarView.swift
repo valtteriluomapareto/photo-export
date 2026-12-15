@@ -67,7 +67,9 @@ struct ExportToolbarView: ToolbarContent {
 
   @ViewBuilder
   private var destinationIndicator: some View {
-    if exportDestinationManager.selectedFolderURL != nil {
+    if exportDestinationManager.selectedFolderURL != nil
+      || exportDestinationManager.lastExportID != nil
+    {
       DestinationMenu(
         drive: exportDestinationManager, manager: exportManager,
         selection: destinationSelection, importAction: importAction)

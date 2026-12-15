@@ -1,6 +1,6 @@
 /// Settings frozen when the user starts an export. Pass this value intact through
 /// preparation and planning so later setting changes cannot alter queued work.
-struct ExportSettingsSnapshot: Equatable, Sendable {
+struct ExportSettingsSnapshot: Equatable, Sendable, Codable {
   let selection: ExportVersionSelection
   let livePhotosPaired: Bool
   let videoLayout: ExportVideoLayout

@@ -227,6 +227,12 @@ The shared-album pane shows an in-app banner with the same warning so the choice
 - Choose **Open Backup Folder** to browse the destination or reveal a saved month, Favorites or an album in Finder. Browsing never creates a folder. **Choose Export Folder…** changes the destination. **Import Existing Backup…** uses the same checks as the File menu.
 - Destination problems stay visible in the main window and disable export controls whether Auto Export is on or off. Reconnect an unavailable drive or share, or restore access with **Choose Folder**
 
+### Last Export
+
+Choose **View Summary** after an export or **Last Export** in the destination menu. The result belongs to the backup selected when the export started. It shows when the export finished, the groups you requested, what was written, what was already present and what failed or remains unfinished. A photo saved in two locations counts once in each. Files shared between overlapping requests count once.
+
+Photo Export saves the latest result for each destination on this Mac. You can read it with the drive disconnected. Finder actions require access to the matching folder. Earlier versions recorded less detail for automatic runs and didn’t retain manual results. A result describes a past export, without checking files again. Dismissing it leaves unresolved issues and automatic retries in place.
+
 ## Tracking and resume
 
 - Every exported asset is tracked by its Photos library identifier

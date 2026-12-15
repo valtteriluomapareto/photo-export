@@ -5,11 +5,13 @@ struct DestinationMenuToken: Equatable, Sendable {
   let root: URL?
   let id: String?
   let generation: Int
+  let historyID: String?
 
   @MainActor init(_ drive: ExportDestinationManager) {
     root = drive.selectedFolderURL
     id = drive.destinationId
     generation = drive.validationGeneration
+    historyID = drive.lastExportID
   }
 
   @MainActor func canImport(_ drive: ExportDestinationManager, _ manager: ExportManager) -> Bool {
