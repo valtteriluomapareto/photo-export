@@ -909,8 +909,8 @@ Every fire-and-forget export entry point on `ExportManager` has this shape:
 func startExportX(...) {
   // 1. canStartExport(in:logTag:): an import in progress, then a pending `previousBackupMissing`
   //    decision, then the timeline or collection store.
-  // 2. Entry-specific checks: a bulk start refuses while a scan is preparing, empty input
-  //    shows its message, and Month resumes an authorized paused queue instead of scanning.
+  // 2. Reject invalid input and unconfirmed takeover. Manual requests can append while
+  //    scanning or paused. Only explicit Resume restarts a parked queue.
   //    A rejected start keeps messages and counters.
   // 3. prepareExport, with no awaits: capture settings, clear messages, reset counters only
   //    when idle (`!isRunning && !isProcessing && pendingJobs.isEmpty`), capture generation.
@@ -961,7 +961,14 @@ or album scan outstanding. Private feedback totals survive that interval indepen
 of the legacy queue counters.
 
 Each accepted start creates an in-memory `ExportRequest`. Appended starts share a batch ID,
-even during a temporarily empty queue. Resuming a parked month keeps the original request.
+even during a temporarily empty queue. Preparation tasks register immediately and wait on the preceding scan within the generation.
+Teardown detaches this chain. A new generation can proceed while old library reads finish.
+`ExportReservations` owns queued and active variants per destination, root, placement and asset.
+Reserve only after the whole scope succeeds. A later request shares compatible outputs and can
+add missing variants. Completed claims survive only for scans submitted before settlement.
+This preserves group attribution across a history flush without suppressing a later explicit retry.
+Layout preferences never invalidate existing coverage. Paused additions retain the queue and
+its captured settings until explicit Resume.
 The manager retains just the current or most recent batch. Request IDs own preparation
 tasks. Generation still governs cancellation. Check both the selected root and the relevant
 store's stable destination ID before admission and before crediting a job. A cancelled

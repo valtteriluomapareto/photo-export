@@ -281,7 +281,7 @@ struct ExportManagerRunExportTests {
     await harness.cleanup()
   }
 
-  @Test func preparationHandlesCoverOverlappingScopesCompletingOutOfOrder() async throws {
+  @Test func preparationHandlesKeepOverlappingScopesInSubmissionOrder() async throws {
     let harness = await makeHarness()
     let oldGate = AsyncCheckpoint()
     let freshGate = AsyncCheckpoint()
@@ -297,13 +297,14 @@ struct ExportManagerRunExportTests {
     harness.manager.startExportMonth(year: 2025, month: 1)
     #expect(harness.manager.currentPreparationTasks.count == 2)
     await oldGate.waitForEnter(count: 1)
+    await oldGate.releaseAll()
     await freshGate.waitForEnter(count: 1)
-    await freshGate.releaseAll()
     await writerGate.waitForEnter(count: 1)
+    #expect(harness.manager.currentJobAssetId == "2024")
     #expect(harness.manager.currentPreparationTasks.count == 1)
     let remaining = try #require(harness.manager.currentPreparationTasks.first)
     let drain = Task { await harness.manager.waitForQueueDrained() }
-    await oldGate.releaseAll()
+    await freshGate.releaseAll()
     await remaining.value
     #expect(harness.manager.currentPreparationTasks.isEmpty)
     await writerGate.releaseAll()

@@ -56,7 +56,7 @@ A few extras that work in both views:
 
 Export progress appears in a strip at the top of the content column, below the toolbar. Use the toolbar controls to pause, resume, or cancel. Import progress appears in its own sheet.
 
-If the selected month already has paused work, clicking **Export Month** also resumes the existing queue with its original settings. This continues all work already queued, including other months, without adding the same unfinished photos again. New photos added since that queue was prepared can be included in a later export.
+While a manual export is running or paused, open a month or album to see how many photos are exported, queued or pending. **Add to Queue** appends the pending items. A month already covered by a queued year adds no duplicate work. If you turn on **Include originals**, you can add the newly required files. Choose **Resume** to continue a paused queue.
 
 ### 4. (Optional) Turn on Auto Export
 

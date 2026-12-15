@@ -70,22 +70,12 @@ struct CollectionContentView: View, Equatable {
         sharedAlbumBanner
       }
 
-      HStack {
-        CollectionGridSummary(
-          assets: viewModel.assets, hasCompleteSnapshot: viewModel.hasCompleteSnapshot,
-          versionSelection: versionSelection, livePhotosPaired: livePhotosPaired,
-          placement: placement
-        )
-        .equatable()
-        Spacer()
-        AutoSyncAwareExportButton(exportButtonTitle) {
-          onExportCollection()
-        }
-        .buttonStyle(.bordered)
-        .accessibilityIdentifier("collection-export-primary")
-        .disabled(!canExport)
-        .help(exportHelp)
-      }
+      AssetGridSummary(
+        assets: viewModel.assets, hasCompleteSnapshot: viewModel.hasCompleteSnapshot(for: scope),
+        versionSelection: versionSelection, livePhotosPaired: livePhotosPaired,
+        placement: placement, availability: exportAvailability,
+        title: exportButtonTitle, help: exportHelp, action: onExportCollection
+      ).equatable().id(selection)
 
       ScrollView {
         let columns = [
@@ -287,8 +277,6 @@ struct CollectionContentView: View, Equatable {
       destinationCanExport: exportDestinationManager.canExportNow,
       history: collectionExportRecordStore.state)
   }
-
-  private var canExport: Bool { exportAvailability.canStart }
 
   private var exportButtonTitle: String {
     switch selection {

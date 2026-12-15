@@ -147,11 +147,12 @@ struct ManualExportSummaryTests {
     try #require(batch.count == 3)
     #expect(Set(batch.map(\.id)).count == 3)
     #expect(Set(batch.map(\.batchID)).count == 1)
-    f.manager.startExportMonth(year: 2026, month: 9)
+    #expect(f.manager.totalJobsEnqueued == 2)
+    f.manager.resume()
     await f.manager.waitForQueueDrained()
     #expect(f.manager.exportRequests == batch)
     #expect(batch.map(\.writtenCount) == [1, 0, 1])
-    #expect(batch.map(\.alreadyCompleteCount) == [0, 1, 0])
+    #expect(batch.map(\.alreadyCompleteCount) == [0, 0, 0])
     #expect(batch.allSatisfy { $0.remainingCount == 0 })
     #expect(f.manager.progressState.manualSummary?.exportedCount == 2)
     #expect(f.writer.writeCalls.count == 1)
@@ -507,14 +508,12 @@ struct ManualExportSummaryTests {
       try #require(await reached(gate))
       f.manager.startExportMonth(year: 2026, month: 9)
       let preparations = f.manager.currentPreparationTasks
-      // The 2026 preparation can settle while the 2027 one remains physically held.
-      let firstCompleted = await observe { f.manager.totalJobsCompleted == 1 }
-      try #require(firstCompleted)
-      #expect(f.timeline.exportInfo(assetId: "first")?.variants[.original]?.status == .done)
+      #expect(preparations.count == 2)
       #expect(f.manager.progressState.manualSummary == nil)
       await gate.releaseAll()
       for task in preparations { await task.value }
       await f.manager.waitForQueueDrained()
+      #expect(f.writer.writeCalls.map(\.assetId) == (failing ? ["first"] : ["later", "first"]))
       let summary = try #require(f.manager.progressState.manualSummary)
       #expect(summary.completedCount == (failing ? 1 : 2))
       #expect(summary.result == (failing ? .failed : .completed))

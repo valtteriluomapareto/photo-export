@@ -234,7 +234,7 @@ The shared-album pane shows an in-app banner with the same warning so the choice
 ## Queue controls
 
 - Pause and resume queued work. If the final file finishes while paused and no more files are being prepared, the export ends automatically.
-- Clicking **Export Month** for a month with paused work resumes the existing queue with its original settings, including other queued months, without adding duplicate jobs
+- Use **Add to Queue** in a month or album to append pending items. Overlapping selections share work in the same location. Selecting the same photo in two albums keeps both copies. Adding work while paused leaves the queue paused until you choose **Resume**.
 - Cancel and restart exports safely: a cancelled scan cannot change the new run’s progress or completion. A file already moved into place finishes its timestamps and history update for the original destination before a replacement export proceeds, avoiding a duplicate on retry. History storage failures retain the completed file for non-destructive Retry; process-crash recovery remains separate. An unfinished download, render or conversion cannot damage a restarted export or add failures to its result.
 - Cancel and clear the entire batch
 - Queue progress visible in the content-column strip below the toolbar; pause/resume/cancel controls remain in the toolbar

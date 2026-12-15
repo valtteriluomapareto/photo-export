@@ -683,14 +683,18 @@ struct DestinationFailureStopTests {
     ]
     f.photos.resourcesByAssetId["late-scan"] = [.init(type: .photo, originalFilename: "LATE.JPG")]
     f.writer.writeError = CocoaError(.fileWriteOutOfSpace)
-    f.manager.startExportYear(year: 2027)
+    let write = AsyncCheckpoint()
+    f.writer.checkpoint = write
+    f.start()
     var preparations: [Task<Void, Never>] = []
     var failure: Error?
     do {
+      try #require(await reached(write))
+      f.manager.startExportYear(year: 2027)
       try #require(await reached(scan))
       preparations = f.manager.currentPreparationTasks
       let generation = f.manager.generation
-      f.start()
+      await write.releaseAll()
       _ = await eventually("destination stop advances the generation") {
         f.manager.generation != generation
       }
@@ -704,6 +708,7 @@ struct DestinationFailureStopTests {
     } catch { failure = error }
     let physical = f.manager.currentTask
     f.manager.cancelAndClear()
+    await write.releaseAll()
     await scan.releaseAll()
     for task in preparations { await task.value }
     await physical?.value

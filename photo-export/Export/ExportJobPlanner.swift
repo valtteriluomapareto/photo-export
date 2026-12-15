@@ -23,14 +23,19 @@ enum ExportJobPlanner {
     assets: [AssetDescriptor],
     placement: ExportPlacement,
     request: ExportRequest,
+    onComplete: (AssetDescriptor, ExportPlacement) -> Void = { _, _ in },
     isExported: (AssetDescriptor) -> Bool,
     shouldSkipForRetry: (AssetDescriptor, ExportPlacement, ExportVersionSelection) -> Bool
   ) -> [ExportManager.ExportJob] {
     assets.compactMap { asset in
-      if isExported(asset) { return nil }
+      if isExported(asset) {
+        onComplete(asset, placement)
+        return nil
+      }
       if shouldSkipForRetry(asset, placement, request.settings.selection) { return nil }
       return ExportManager.ExportJob(
-        assetLocalIdentifier: asset.id, placement: placement, request: request)
+        assetLocalIdentifier: asset.id, placement: placement, request: request,
+        asset: asset)
     }
   }
 
@@ -43,6 +48,7 @@ enum ExportJobPlanner {
     year: Int,
     request: ExportRequest,
     onUndated: () -> Void = {},
+    onComplete: (AssetDescriptor, ExportPlacement) -> Void = { _, _ in },
     isExported: (AssetDescriptor) -> Bool,
     shouldSkipForRetry: (AssetDescriptor, ExportPlacement, ExportVersionSelection) -> Bool,
     calendar: Calendar = .current
@@ -57,10 +63,14 @@ enum ExportJobPlanner {
       // NOTE: `isExported` here uses the same predicate the caller would have used inline
       // — it does NOT take a placement, because the timeline store keys records by asset
       // alone (the year/month are persisted on the record, not the lookup key).
-      if isExported(asset) { return nil }
+      if isExported(asset) {
+        onComplete(asset, placement)
+        return nil
+      }
       if shouldSkipForRetry(asset, placement, request.settings.selection) { return nil }
       return ExportManager.ExportJob(
-        assetLocalIdentifier: asset.id, placement: placement, request: request)
+        assetLocalIdentifier: asset.id, placement: placement, request: request,
+        asset: asset)
     }
   }
 }
