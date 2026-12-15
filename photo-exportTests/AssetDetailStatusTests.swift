@@ -11,6 +11,7 @@ import Testing
     @MainActor
     private final class Navigation: ObservableObject {
       @Published var placement: ExportPlacement?
+      @Published var scope: AssetDetailScope?
       @Published var selection: LibrarySelection?
       let asset: AssetDescriptor
       init(asset: AssetDescriptor) { self.asset = asset }
@@ -27,7 +28,7 @@ import Testing
           guard let tree = library.libraryRefresh.tree else { return nil }
           return collections.currentPlacement(for: selection, collections: tree)
         }()
-        AssetDetailView(asset: navigation.asset, placement: current)
+        AssetDetailView(asset: navigation.asset, placement: current, scope: navigation.scope)
           .modifier(LibraryTreeLoading())
       }
     }
@@ -99,7 +100,8 @@ import Testing
 
       private func visibleRows() -> [String] {
         let prefixes = [
-          "Original:", "Original failed:", "Live Photo video:", "Live Photo video failed:",
+          "Shared copy:", "Original:", "Original failed:", "Live Photo video:",
+          "Live Photo video failed:",
           "Edited:", "Edited failed:", "Edited version", "Edited Live Photo video:",
           "Edited Live Photo video failed:",
         ]
@@ -172,14 +174,31 @@ import Testing
         f.navigation.placement = album
         await f.expectRows(["Original failed: Album disk full"])
         f.navigation.placement = shared
-        await f.expectRows(["Original: In progress"])
+        await f.expectRows(["Shared copy: Pending"])
         let details = f.photos.detailsFetchCalls.count
         #expect(details == 1)
         f.set(shared, variants: [.original: record(.done)])
-        await f.expectRows(["Original: Exported"])
+        await f.expectRows(["Shared copy: Exported"])
         #expect(f.photos.detailsFetchCalls.count == details)
         f.navigation.placement = nil
         await f.expectRows([])
+        #expect(f.requests.ids == [f.navigation.asset.id])
+      } cleanup: {
+        await f.close()
+      }
+    }
+
+    @Test(.timeLimit(.minutes(2)))
+    func unsavedAlbumsKeepCurrentNameAndPolicyInHeldPreview() async {
+      let f = await Fixture()
+      await withCleanup {
+        f.navigation.scope = .init(kind: .album, title: "Summer")
+        await f.show(nil)
+        await f.expectRows(["Original: Not exported"])
+        #expect(NativeViewAccess.containsText("Not exported to Summer", in: f.window))
+        f.navigation.scope = .init(kind: .sharedAlbum, title: "Family")
+        await f.expectRows(["Shared copy: Not exported"])
+        #expect(NativeViewAccess.containsText("Not exported to Family", in: f.window))
         #expect(f.requests.ids == [f.navigation.asset.id])
       } cleanup: {
         await f.close()

@@ -1395,6 +1395,14 @@ final class CollectionExportRecordStore {
   }
 
   /// Observes one asset within one placement; aggregate queries retain their shared revision.
+  func tileHistory(assetId: String, placement: ExportPlacement) -> AssetHistory {
+    _ = tileHistoryRevision
+    access(keyPath: \.recordBodies[placement.id]?[assetId])
+    return AssetHistory(
+      variants: recordBodies[placement.id]?[assetId]?.typedVariants ?? [:],
+      destination: configuredDestinationId, ready: state == .ready)
+  }
+
   func isExportedForTile(
     asset: AssetDescriptor, placement: ExportPlacement,
     selection: ExportVersionSelection, livePhotosPaired: Bool

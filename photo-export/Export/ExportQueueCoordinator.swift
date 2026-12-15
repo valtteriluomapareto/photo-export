@@ -132,6 +132,7 @@ final class ExportQueueCoordinator: ObservableObject {
     var snapshot = Snapshot()
   }
   private var monthStates: [String: MonthQueueState] = [:]
+  let assetActivity = AssetQueueActivity()
   private var activePlacementId: String?
   private var placementRevision = 0
 
@@ -243,13 +244,17 @@ final class ExportQueueCoordinator: ObservableObject {
     host?.beginProgressUpdates()
     defer { host?.endProgressUpdates() }
     let previous = placementRevision
+    let currentGen = generation
     jobStorage.append(contentsOf: jobs)
     if !jobs.isEmpty { placementRevision &+= 1 }
     totalJobsEnqueued += jobs.count
+    guard isCurrent(currentGen) else { return }
     for job in jobs {
       queuedCountsByPlacementId[job.placement.id, default: 0] += 1
     }
     updateQueueCount()
+    guard isCurrent(currentGen) else { return }
+    assetActivity.enqueue(jobs)
     refreshMonthStates(since: previous)
   }
 
@@ -279,6 +284,7 @@ final class ExportQueueCoordinator: ObservableObject {
     isPaused = false
     setActivePlacement(nil)
     queueCount = 0
+    assetActivity.clear()
     refreshMonthStates(since: previous)
   }
 
@@ -358,6 +364,8 @@ final class ExportQueueCoordinator: ObservableObject {
     if queuedCountsByPlacementId[key, default: 0] <= 0 {
       queuedCountsByPlacementId.removeValue(forKey: key)
     }
+    assetActivity.dispatch(job)
+    guard isCurrent(currentGen) else { return }
     host?.setCurrentJob(job)
     guard isCurrent(currentGen) else { return }
     updateQueueCount()
@@ -372,6 +380,8 @@ final class ExportQueueCoordinator: ObservableObject {
         host?.beginProgressUpdates()
         defer { host?.endProgressUpdates() }
         host?.clearCurrentJobIdentifiers(keepingPlacement: true)
+        self.assetActivity.finish(job)
+        guard self.isCurrent(currentGen) else { return }
         self.totalJobsCompleted += 1
         self.processNext()
       }

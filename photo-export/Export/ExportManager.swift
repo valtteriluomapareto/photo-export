@@ -2508,6 +2508,7 @@ final class ExportManager {
 
   func setCurrentJobVariant(_ variant: ExportVariant?) {
     currentJobVariant = variant
+    queueCoordinator.assetActivity.writing(variant)
   }
 
   func clearRenderActivity() {
