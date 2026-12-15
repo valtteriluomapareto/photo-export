@@ -4,15 +4,21 @@ import SwiftUI
 struct DestinationStatusBanner: View {
   @EnvironmentObject private var destination: ExportDestinationManager
 
+  @Environment(\.isScreenshotMode) private var screenshot
+  @Environment(ExportManager.self) private var manager
+  @Environment(\.destinationConflict) private var conflict
+
   var body: some View {
-    let message = destination.destinationWarning
-    let offersFolder = message != nil && destination.status.offersFolderSelection
+    let status = DestinationMenuStatus(destination, manager, conflict: conflict)
+    let message = screenshot ? nil : status.warning
+    let offersFolder =
+      status.canChoose && !status.checking && destination.status.offersFolderSelection
     if let message {
       HStack(spacing: 8) {
-        Image(systemName: "externaldrive.badge.exclamationmark")
+        Image(systemName: status.checking ? "hourglass" : "externaldrive.badge.exclamationmark")
           .foregroundStyle(.orange)
         Text(message)
-          .lineLimit(2)
+          .fixedSize(horizontal: false, vertical: true)
         Spacer(minLength: 0)
         if offersFolder {
           Button("Choose Folder…") { destination.selectFolder() }

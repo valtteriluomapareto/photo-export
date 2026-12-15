@@ -81,10 +81,11 @@ struct LibraryRootView: View {
   /// "Choose Another Folder…" was picked on the Import sheet; open the panel once it has closed.
   @State private var choosesFolderAfterImportSheet: Bool = false
 
-  private var canImport: Bool {
-    hasCompletedOnboarding && photoLibraryManager.isAuthorized
-      && exportDestinationManager.canImportNow && !exportManager.hasActiveExportWork
-      && !exportManager.isImporting
+  private var importAction: ImportBackupAction? {
+    ImportBackupAction.available(
+      drive: exportDestinationManager, manager: exportManager,
+      allowed: { hasCompletedOnboarding && photoLibraryManager.isAuthorized },
+      present: { isShowingImportSheet = true })
   }
 
   var body: some View {
@@ -119,7 +120,8 @@ struct LibraryRootView: View {
       }
       LibraryExportToolbar(
         section: section, selectionSet: selectionSet, focusedSelection: focusedSelection,
-        timelineHistoryState: timelineHistoryState)
+        timelineHistoryState: timelineHistoryState, destinationSelection: { focusedSelection },
+        importAction: importAction)
     }
     .sheet(
       isPresented: $isShowingImportSheet,
@@ -184,14 +186,7 @@ struct LibraryRootView: View {
       }
       AppDiagnostics.selectionChanged(kind: kind)
     }
-    .focusedSceneValue(
-      \.importBackupAction,
-      canImport
-        ? ImportBackupAction {
-          isShowingImportSheet = true
-          exportManager.startImport()
-        } : nil
-    )
+    .focusedSceneValue(\.importBackupAction, importAction)
     .focusedSceneValue(\.selectAllSidebarItemsAction, sidebarSelectAllAction)
     .frame(
       minWidth: Self.minimumWindowSize.width, minHeight: Self.minimumWindowSize.height
@@ -578,10 +573,13 @@ private struct LibraryExportToolbar: ToolbarContent {
   let selectionSet: Set<LibrarySelection>
   let focusedSelection: LibrarySelection?
   let timelineHistoryState: RecordStoreState
+  let destinationSelection: () -> LibrarySelection?
+  let importAction: ImportBackupAction?
   var body: some ToolbarContent {
     ExportToolbarView(
       section: section, selectionSet: selectionSet, focusedSelection: focusedSelection,
-      historyState: section == .timeline ? timelineHistoryState : collectionExportRecordStore.state)
+      historyState: section == .timeline ? timelineHistoryState : collectionExportRecordStore.state,
+      destinationSelection: destinationSelection, importAction: importAction)
   }
 }
 

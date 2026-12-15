@@ -111,7 +111,9 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   private let validationProbe: any DestinationValidationProbing
   private(set) var validationGeneration = 0
   private var validationTask: Task<Void, Never>?
-  private var isValidating = false
+  private(set) var isValidating = false {
+    willSet { if newValue != isValidating { objectWillChange.send() } }
+  }
   private struct ValidationPresentation {
     let available: Bool
     let writable: Bool
@@ -305,18 +307,21 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   var canImportNow: Bool { !isValidating && selectedFolderURL != nil && isAvailable }
 
   var exportUnavailableHelp: String {
+    if isValidating { return "Checking export folder…" }
     if needsHistoryCheck && canImportNow {
       return "Choose File → Import Existing Backup… to verify this folder before exporting."
     }
     return status.exportHelp
   }
 
-  var destinationWarning: String? { canExportNow ? nil : status.warningMessage }
+  var destinationWarning: String? {
+    if isValidating || (needsHistoryCheck && canImportNow) { return exportUnavailableHelp }
+    return canExportNow ? nil : status.warningMessage
+  }
 
   var destinationHelp: String {
     let path = selectedFolderURL.map { "Destination: \($0.path)" }
-    if status == .ready, let path { return path + " — click to change" }
-    return [status.exportHelp, path].compactMap { $0 }.joined(separator: "\n")
+    return [destinationWarning ?? status.exportHelp, path].compactMap { $0 }.joined(separator: "\n")
   }
 
   // MARK: - Lifecycle

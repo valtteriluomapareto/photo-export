@@ -112,6 +112,13 @@ final class ExportRecordStore {
     return state
   }
 
+  func hasSavedFiles(year: Int, month: Int) -> Bool {
+    _ = sidebarMonth(year: year, month: month).counters
+    guard !configurationPending, let counts = monthCounters[MonthKey(year: year, month: month)]
+    else { return false }
+    return counts.variantStatus.values.contains { ($0[.done] ?? 0) > 0 }
+  }
+
   private func publishSidebarMonths() {
     for (key, state) in sidebarMonths {
       let next = monthCounters[key] ?? .zero
@@ -159,6 +166,12 @@ final class ExportRecordStore {
   )
   @ObservationIgnored private var commitsLandedWhileLoading: [String: [HeldLanding]] = [:]
   @ObservationIgnored private var configuredDestinationId: String?
+  /// Menu readiness follows configuration changes, independent of individual file writes.
+  func isConfigured(for id: String?) -> Bool {
+    _ = state
+    return id != nil && configuredDestinationId == id
+  }
+
   var destinationId: String? {
     trackRecords()
     return configuredDestinationId

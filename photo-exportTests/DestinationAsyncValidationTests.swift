@@ -28,6 +28,37 @@ struct DestinationAsyncValidationTests {
     func release() { gate.signal() }
   }
 
+  @Test func sameFolderRevalidationPublishesCheckingBeforeProbeCompletes() async throws {
+    let a = TestScratch.directory("Recheck")
+    let probe = Probe(heldPath: a.lastPathComponent)
+    let manager = ExportDestinationManager(
+      skipRestore: true, userDefaults: TestScratch.defaults("Recheck"),
+      bookmarkSaver: { _ in true }, volumeNotificationCenter: NotificationCenter(),
+      validationScopeAcquirer: { _ in true }, validationScopeReleaser: { _ in },
+      validationProbe: probe)
+    defer {
+      probe.release()
+      manager.clearSelection()
+    }
+    probe.release()
+    #expect(manager.applyFolderSelection(a, decision: .newDestination))
+    await manager.waitForValidation()
+    try #require(manager.canExportNow)
+    var changes = 0
+    let token = manager.objectWillChange.sink { changes += 1 }
+    defer { token.cancel() }
+    manager.revalidate()
+    try #require(await probe.entered.waitForEnter(count: 2))
+    #expect(changes > 0)
+    #expect(manager.destinationWarning?.contains("Checking") == true)
+    #expect(!manager.destinationHelp.contains("ready"))
+    #expect(!manager.canImportNow)
+    probe.release()
+    await manager.waitForValidation()
+    #expect(manager.destinationWarning == nil)
+    #expect(manager.canExportNow)
+  }
+
   @Test func newerRootClosesAdmissionAndSupersedesHeldValidation() async throws {
     let root = TestScratch.directory("AsyncValidation")
     let a = root.appendingPathComponent("A")

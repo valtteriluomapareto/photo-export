@@ -20,6 +20,8 @@ struct ExportToolbarView: ToolbarContent {
   /// The global Export All Albums action excludes shared albums and would skip it.
   let focusedSelection: LibrarySelection?
   let historyState: RecordStoreState
+  var destinationSelection: () -> LibrarySelection? = { nil }
+  var importAction: ImportBackupAction?
 
   /// macOS 14+ environment action for opening the `Settings` scene. Used by
   /// the toolbar cog button so users have an in-app affordance for Settings
@@ -63,32 +65,12 @@ struct ExportToolbarView: ToolbarContent {
 
   // MARK: - Destination Indicator
 
-  /// One clickable item: an icon-coloured status glyph plus the destination
-  /// folder name, tap opens the folder picker. The previous design rendered
-  /// four visual elements (drive icon, "Destination" caption, filename,
-  /// standalone "Change…" button) for one job. Consolidation matches the way
-  /// Finder + Mail surface destination/account selectors — single button, full
-  /// path in the tooltip.
   @ViewBuilder
   private var destinationIndicator: some View {
-    let destinationHelp = exportDestinationManager.destinationHelp
-    if let url = exportDestinationManager.selectedFolderURL {
-      Button {
-        exportDestinationManager.selectFolder()
-      } label: {
-        HStack(alignment: .center, spacing: 6) {
-          Image(systemName: destinationIconName)
-            .foregroundColor(destinationIconColor)
-            .accessibilityHidden(true)
-          Text(url.lastPathComponent)
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .frame(maxWidth: 180, alignment: .leading)
-        }
-      }
-      .buttonStyle(.bordered)
-      .help(destinationHelp)
-      .accessibilityLabel(destinationHelp)
+    if exportDestinationManager.selectedFolderURL != nil {
+      DestinationMenu(
+        drive: exportDestinationManager, manager: exportManager,
+        selection: destinationSelection, importAction: importAction)
     } else {
       Button(
         exportDestinationManager.status == .permissionRequired
@@ -97,18 +79,8 @@ struct ExportToolbarView: ToolbarContent {
         exportDestinationManager.selectFolder()
       }
       .buttonStyle(.bordered)
-      .help(destinationHelp)
+      .help(exportDestinationManager.destinationHelp)
     }
-  }
-
-  private var destinationIconName: String {
-    exportDestinationManager.isAvailable && exportDestinationManager.isWritable
-      ? "externaldrive.fill" : "externaldrive.badge.exclamationmark"
-  }
-
-  private var destinationIconColor: Color {
-    exportDestinationManager.isAvailable && exportDestinationManager.isWritable
-      ? .green : .yellow
   }
 
   // MARK: - Primary Actions

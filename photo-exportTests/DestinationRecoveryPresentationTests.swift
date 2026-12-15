@@ -65,6 +65,10 @@ import Testing
         if !restoreFailure {
           await destination.persistSelectionAndWait(folder)
           await destination.revalidateAndWait()
+          // The app configures both stores with the selected destination after validation.
+          let selected = try #require(destination.destinationId)
+          await timeline.configureAndWait(for: selected)
+          await collections.configureAndWait(for: selected)
         }
         service.collectionTree = [
           PhotoCollectionDescriptor(
