@@ -39,7 +39,7 @@ Photo Export remembers progress for each destination and skips completed files o
 | --- | --- |
 | Edited photos and videos | The edited version when available. Turn on **Include originals** to keep the unmodified file too. |
 | Live Photos | A still image by default. Enable paired video to keep the motion as well. |
-| HEIC photos | Keep HEIC or enable JPEG conversion for compatibility. |
+| HEIC photos | Keep HEIC or enable JPEG conversion for compatibility. Each export keeps the setting it started with, even after a pause. |
 | iCloud Shared Albums | Apple provides reduced-resolution JPEGs. Full-resolution originals and paired video are unavailable here. |
 | Locations and keywords | Original files keep embedded metadata. Photo Export doesn’t write locations or keywords added in Photos into those files. |
 

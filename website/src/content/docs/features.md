@@ -117,9 +117,12 @@ asymmetric rename.
   HEIC. Non-HEIC photos (already-JPEG captures, PNG, screenshots, edited photos that
   Photos rendered as JPEG) are unaffected.
 
-The toggle applies to **new exports only.** Existing HEIC files on disk aren't touched
-when you flip it on — re-run an Export action (Export All, Export Month, Export Album,
-or wait for Auto Export) to convert them.
+Each export keeps the conversion setting it started with, including while Photos
+prepares files and when you resume a paused queue. Changing this setting affects
+future requests. To add JPEG copies of unedited HEIC originals, enable conversion
+and export the selection again or wait for Auto Export. Existing files stay in place.
+If an edited photo was already exported as HEIC to that location, Photo Export
+still counts the edit as complete and skips it.
 
 The two toggles compose naturally. Under **Include originals + Convert HEIC to JPEG**,
 an unedited HEIC capture writes both the JPEG (at the natural filename) and the original

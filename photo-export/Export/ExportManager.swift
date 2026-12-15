@@ -1283,13 +1283,11 @@ final class ExportManager {
         assets: assets, placement: placement, settings: settings,
         isExported: {
           collectionExportRecordStore.isExported(
-            asset: $0, placement: placement, selection: settings.selection,
-            livePhotosPaired: settings.livePhotosPaired)
+            asset: $0, placement: placement, settings: settings)
         },
-        shouldSkipForRetry: {
+        shouldSkipForRetry: { asset, placement, _ in
           skipForAutoSyncRetry(
-            asset: $0, placement: $1, selection: $2, livePhotosPaired: settings.livePhotosPaired,
-            skippedCount: &skippedCount)
+            asset: asset, placement: placement, settings: settings, skippedCount: &skippedCount)
         })
     }
     try throwIfCancelledOrStale(gen)
@@ -1499,14 +1497,10 @@ final class ExportManager {
     ) { assets in
       ExportJobPlanner.plan(
         assets: assets, placement: placement, settings: settings,
-        isExported: {
-          exportRecordStore.isExported(
-            asset: $0, selection: settings.selection, livePhotosPaired: settings.livePhotosPaired)
-        },
-        shouldSkipForRetry: {
+        isExported: { exportRecordStore.isExported(asset: $0, settings: settings) },
+        shouldSkipForRetry: { asset, placement, _ in
           skipForAutoSyncRetry(
-            asset: $0, placement: $1, selection: $2, livePhotosPaired: settings.livePhotosPaired,
-            skippedCount: &skippedCount)
+            asset: asset, placement: placement, settings: settings, skippedCount: &skippedCount)
         })
     }
     try throwIfCancelledOrStale(gen)
@@ -1529,14 +1523,10 @@ final class ExportManager {
     ) { assets in
       ExportJobPlanner.planTimelineYear(
         assets: assets, year: year, settings: settings,
-        isExported: {
-          exportRecordStore.isExported(
-            asset: $0, selection: settings.selection, livePhotosPaired: settings.livePhotosPaired)
-        },
-        shouldSkipForRetry: {
+        isExported: { exportRecordStore.isExported(asset: $0, settings: settings) },
+        shouldSkipForRetry: { asset, placement, _ in
           skipForAutoSyncRetry(
-            asset: $0, placement: $1, selection: $2, livePhotosPaired: settings.livePhotosPaired,
-            skippedCount: &skippedCount)
+            asset: asset, placement: placement, settings: settings, skippedCount: &skippedCount)
         })
     }
     try throwIfCancelledOrStale(gen)
@@ -1830,7 +1820,7 @@ final class ExportManager {
       let required = requiredVariants(
         for: descriptor, selection: job.selection,
         policy: job.placement.kind.variantPolicy,
-        convertHEICToJPEG: convertHEICToJPEG,
+        convertHEICToJPEG: job.settings.convertHEICToJPEG,
         livePhotosPaired: job.livePhotosPaired)
       // Look up the existing record for the *current placement* (not cross-placement).
       // Timeline jobs read from the timeline store; collection jobs read from the
@@ -1994,7 +1984,7 @@ final class ExportManager {
           // ext (the `_orig` companion via `imageExt`).
           let editedProducer = ResourceSelection.selectEditedProducer(
             from: resources, mediaType: descriptor.mediaType, descriptor: descriptor,
-            convertHEICToJPEG: convertHEICToJPEG)
+            convertHEICToJPEG: job.settings.convertHEICToJPEG)
           if let editedFilename = editedProducer.originalFilename {
             let editedExt = (editedFilename as NSString).pathExtension
             groupStem = try await variantExporter.allocatePairedGroupStem(
@@ -2013,7 +2003,7 @@ final class ExportManager {
           // `<stem>.<editedExt>` against the destination.
           let editedProducer = ResourceSelection.selectEditedProducer(
             from: resources, mediaType: descriptor.mediaType, descriptor: descriptor,
-            convertHEICToJPEG: convertHEICToJPEG)
+            convertHEICToJPEG: job.settings.convertHEICToJPEG)
           if let editedFilename = editedProducer.originalFilename {
             let editedExt = (editedFilename as NSString).pathExtension
             groupStem = try await variantExporter.allocatePairedGroupStem(
@@ -2413,15 +2403,15 @@ final class ExportManager {
   /// when the closure isn't installed.
   private func skipForAutoSyncRetry(
     asset: AssetDescriptor, placement: ExportPlacement,
-    selection: ExportVersionSelection, livePhotosPaired: Bool, skippedCount: inout Int
+    settings: ExportSettingsSnapshot, skippedCount: inout Int
   ) -> Bool {
     guard activeRunContext?.source == .autoSync,
       let check = autoSyncEligibilityCheck
     else { return false }
     let required = requiredVariants(
-      for: asset, selection: selection, policy: placement.kind.variantPolicy,
-      convertHEICToJPEG: convertHEICToJPEG,
-      livePhotosPaired: livePhotosPaired)
+      for: asset, selection: settings.selection, policy: placement.kind.variantPolicy,
+      convertHEICToJPEG: settings.convertHEICToJPEG,
+      livePhotosPaired: settings.livePhotosPaired)
     let now = Date()
     let missing = ExportCompletionPolicy.missingVariants(
       required: required,
