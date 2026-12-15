@@ -80,20 +80,14 @@ struct MonthContentView: View, Equatable {
         .padding(.top, 8)
 
       // Export summary with action
-      HStack {
-        TimelineGridSummary(
-          assets: viewModel.assets, hasCompleteSnapshot: viewModel.hasCompleteSnapshot,
-          versionSelection: versionSelection, livePhotosPaired: livePhotosPaired
-        )
-        .equatable()
-        Spacer()
-        AutoSyncAwareExportButton("Export Month") {
-          onExportMonth()
-        }
-        .buttonStyle(.bordered)
-        .disabled(!availability.canStart)
-        .help(exportHelp)
-      }
+      AssetGridSummary(
+        assets: viewModel.assets,
+        hasCompleteSnapshot: viewModel.hasCompleteSnapshot(
+          for: .timeline(year: year, month: month)),
+        versionSelection: versionSelection, livePhotosPaired: livePhotosPaired,
+        placement: .timeline(year: year, month: month), availability: availability,
+        title: "Export Month", help: exportHelp, action: onExportMonth
+      ).equatable()
 
       // Grid of thumbnails
       ScrollView {

@@ -10,6 +10,7 @@ final class ExportRequest: Equatable {
 
   let id = UUID()
   let batchID: UUID
+  let submission: Int
   let source: ExportRunSource
   let generation: Int
   let store: Store
@@ -18,10 +19,11 @@ final class ExportRequest: Equatable {
   nonisolated let settings: ExportSettingsSnapshot
 
   nonisolated init(
-    batchID: UUID, source: ExportRunSource, generation: Int, store: Store,
+    batchID: UUID, submission: Int = 0, source: ExportRunSource, generation: Int, store: Store,
     destinationID: String?, root: URL?, settings: ExportSettingsSnapshot
   ) {
     self.batchID = batchID
+    self.submission = submission
     self.source = source
     self.generation = generation
     self.store = store
@@ -30,6 +32,7 @@ final class ExportRequest: Equatable {
     self.settings = settings
   }
 
+  private(set) var sharedCount = 0
   private(set) var scanning = true
   private(set) var incompleteScan = false
   private(set) var interrupted = false
@@ -46,7 +49,8 @@ final class ExportRequest: Equatable {
   /// Includes the job removed from the queue while the writer is running.
   var remainingCount: Int { admittedCount - settledCount }
 
-  func admit(jobs: Int, alreadyComplete: Int, deferred: Int) {
+  func admit(jobs: Int, alreadyComplete: Int, deferred: Int, shared: Int = 0) {
+    sharedCount += shared
     admittedCount += jobs
     alreadyCompleteCount += alreadyComplete
     deferredCount += deferred

@@ -70,6 +70,7 @@ RULES = [
     # Export pipeline.
     ("photo-export/Export/ExportQueueCoordinator.swift", ("cancel", "autoexport")),
     ("photo-export/Export/SystemExportRunActivity.swift", ("local", "cancel", "autoexport")),
+    ("photo-export/Export/ExportReservations.swift", PIPELINE + ("destination", "autoexport")),
     ("photo-export/Export/ExportJobPlanner.swift", ("local", "cancel", "autoexport")),
     ("photo-export/Export/ExportSettingsSnapshot.swift", ("local", "edited", "livephoto")),
     ("photo-export/Export/ResourceSelection.swift", ("local", "edited", "icloud", "livephoto")),

@@ -221,6 +221,72 @@ import Testing
 #if DEBUG
   extension CollectionContentObservationTests {
     @Test(.timeLimit(.minutes(2)))
+    func paneCanAppendDuringAnEarlierScan() async throws {
+      let f = await Fixture()
+      let gate = AsyncCheckpoint()
+      let asset = TestAssetFactory.makeAsset(id: "favorite")
+      f.service.favoritesAssets = [asset]
+      f.destination.configureForScreenshotMode()
+      f.show()
+      do {
+        try #require(await observe(in: f.window) { f.counter.count(for: "grid-load-finished") > 0 })
+        f.service.fetchAssetsCheckpointByYear[2025] = gate
+        f.manager.queueCoordinator.pause()
+        f.manager.startExportYear(year: 2025)
+        try #require(await gate.waitForEnter(count: 1))
+        try await f.renderBarrier()
+        let button = try #require(NativeViewAccess.button("Add to Queue", in: f.window))
+        try #require(button.isAccessibilityEnabled?() == true)
+        let press = try #require(button.accessibilityPerformPress as (() -> Bool)?)
+        _ = press()
+        await gate.releaseAll()
+        for task in f.manager.currentPreparationTasks { await task.value }
+        #expect(f.manager.isPaused)
+        #expect(f.manager.pendingJobs.map(\.assetLocalIdentifier) == ["favorite"])
+      } catch {
+        await gate.releaseAll()
+        f.close()
+        throw error
+      }
+      f.close()
+    }
+
+    @Test(.timeLimit(.minutes(2)))
+    func mixedPaneExplainsWhatCanBeAddedWhilePaused() async throws {
+      let f = await Fixture()
+      defer { f.close() }
+      let assets = Array(f.service.favoritesAssets.prefix(4))
+      f.destination.configureForScreenshotMode()
+      f.service.favoritesAssets = assets
+      f.records.markVariantExported(
+        assetId: assets[0].id, placement: f.favorite, variant: .original,
+        filename: "done.JPG", exportedAt: Date())
+      f.records.flushPendingNotifications()
+      f.show()
+      try #require(await observe(in: f.window) { f.counter.count(for: "grid-load-finished") > 0 })
+      f.service.favoritesAssets = Array(assets.prefix(3))
+      f.manager.queueCoordinator.pause()
+      f.manager.startExportFavorites()
+      for task in f.manager.currentPreparationTasks { await task.value }
+      f.service.favoritesAssets = assets
+      try await f.renderBarrier()
+      let mixed = NativeViewAccess.texts(in: f.window)
+      #expect(mixed.contains("2 queued") && mixed.contains("1 pending"))
+      #expect(
+        NativeViewAccess.element("collection-export-primary", in: f.window)?
+          .isAccessibilityEnabled?() == true)
+      f.manager.startExportFavorites()
+      for task in f.manager.currentPreparationTasks { await task.value }
+      try await f.renderBarrier()
+      let allQueued = NativeViewAccess.texts(in: f.window)
+      #expect(allQueued.contains("3 queued"))
+      #expect(
+        NativeViewAccess.element("collection-export-primary", in: f.window)?
+          .isAccessibilityEnabled?() == false)
+      #expect(f.manager.isPaused && f.manager.queueCount == 3)
+    }
+
+    @Test(.timeLimit(.minutes(2)))
     func settingsRecordsMembershipAndLiveBindingStillRender() async throws {
       let f = await Fixture()
       defer { f.close() }
@@ -373,7 +439,9 @@ import Testing
         f.navigation.selection = selection
         let title = kind == .sharedAlbum ? "Export Shared Album" : "Export Album"
         try #require(
-          await observe(in: f.window) { NativeViewAccess.button(title, in: f.window) != nil })
+          await observe(in: f.window) {
+            NativeViewAccess.button(title, in: f.window)?.isAccessibilityEnabled?() == true
+          })
         let button = try #require(NativeViewAccess.button(title, in: f.window))
         let press = try #require(button.accessibilityPerformPress as (() -> Bool)?)
         _ = press()
