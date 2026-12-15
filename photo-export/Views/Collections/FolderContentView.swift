@@ -61,6 +61,7 @@ private struct FolderPane: View {
   /// Photo counts keyed by descriptor id (album id or subfolder id). Subfolder values
   /// are recursive sums of all descendant albums.
   @State private var countsByDescriptorId: [String: Int] = [:]
+  @State private var countSource: Int?
   @State private var isLoadingCounts: Bool = false
 
   /// Multi-select state inside the tile grid. Holds child `descriptor.id` values
@@ -177,16 +178,18 @@ private struct FolderPane: View {
           Button {
             handleTap(on: child, in: folder)
           } label: {
-            FolderTileView(
-              descriptor: child,
-              photoCount: countsByDescriptorId[child.id],
-              albumCount: child.kind == .folder
-                ? PhotoCollectionDescriptor.albumLocalIds(under: child).count
-                : 0,
-              isFullyExported: child.kind == .album && isAlbumFullyExported(child),
-              isSelected: selectedChildIds.contains(child.id),
-              photoLibraryService: photoLibraryService
-            )
+            CoverageView(group: coverage(child)) { result in
+              FolderTileView(
+                descriptor: child,
+                photoCount: countsByDescriptorId[child.id],
+                albumCount: child.kind == .folder
+                  ? PhotoCollectionDescriptor.albumLocalIds(under: child).count
+                  : 0,
+                isFullyExported: result.complete,
+                isSelected: selectedChildIds.contains(child.id),
+                photoLibraryService: photoLibraryService
+              )
+            }
           }
           .buttonStyle(.plain)
           .contextMenu { contextMenuItems(for: child) }
@@ -209,21 +212,30 @@ private struct FolderPane: View {
 
   // MARK: - Summary header
 
-  private var summaryView: some View {
-    let albumIds =
-      hasSelection
-      ? selectedAlbumIds
-      : (folder.map(PhotoCollectionDescriptor.albumLocalIds(under:)) ?? [])
-    let albumCount = albumIds.count
-    let exported = exportedPhotoCount(albumIds: albumIds)
-    let total = totalPhotoCount(albumIds: albumIds)
+  private func coverage(_ item: PhotoCollectionDescriptor, selecting albumIds: Set<String>? = nil)
+    -> CoverageGroup
+  {
+    .collection(
+      item, counts: countsByDescriptorId, store: collectionExportRecordStore,
+      library: photoLibraryManager, selecting: albumIds,
+      current: countSource == photoLibraryManager.libraryRevision)
+  }
 
-    return HStack(spacing: 8) {
-      Image(systemName: summaryIconName(exported: exported, total: total))
-        .foregroundColor(summaryColor(exported: exported, total: total))
-      Text(summaryText(albumCount: albumCount, exported: exported, total: total))
-        .font(.subheadline)
-        .foregroundColor(.secondary)
+  @ViewBuilder private var summaryView: some View {
+    if let folder {
+      let ids =
+        hasSelection ? selectedAlbumIds : PhotoCollectionDescriptor.albumLocalIds(under: folder)
+      CoverageView(group: coverage(folder, selecting: Set(ids))) { result in
+        let exported = result.exported ?? 0
+        let total = result.total ?? 0
+        HStack(spacing: 8) {
+          Image(systemName: summaryIconName(exported: exported, total: total))
+            .foregroundColor(summaryColor(exported: exported, total: total))
+          Text(summaryText(albumCount: ids.count, exported: result.exported, total: total))
+            .font(.subheadline)
+            .foregroundColor(.secondary)
+        }
+      }
     }
   }
 
@@ -239,7 +251,7 @@ private struct FolderPane: View {
     return .secondary
   }
 
-  private func summaryText(albumCount: Int, exported: Int, total: Int) -> String {
+  private func summaryText(albumCount: Int, exported: Int?, total: Int) -> String {
     let albumPart: String
     if hasSelection {
       let tileCount = selectedChildIds.count
@@ -251,6 +263,7 @@ private struct FolderPane: View {
     if isLoadingCounts && total == 0 {
       return "\(albumPart) · counting photos…"
     }
+    guard let exported else { return "\(albumPart) · export status unavailable" }
     return "\(albumPart) · \(exported)/\(total) exported"
   }
 
@@ -417,50 +430,6 @@ private struct FolderPane: View {
     selectionAnchorId = result.anchor
   }
 
-  // MARK: - Aggregate export status
-
-  /// Exported photos summed across every descendant album's placement, clamped per
-  /// album to its live asset count. The clamp mirrors `CollectionSidebarBadge.state`:
-  /// when assets have been deleted from an album after a previous export ran, the
-  /// stored record count can exceed the live count, and an unclamped sum would
-  /// render as "5012/4812 exported".
-  private func exportedPhotoCount(albumIds: [String]) -> Int {
-    var total = 0
-    guard let folder else { return 0 }
-    for id in albumIds {
-      guard
-        let placement = collectionExportRecordStore.currentPlacement(
-          for: .album(collectionId: id), collections: [folder])
-      else { continue }
-      let recorded = collectionExportRecordStore.summary(for: placement).exportedCount
-      let live = countsByDescriptorId["album:\(id)"] ?? recorded
-      total += min(recorded, live)
-    }
-    return total
-  }
-
-  private func totalPhotoCount(albumIds: [String]) -> Int {
-    albumIds.reduce(0) { $0 + (countsByDescriptorId[descriptorIdForAlbum($1)] ?? 0) }
-  }
-
-  /// The id key under which an album's count is stored in `countsByDescriptorId`. Album
-  /// descriptors use `.album:<localIdentifier>` as their `id`; we re-derive the same
-  /// shape so the lookup matches what `loadCounts` writes.
-  private func descriptorIdForAlbum(_ albumId: String) -> String {
-    "album:\(albumId)"
-  }
-
-  private func isAlbumFullyExported(_ descriptor: PhotoCollectionDescriptor) -> Bool {
-    guard descriptor.kind == .album,
-      let albumId = descriptor.localIdentifier,
-      let live = countsByDescriptorId[descriptor.id], live > 0,
-      let placement = collectionExportRecordStore.currentPlacement(
-        for: .album(collectionId: albumId), collections: [descriptor])
-    else { return false }
-    let exported = collectionExportRecordStore.summary(for: placement).exportedCount
-    return exported >= live
-  }
-
   // MARK: - Navigation
 
   private func navigate(to child: PhotoCollectionDescriptor) {
@@ -506,6 +475,7 @@ private struct FolderPane: View {
       #endif
       return
     }
+    countSource = source
     countsByDescriptorId = counts
     isLoadingCounts = false
   }
@@ -524,7 +494,7 @@ private struct FolderPane: View {
         if let id = descriptor.localIdentifier {
           let n =
             (try? await photoLibraryManager.cachedCountAssets(
-              in: .album(collectionId: id))) ?? 0
+              in: .album(collectionId: id)))
           counts[descriptor.id] = n
         }
       case .folder:

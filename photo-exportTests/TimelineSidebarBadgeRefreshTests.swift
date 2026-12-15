@@ -71,7 +71,19 @@ import Testing
 
       init(twoVisibleMonths: Bool = false, freezeRefresh: Bool = false) async {
         defaults = TestScratch.defaults(suiteName: suite)
-        service.yearCounts = [(2026, 2), (2025, 2)]
+        service.yearCounts = [(2026, twoVisibleMonths ? 4 : 2), (2025, 2)]
+        for year in [2026, 2025] {
+          let date = Calendar.current.date(from: DateComponents(year: year, month: 9, day: 15))!
+          service.assetsByYearMonth["\(year)-9"] = ["first-\(year)", "second-\(year)"].map {
+            TestAssetFactory.makeAsset(id: $0, creationDate: date)
+          }
+        }
+        if twoVisibleMonths {
+          let date = Calendar.current.date(from: DateComponents(year: 2026, month: 8, day: 15))!
+          service.assetsByYearMonth["2026-8"] = ["a", "b"].map {
+            TestAssetFactory.makeAsset(id: $0, creationDate: date)
+          }
+        }
         service.cachedCountOverride = { scope, adjusted in
           switch scope {
           case .timeline(_, 9): adjusted ? 0 : 2
@@ -150,7 +162,9 @@ import Testing
       let f = await Fixture()
       try await withCleanup {
         try #require(
-          await observe(in: f.window) { caption("1/2", row: "timeline-month:2026-9", in: f) }
+          await observe(in: f.window) {
+            caption("September 2026, 1 of 2 photos exported", row: "timeline-month:2026-9", in: f)
+          }
         )
         for task in f.counter.tasks { _ = await finished(task) }
         f.window.contentView?.layoutSubtreeIfNeeded()
@@ -187,15 +201,15 @@ import Testing
     }
 
     @Test
-    func invalidatedCountRefreshKeepsYearPercentageUntilReplacementArrives() async throws {
+    func invalidatedRefreshKeepsNavigationCountsWithoutStaleCoverage() async throws {
       let f = await Fixture(freezeRefresh: true)
       let cache = CollectionCountCache()
       let gate = AsyncCheckpoint()
       try await withCleanup {
         try #require(
           await observe(in: f.window) {
-            caption("50%", row: "timeline-year:2026", in: f)
-              && caption("50%", row: "timeline-year:2025", in: f)
+            caption("2026, 1 of 2 photos exported", row: "timeline-year:2026", in: f)
+              && caption("2025, 1 of 2 photos exported", row: "timeline-year:2025", in: f)
           })
         for task in f.counter.tasks { _ = await finished(task) }
         f.service.cachedCountOverride = { scope, adjusted in
@@ -219,16 +233,15 @@ import Testing
         let refreshTasks = Array(f.counter.tasks.dropFirst(before))
         try #require(!refreshTasks.isEmpty)
         for task in refreshTasks { _ = await finished(task) }
-        let bodies = f.counter.count(for: "timeline-year-body:2026")
         f.manager.versionSelection = .editedWithOriginals
-        try #require(
-          await observe(in: f.window) {
-            f.counter.count(for: "timeline-year-body:2026") > bodies
-          })
         try await f.barrier()
-        #expect(caption("50%", row: "timeline-year:2026", in: f))
-        #expect(caption("1/2", row: "timeline-month:2026-9", in: f))
-        #expect(caption("50%", row: "timeline-year:2025", in: f))
+        #expect(caption("2", row: "timeline-year:2026", in: f))
+        #expect(caption("2", row: "timeline-month:2026-9", in: f))
+        #expect(caption("2", row: "timeline-year:2025", in: f))
+        let date = Calendar.current.date(from: DateComponents(year: 2026, month: 9, day: 9))!
+        f.service.assetsByYearMonth["2026-9", default: []] += ["new", "another"].map {
+          TestAssetFactory.makeAsset(id: $0, creationDate: date)
+        }
         f.service.yearCounts = [(2026, 4), (2025, 2)]
         f.service.cachedCountOverride = { scope, adjusted in
           switch scope {
@@ -242,11 +255,13 @@ import Testing
         try #require(
           await observe(in: f.window) {
             f.counter.count(for: "timeline-counts-loaded") > completions
-              && caption("25%", row: "timeline-year:2026", in: f)
-              && caption("1/4", row: "timeline-month:2026-9", in: f)
+              && caption("2025, 1 of 2 photos exported", row: "timeline-year:2025", in: f)
+              && caption("2026, 1 of 4 photos exported", row: "timeline-year:2026", in: f)
+              && caption(
+                "September 2026, 1 of 4 photos exported", row: "timeline-month:2026-9", in: f)
           })
         try await f.barrier()
-        #expect(caption("50%", row: "timeline-year:2025", in: f))
+        #expect(caption("2025, 1 of 2 photos exported", row: "timeline-year:2025", in: f))
       } cleanup: {
         await gate.releaseAll()
         for task in f.counter.tasks { _ = await finished(task) }
@@ -255,16 +270,17 @@ import Testing
     }
 
     @Test
-    func heldRefreshRetainsRenderedBadgesAndExportProgressStillUpdates() async throws {
+    func heldRefreshRevokesCoverageUntilCurrentCountsArrive() async throws {
       let f = await Fixture()
       let gate = AsyncCheckpoint()
       var failure: Error?
       do {
         let initiallyReady = await observe(in: f.window) {
           f.counter.count(for: "timeline-counts-loaded") > 0
-            && caption("1/2", row: "timeline-month:2026-9", in: f)
-            && caption("50%", row: "timeline-year:2026", in: f)
-            && caption("50%", row: "timeline-year:2025", in: f)
+            && caption(
+              "September 2026, 1 of 2 photos exported", row: "timeline-month:2026-9", in: f)
+            && caption("2026, 1 of 2 photos exported", row: "timeline-year:2026", in: f)
+            && caption("2025, 1 of 2 photos exported", row: "timeline-year:2025", in: f)
         }
         let initialDiagnostics = f.readinessDescription
         try #require(initiallyReady, "Initial sidebar: \(initialDiagnostics)")
@@ -292,17 +308,34 @@ import Testing
           relPath: "2026/09/", filename: "second.jpg", exportedAt: Date())
         f.store.flushPendingNotifications()
         let badgesStayVisible = await observe(in: f.window) {
-          caption("September 2026: 2 of 2 photos exported.", row: "timeline-month:2026-9", in: f)
-            && caption("2 of 2 photos exported in 2026.", row: "timeline-year:2026", in: f)
-            && caption("50%", row: "timeline-year:2025", in: f)
+          caption("2", row: "timeline-month:2026-9", in: f)
+            && caption("2", row: "timeline-year:2026", in: f)
+            && !caption(
+              "September 2026, 2 of 2 photos exported", row: "timeline-month:2026-9", in: f)
         }
         let heldDiagnostics = f.readinessDescription
         #expect(badgesStayVisible, "Held refresh: \(heldDiagnostics)")
+        f.manager.queueCoordinator.enqueue([
+          .init(
+            assetLocalIdentifier: "other", placement: .timeline(year: 2026, month: 9),
+            selection: .edited)
+        ])
+        try #require(
+          await observe(in: f.window) {
+            caption("1 queued", row: "timeline-year:2026", in: f)
+              && caption("1 queued", row: "timeline-month:2026-9", in: f)
+          })
+        f.manager.cancelAndClear()
         await gate.releaseAll()
         for task in refreshTasks { _ = await finished(task) }
         for task in f.counter.tasks { _ = await finished(task) }
         let refreshed = f.counter.count(for: "timeline-counts-loaded") > completionsBeforeRefresh
         try #require(refreshed)
+        try #require(
+          await observe(in: f.window) {
+            caption("September 2026, 2 of 2 photos exported", row: "timeline-month:2026-9", in: f)
+              && caption("2026, 2 of 2 photos exported", row: "timeline-year:2026", in: f)
+          })
         f.service.cachedCountOverride = { scope, adjusted in
           if scope == .timeline(year: 2026, month: 9), adjusted {
             throw CocoaError(.fileReadUnknown)
@@ -317,10 +350,13 @@ import Testing
         f.library.libraryRefresh.flush()
         let failedCoverageClears = await observe(in: f.window) {
           f.counter.count(for: "timeline-counts-loaded") > completionsBeforeFailure
-            && caption("…", row: "timeline-month:2026-9", in: f)
-            && caption("2026", row: "timeline-year:2026", in: f)
-            && !caption("50%", row: "timeline-year:2026", in: f)
-            && caption("50%", row: "timeline-year:2025", in: f)
+            && caption(
+              "Export status unavailable for September 2026, 2 photos",
+              row: "timeline-month:2026-9", in: f)
+            && caption(
+              "Export status unavailable for 2026, 2 photos", row: "timeline-year:2026", in: f)
+            && !caption("2026, 2 of 2 photos exported", row: "timeline-year:2026", in: f)
+            && caption("2025, 1 of 2 photos exported", row: "timeline-year:2025", in: f)
         }
         let failedDiagnostics = f.readinessDescription
         #expect(failedCoverageClears, "Failed coverage: \(failedDiagnostics)")
@@ -340,7 +376,7 @@ import Testing
       try await withCleanup {
         try #require(
           await observe(in: f.window) {
-            caption("1/2", row: "timeline-month:2026-9", in: f)
+            caption("September 2026, 1 of 2 photos exported", row: "timeline-month:2026-9", in: f)
           })
         for task in f.counter.tasks { _ = await finished(task) }
         f.window.contentView?.layoutSubtreeIfNeeded()
@@ -374,7 +410,7 @@ import Testing
       try await withCleanup {
         try #require(
           await observe(in: f.window) {
-            caption("1/2", row: "timeline-month:2026-9", in: f)
+            caption("September 2026, 1 of 2 photos exported", row: "timeline-month:2026-9", in: f)
               && caption("2", row: "timeline-month:2026-8", in: f)
           })
         for task in f.counter.tasks { _ = await finished(task) }
@@ -399,7 +435,7 @@ import Testing
           })
         try #require(
           await observe(in: f.window) {
-            caption("3 left", row: "timeline-month:2026-9", in: f)
+            caption("3 queued", row: "timeline-month:2026-9", in: f)
           })
         try await f.barrier()
         #expect(f.counter.count(for: "timeline-month-body:2026-8") - before == 0)
@@ -416,7 +452,8 @@ import Testing
           try #require(await gate.waitForEnter(count: step))
           try #require(
             await observe(in: f.window) {
-              caption("\(3 - step) left", row: "timeline-month:2026-9", in: f)
+              caption(
+                "Exporting September 2026, \(3 - step) queued", row: "timeline-month:2026-9", in: f)
             })
           f.store.flushPendingNotifications()
           try await f.barrier()
@@ -496,7 +533,7 @@ import Testing
       try await withCleanup {
         try #require(
           await observe(in: f.window) {
-            caption("1/2", row: "timeline-month:2026-9", in: f)
+            caption("September 2026, 1 of 2 photos exported", row: "timeline-month:2026-9", in: f)
               && caption("2", row: "timeline-month:2026-8", in: f)
           })
         for task in f.counter.tasks { _ = await finished(task) }
@@ -515,13 +552,13 @@ import Testing
         let bodiesA = f.counter.count(for: "timeline-month-body:2026-9")
         let bodiesB = f.counter.count(for: "timeline-month-body:2026-8")
         f.store.markVariantExported(
-          assetId: "publication-a", variant: .original,
+          assetId: "second-2026", variant: .original,
           year: 2026, month: 9, relPath: "2026/09/", filename: "publication.jpg",
           exportedAt: f.clock.now())
         f.store.flushPendingNotifications()
         try #require(
           await observe(in: f.window) {
-            caption("September 2026: 2 of 2 photos exported.", row: "timeline-month:2026-9", in: f)
+            caption("September 2026, 2 of 2 photos exported", row: "timeline-month:2026-9", in: f)
           })
         try await f.barrier()
         #expect(a.changeCount == 1)
@@ -543,7 +580,7 @@ import Testing
       try await withCleanup {
         try #require(
           await observe(in: f.window) {
-            caption("1/2", row: "timeline-month:2026-9", in: f)
+            caption("September 2026, 1 of 2 photos exported", row: "timeline-month:2026-9", in: f)
           })
         let date = Calendar.current.date(from: DateComponents(year: 2026, month: 9, day: 15))!
         let ids = ["queued-a", "queued-b"]
@@ -562,13 +599,13 @@ import Testing
           })
         #expect(
           await observe(in: f.window) {
-            caption("2 left", row: "timeline-month:2026-9", in: f)
+            caption("2 queued", row: "timeline-month:2026-9", in: f)
           })
         f.manager.queueCoordinator.processQueueIfNeeded()
         try #require(await gate.waitForEnter(count: 1))
         #expect(
           await observe(in: f.window) {
-            caption("1 left", row: "timeline-month:2026-9", in: f)
+            caption("Exporting September 2026, 1 queued", row: "timeline-month:2026-9", in: f)
           })
       } cleanup: {
         let held = f.manager.currentTask

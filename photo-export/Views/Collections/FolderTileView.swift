@@ -21,7 +21,7 @@ struct FolderTileView: View {
       accessibilityLabel: CoverTileFormatting.collectionLabel(
         descriptor, photoCount: photoCount, albumCount: albumCount,
         exported: isFullyExported, content: content),
-      content: content, isFullyExported: descriptor.kind == .album && isFullyExported,
+      content: content, isFullyExported: isFullyExported,
       isFolder: descriptor.kind != .album, isSelected: isSelected
     )
     .accessibilityAddTraits(accessibilityTraits)

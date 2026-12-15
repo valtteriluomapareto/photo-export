@@ -33,6 +33,7 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
       return isAuthorizedBridge.value
     }
     set {
+      if newValue != isAuthorizedBridge.value { coverageInventory.invalidate() }
       isAuthorizedBridge.write(newValue) { withMutation(keyPath: \.isAuthorized, $0) }
     }
   }
@@ -56,7 +57,10 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
   /// purpose is to signal that dependent views should refresh. Sidebar count tasks
   /// restart with the revision; asset grids use `.onChange` to refresh in place.
   var libraryRevision: Int = 0 {
-    didSet { libraryRefresh.invalidate(changes: invalidatingQueryChanges) }
+    didSet {
+      coverageInventory.invalidate()
+      libraryRefresh.invalidate(changes: invalidatingQueryChanges)
+    }
   }
   @ObservationIgnored private var invalidatingQueryChanges: [PhotoLibraryQuery: Bool]?
   @ObservationIgnored private var refreshClock: any AutoSyncClock = SystemAutoSyncClock()
@@ -76,14 +80,17 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
     if !queryObservations.isObserved(query) { libraryRefresh.end(query) }
   }
 
+  let coverageInventory = CoverageInventory()
+
   /// When the user turns on "Export Live Photos as paired image + video",
   /// `descriptor(from:)` enables a `PHAssetResource`-enumeration fallback to catch
   /// Live Photos whose `.photoLive` subtype flag is missing (a known iCloud-sync
   /// anomaly). Off by default so the per-asset cost is paid only by users who opted
   /// into the feature. Driven by `bindLivePhotoDetectionFallback(to:)` from the app-
   /// level wiring.
-  @ObservationIgnored
-  var livePhotoDetectionFallbackEnabled: Bool = false
+  var livePhotoDetectionFallbackEnabled: Bool = false {
+    didSet { if oldValue != livePhotoDetectionFallbackEnabled { coverageInventory.invalidate() } }
+  }
 
   /// Bag for the publisher subscription wired by `bindLivePhotoDetectionFallback`. Kept
   /// alive for the manager's lifetime; AppCore owns the manager for the app's lifetime.
@@ -514,12 +521,25 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
   nonisolated func fetchAssetsProgressive(
     in scope: PhotoFetchScope, mediaType: PHAssetMediaType?, batchSize: Int = 200
   ) -> AsyncThrowingStream<[AssetDescriptor], any Error> {
+    streamAssets(in: scope, mediaType: mediaType, batchSize: batchSize, cacheForExport: true)
+  }
+
+  nonisolated func coverageAssets(in scope: PhotoFetchScope) -> AsyncThrowingStream<
+    [AssetDescriptor], any Error
+  > {
+    streamAssets(in: scope, mediaType: nil, batchSize: 48, cacheForExport: false)
+  }
+
+  private nonisolated func streamAssets(
+    in scope: PhotoFetchScope, mediaType: PHAssetMediaType?, batchSize: Int, cacheForExport: Bool
+  ) -> AsyncThrowingStream<[AssetDescriptor], any Error> {
     if let s = overrideService {
       return s.fetchAssetsProgressive(
         in: scope, mediaType: mediaType, batchSize: batchSize)
     }
     return AsyncThrowingStream { continuation in
-      let task = Task.detached(priority: .userInitiated) { [weak self] in
+      let task = Task.detached(priority: cacheForExport ? .userInitiated : .utility) {
+        [weak self] in
         guard let self else {
           continuation.finish()
           return
@@ -536,7 +556,8 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
 
         let query = PhotoLibraryQuery(scope: scope, mediaType: mediaType)
         let ticket = await MainActor.run {
-          self.queryObservations.ticket(for: query, revision: self.libraryRevision)
+          cacheForExport
+            ? self.queryObservations.ticket(for: query, revision: self.libraryRevision) : nil
         }
         let opts = Self.fetchOptions(for: scope)
         Self.applyMediaTypeFilter(mediaType, to: opts)
@@ -567,7 +588,7 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
           // cache update + descriptor mapping into one main-actor hop.
           let descriptors = await MainActor.run {
             guard !Task.isCancelled else { return [AssetDescriptor]() }
-            self.cacheAssets(phAssets)
+            if cacheForExport { self.cacheAssets(phAssets) }
             return phAssets.map {
               Self.descriptor(from: $0, useResourceFallback: useResourceFallback)
             }

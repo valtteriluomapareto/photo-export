@@ -15,7 +15,7 @@ struct MonthTileView: View {
   var body: some View {
     CoverTileView(
       style: .month, title: MonthFormatting.name(for: month),
-      caption: CoverTileFormatting.photoCount(photoCount),
+      caption: CoverTileFormatting.photoCount(photoCount) + (isFullyExported ? " exported" : ""),
       accessibilityLabel: CoverTileFormatting.label(
         prefix: ["Month", "\(MonthFormatting.name(for: month)) \(year)"],
         photoCount: photoCount, exported: isFullyExported, content: content),

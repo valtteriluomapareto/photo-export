@@ -22,6 +22,7 @@ struct TimelineSidebarView: View {
   @State private var years: [Int] = []
   @State private var expandedYears: Set<Int> = []
   @State private var assetCountsByYear: [Int: Int] = [:]
+  @State private var sourceByYear: [Int: Int] = [:]
   @State private var counts: TimelineSidebarCounts
 
   init(
@@ -56,7 +57,8 @@ struct TimelineSidebarView: View {
                 year: year,
                 month: month,
                 total: counts.countsByYearMonth["\(year)-\(month)"]?.total ?? 0,
-                adjusted: counts.countsByYearMonth["\(year)-\(month)"]?.adjusted
+                adjusted: counts.countsByYearMonth["\(year)-\(month)"]?.adjusted,
+                source: sourceByYear[year]
               )
               .tag(LibrarySelection.timelineMonth(year: year, month: month))
             }
@@ -65,7 +67,7 @@ struct TimelineSidebarView: View {
               year: year,
               totalAssets: assetCountsByYear[year] ?? 0,
               totalCountsByMonth: monthTotals(for: year),
-              adjustedCountsByMonth: adjustedMonths(for: year)
+              adjustedCountsByMonth: adjustedMonths(for: year), source: sourceByYear[year]
             )
             // Year row is selectable so multi-select can target whole years.
             // The DisclosureGroup chevron continues to drive expansion; this
@@ -85,6 +87,7 @@ struct TimelineSidebarView: View {
         expandedYears.removeAll()
         assetCountsByYear.removeAll()
         counts.reset()
+        sourceByYear = [:]
       }
     }
   }
@@ -139,7 +142,9 @@ struct TimelineSidebarView: View {
     // goes first so its data is ready by the time the user might expand it.
     let yearsCopy = years
     let task = Task { [counts] in
-      await counts.loadCounts(forYears: yearsCopy, preferredYear: preferredYear)
+      await counts.loadCounts(forYears: yearsCopy, preferredYear: preferredYear) { year in
+        if sourceByYear[year] != source { sourceByYear[year] = source }
+      }
       #if DEBUG
         bodyCounter?.record("timeline-counts-loaded")
       #endif
