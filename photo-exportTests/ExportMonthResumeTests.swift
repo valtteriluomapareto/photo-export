@@ -72,7 +72,7 @@ struct ExportMonthResumeTests {
   }
 
   @Test(.timeLimit(.minutes(2)))
-  func parkedMonthResumesOriginalMixedQueueWithoutRescanning() async throws {
+  func addingParkedMonthPreservesMixedQueueUntilExplicitResume() async throws {
     let f = await Fixture()
     do {
       f.add("done")
@@ -93,9 +93,8 @@ struct ExportMonthResumeTests {
       try #require(firstStarted)
       let first = try f.captureCurrentTask()
       f.manager.queueCoordinator.enqueue([
-        .init(
-          assetLocalIdentifier: "other", placement: .timeline(year: 2025, month: 2),
-          settings: originalSettings)
+        f.manager.queuedTestJob(
+          "other", placement: .timeline(year: 2025, month: 2), settings: originalSettings)
       ])
       f.manager.pause()
       await f.gate.release()
@@ -118,19 +117,19 @@ struct ExportMonthResumeTests {
 
       f.manager.startExportMonth(year: 2025, month: 1)
 
-      let resumed = !f.manager.isPaused
-      #expect(resumed)
+      await f.prepared()
+      #expect(f.manager.isPaused)
       #expect(f.manager.currentPreparationTasks.isEmpty)
       #expect(f.manager.generation == generation)
       #expect(f.manager.totalJobsEnqueued == enqueued)
       #expect(f.manager.totalJobsCompleted == 1)
       #expect(f.manager.progressState.queueWarningMessage == "Keep the warning for this queue")
       #expect(f.manager.pendingJobs.allSatisfy { $0.settings == originalSettings })
-      try #require(resumed)
+      f.manager.resume()
       let secondStarted = await f.gate.waitForEnter(count: 2)
       try #require(secondStarted)
       _ = try f.captureCurrentTask()
-      #expect(f.library.fetchAssetsCalls.count == scans)
+      #expect(f.library.fetchAssetsCalls.count == scans + 1)
       await f.gate.releaseAll()
       await f.manager.waitForQueueDrained()
       #expect(f.writer.writeCalls.map(\.assetId) == ["first", "second", "second", "other"])
@@ -152,7 +151,7 @@ struct ExportMonthResumeTests {
   }
 
   @Test(.timeLimit(.minutes(2)), arguments: [false, true])
-  func monthActionResumesWhileMatchingWriterIsHeld(hasMatchingPendingJob: Bool) async throws {
+  func addingWhileMatchingWriterIsHeldDoesNotResume(hasMatchingPendingJob: Bool) async throws {
     let f = await Fixture()
     do {
       f.add("first")
@@ -170,17 +169,17 @@ struct ExportMonthResumeTests {
 
       f.manager.startExportMonth(year: 2025, month: 1)
 
-      let resumed = !f.manager.isPaused
-      #expect(resumed)
+      await f.prepared()
+      #expect(f.manager.isPaused)
       #expect(f.manager.currentPreparationTasks.isEmpty)
       #expect(f.manager.generation == generation)
       #expect(f.manager.totalJobsEnqueued == enqueued)
       #expect(f.manager.totalJobsCompleted == 0)
       #expect(f.writer.writeCalls.count == 1 && f.fileSystem.moveCalls.isEmpty)
-      try #require(resumed)
+      f.manager.resume()
       await f.gate.releaseAll()
       await f.manager.waitForQueueDrained()
-      #expect(f.library.fetchAssetsCalls.count == scans)
+      #expect(f.library.fetchAssetsCalls.count == scans + 1)
       #expect(
         f.writer.writeCalls.map(\.assetId)
           == (hasMatchingPendingJob ? ["first", "second"] : ["first"]))
@@ -188,6 +187,149 @@ struct ExportMonthResumeTests {
       #expect(f.manager.totalJobsCompleted == enqueued && f.manager.totalJobsEnqueued == enqueued)
       #expect(!f.manager.isPaused && !f.manager.isRunning)
     } catch {
+      await f.cleanup()
+      throw error
+    }
+    await f.cleanup()
+  }
+
+  @Test(.timeLimit(.minutes(2)), arguments: [false, true])
+  func overlappingYearMonthAndTwoAlbums(extendedFirst: Bool) async throws {
+    let f = await Fixture()
+    let scan = AsyncCheckpoint()
+    do {
+      f.add("edit", edited: true)
+      let assets = try #require(f.library.assetsByYearMonth["2025-1"])
+      f.library.collectionTree = ["A", "B"].map { id in
+        PhotoCollectionDescriptor(
+          id: "album:\(id)", localIdentifier: id, title: id, kind: .album, pathComponents: [],
+          children: [])
+      }
+      f.library.assetsByAlbumLocalId = ["A": assets, "B": assets]
+      f.library.fetchAssetsCheckpointByYear[2025] = scan
+      f.manager.queueCoordinator.pause()
+      f.manager.includeOriginals = extendedFirst
+      f.manager.startExportYear(year: 2025)
+      try #require(await scan.waitForEnter(count: 1))
+      f.manager.startExportMonth(year: 2025, month: 1)
+      f.manager.includeOriginals = !extendedFirst
+      f.manager.startExportMonth(year: 2025, month: 1)
+      f.manager.startExportAlbums(collectionIds: ["A", "B"])
+      #expect(f.manager.currentPreparationTasks.count == 4)
+      await scan.releaseAll()
+      await f.prepared()
+      try #require(f.manager.isPaused)
+      let counts = f.manager.exportRequests.map(\.admittedCount)
+      #expect(counts == [1, 0, extendedFirst ? 0 : 1, 2])
+      #expect(
+        f.manager.pendingJobs.suffix(2).map(\.placement.relativePath).map { $0.contains("Albums") }
+          == [true, true])
+      #expect(f.writer.writeCalls.isEmpty)
+      await f.gate.releaseAll()
+      f.manager.resume()
+      await f.manager.waitForQueueDrained()
+      #expect(f.store.exportInfo(assetId: "edit")?.variants[.original]?.status == .done)
+      #expect(f.store.exportInfo(assetId: "edit")?.variants[.edited]?.status == .done)
+      let paths = f.fileSystem.moveCalls.map(\.to.path)
+      #expect(Set(paths).count == (extendedFirst ? 4 : 6))
+      for id in ["A", "B"] {
+        #expect(paths.contains { $0.contains("/Albums/\(id)/") })
+      }
+      #expect(paths.allSatisfy { FileManager.default.fileExists(atPath: $0) })
+    } catch {
+      await scan.releaseAll()
+      await f.cleanup()
+      throw error
+    }
+    await f.cleanup()
+  }
+
+  @Test(.timeLimit(.minutes(2)), arguments: [false, true], [false, true])
+  func writerSettlesDuringOverlappingScan(fails: Bool, stronger: Bool) async throws {
+    let f = await Fixture()
+    let scan = AsyncCheckpoint()
+    do {
+      f.add("edit", edited: true)
+      f.manager.includeOriginals = false
+      if fails { f.writer.writeError = CocoaError(.fileReadUnknown) }
+      f.manager.startExportYear(year: 2025)
+      try #require(await f.gate.waitForEnter(count: 1))
+      let active = try f.captureCurrentTask()
+      f.library.fetchAssetsCheckpointByYear[2025] = scan
+      f.manager.includeOriginals = stronger
+      f.manager.startExportMonth(year: 2025, month: 1)
+      try #require(await scan.waitForEnter(count: 1))
+      await f.gate.releaseAll()
+      await active.value
+      f.writer.writeError = nil
+      await scan.releaseAll()
+      await f.prepared()
+      await f.manager.waitForQueueDrained()
+      let requests = f.manager.exportRequests
+      #expect(requests.map(\.admittedCount) == [1, stronger ? 1 : 0])
+      #expect(requests.map(\.sharedCount) == [0, stronger ? 0 : 1])
+      #expect(f.writer.writeCalls.count == (stronger ? 2 : 1))
+      #expect(requests.first?.failedCount == (fails ? 1 : 0))
+      if fails {
+        #expect(f.store.exportInfo(assetId: "edit")?.variants[.edited]?.status == .failed)
+        f.manager.startExportMonth(year: 2025, month: 1)
+        await f.manager.waitForQueueDrained()
+        #expect(f.store.exportInfo(assetId: "edit")?.variants[.edited]?.status == .done)
+        #expect(f.writer.writeCalls.count == (stronger ? 3 : 2))
+      }
+    } catch {
+      await scan.releaseAll()
+      await f.cleanup()
+      throw error
+    }
+    await f.cleanup()
+  }
+
+  enum EditChange: CaseIterable { case history, late, lateWithHistory, settled }
+  @Test(.timeLimit(.minutes(2)), arguments: EditChange.allCases)
+  func earlierEditHistoryAndLateEditsCannotHideTheOriginal(change: EditChange) async throws {
+    let f = await Fixture()
+    let scan = AsyncCheckpoint()
+    let preexistingEdit = change == .history
+    let hasHistory = preexistingEdit || change == .lateWithHistory
+    do {
+      f.add("changing", edited: preexistingEdit)
+      if hasHistory {
+        f.store.markVariantExported(
+          assetId: "changing", variant: .edited, year: 2025, month: 1,
+          relPath: "2025/01/", filename: "changing.JPG", exportedAt: Date())
+      }
+      f.manager.queueCoordinator.pause()
+      f.manager.includeOriginals = preexistingEdit
+      f.manager.startExportYear(year: 2025)
+      await f.prepared()
+      f.library.assetsByYearMonth["2025-1"] = []
+      f.add("changing", edited: true)
+      f.manager.includeOriginals = !preexistingEdit
+      if change == .settled { f.library.fetchAssetsCheckpointByYear[2025] = scan }
+      f.manager.startExportMonth(year: 2025, month: 1)
+      if change == .settled {
+        try #require(await scan.waitForEnter(count: 1))
+        await f.gate.releaseAll()
+        f.manager.resume()
+        let writer = try f.captureCurrentTask()
+        await writer.value
+        await scan.releaseAll()
+      }
+      await f.prepared()
+      if preexistingEdit {
+        #expect(f.manager.exportRequests.last?.alreadyCompleteCount == 1)
+        #expect(f.manager.exportRequests.last?.sharedCount == 0)
+      }
+      await f.gate.releaseAll()
+      f.manager.resume()
+      await f.manager.waitForQueueDrained()
+      let variants = try #require(f.store.exportInfo(assetId: "changing")?.variants)
+      #expect(variants[.original]?.status == .done)
+      #expect(variants[.edited]?.status == .done)
+      #expect(f.fileSystem.moveCalls.count == (hasHistory ? 1 : 2))
+    } catch {
+      await scan.releaseAll()
       await f.cleanup()
       throw error
     }
@@ -253,9 +395,7 @@ struct ExportMonthResumeTests {
       let first = try f.captureCurrentTask()
       // Park a real successor. Pausing an empty queue now ends the run.
       f.manager.queueCoordinator.enqueue([
-        .init(
-          assetLocalIdentifier: "other", placement: .timeline(year: 2025, month: 2),
-          selection: .edited)
+        f.manager.queuedTestJob("other", placement: .timeline(year: 2025, month: 2))
       ])
       f.manager.pause()
       await f.gate.releaseAll()

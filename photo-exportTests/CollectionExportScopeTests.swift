@@ -33,8 +33,9 @@ import Testing
       let gate = AsyncCheckpoint()
       let window: NSWindow
 
-      init(action: Action) async {
+      init(action: Action, authorized: Bool = true) async {
         h = await ExportManagerHarness(label: "CollectionExportScope")
+        h.photoLib.isAuthorized = authorized
         library = PhotoLibraryManager(overrideService: h.photoLib, refreshClock: TestClock())
         let destination = ExportDestinationManager(skipRestore: true, userDefaults: h.defaults)
         destination.configureForScreenshotMode()
@@ -98,6 +99,21 @@ import Testing
       } else {
         let press = try #require(button.accessibilityPerformPress as (() -> Bool)?)
         _ = press()
+      }
+    }
+
+    @Test func toolbarBlocksWhenPhotosAccessIsMissing() async throws {
+      let f = await Fixture(action: .all, authorized: false)
+      try await withCleanup {
+        f.window.orderFront(nil)
+        try #require(
+          await observe(in: f.window) {
+            NativeViewAccess.button("Export All Albums", in: f.window)?.isAccessibilityEnabled?()
+              == false
+          })
+        #expect(!ExportCommands.canStart(f.h.manager, store: .collection))
+      } cleanup: {
+        await f.close()
       }
     }
 

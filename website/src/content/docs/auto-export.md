@@ -53,7 +53,10 @@ Manual exports (any **Export Year / Month / Folder / Album** button, in the tool
 
 ## Stopping a run
 
-The toolbar's **Cancel** button stops the current export and also **turns Auto Export off** so it doesn't restart itself a few seconds later. The reasoning: pressing Cancel during an automatic run usually means "stop, don't keep going" — not "pause for 30 seconds." Re-enable Auto Export from **Settings → Auto Export** whenever you're ready to resume the watch.
+Choose **Pause** if you want to resume this queue later. **Stop Queue** clears the entire queue, including pending scans. Saved files stay on disk and a write in progress may finish.
+
+- When you stop a manual export, Auto Export keeps its setting and remembers pending changes. For that destination it waits for a new Photos change or **Export Now**, even if you quit and reopen the app.
+- During an automatic run, **Stop and Turn Off Auto Export** stops this queue and future automatic runs. Re-enable it in **Settings → Auto Export** when you're ready.
 
 Turning Auto Export off in **Settings** or from the menu bar also stops an automatic run that is in progress. Files already exported stay where they are, and the rest is exported the next time Auto Export runs. A manual export you started yourself keeps going.
 
@@ -93,7 +96,11 @@ You can see failed versions recorded by both manual and automatic exports in **S
 - _iCloud / Network_ — couldn't download an iCloud-only original
 - _Other_ — any other error, including a file that went missing during export; retries on its own
 
-Each row identifies the photo or video by its recorded filename, photo creation date when available, and a readable version name. If a filename was never recorded, Photo Export uses the original filename available from Photos; deleted or inaccessible assets can show **Filename unavailable** or **Date unavailable**. The full asset identifier remains selectable for diagnostics. The saved failure and its last recorded failure time appear separately. Matching Auto Export history adds attempt counts, retry eligibility, and a **Retry** button that clears backoff and requests a run using your configured Auto Export scopes. This button is available while Auto Export is enabled and the destination records are ready. For other failures, start a normal manual export, which bypasses automatic backoff. Clearing retry history alone does not remove a failed record from the list; the row disappears when its version succeeds or its record is removed.
+Each row identifies the photo or video by its recorded filename, photo creation date when available, and a readable version name. If a filename was never recorded, Photo Export uses the original filename available from Photos; deleted or inaccessible assets can show **Filename unavailable** or **Date unavailable**. The full asset identifier remains selectable for diagnostics. The saved failure and its last recorded failure time appear separately. Matching Auto Export history adds attempt counts and retry times.
+
+Choose **Retry** to retry just that file. This works with Auto Export off and with a scope you haven’t enabled. You can also retry matching failures from the photo inspector or the export summary. Retry uses your current export settings and checks that the original failure, photo and backup location still match. If a folder is unavailable, restore access first. If a scan failed before any files were identified, start that export again.
+
+Retry leaves existing successful files alone. A successful retry removes the matching failure after Photo Export saves the result. Unrelated automatic retry times stay in place.
 
 Versions covered by an original fallback or an unavailable Live Photo paired video remain visible with their coverage explanation. They keep their existing completion rules; a normal export may skip these accepted states. Recovered interrupted exports show an unknown failure time when the saved date belongs to a previous attempt. Older record files retain only whole-second timestamps, so matching retry history has that precision after reopening.
 

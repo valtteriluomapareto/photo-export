@@ -156,69 +156,38 @@ struct YearRow: View {
     @Environment(\.bodyInvalidationCounter) private var bodyCounter
   #endif
   @Environment(ExportManager.self) private var exportManager
-  @Environment(ExportRecordStore.self) private var exportRecordStore
+  @Environment(PhotoLibraryManager.self) private var library
 
   let year: Int
   let totalAssets: Int
   let totalCountsByMonth: [Int: Int]
   let adjustedCountsByMonth: [Int: Int?]
+  let source: Int?
 
   var body: some View {
-    let selection = exportManager.versionSelection
-    let exported = exportRecordStore.sidebarYearExportedCount(
-      year: year, totalCountsByMonth: totalCountsByMonth,
-      adjustedCountsByMonth: adjustedCountsByMonth, selection: selection,
-      livePhotosPaired: exportManager.livePhotosPairedExport)
-    let total = yearTotal()
     #if DEBUG
       // swiftlint:disable:next redundant_discardable_let
       let _ = bodyCounter?.record("timeline-year-body:\(year)")
     #endif
-    return HStack(spacing: 8) {
+    let current =
+      source == library.libraryRevision
+      && totalCountsByMonth.allSatisfy {
+        $0.value == 0 || (adjustedCountsByMonth[$0.key] ?? nil) != nil
+      }
+    let months = Dictionary(
+      uniqueKeysWithValues: (1...12).map { ($0, current ? totalCountsByMonth[$0] ?? 0 : 0) })
+    let group = CoverageGroup.timeline(
+      year: year, counts: months, total: totalAssets,
+      store: exportManager.exportRecordStore, library: library,
+      unavailable: source == library.libraryRevision
+        && (!current || months.values.reduce(0, +) != totalAssets))
+    HStack(spacing: 8) {
       Text(verbatim: String(year))
       Spacer()
-      if let total, total > 0 && exported > 0 {
-        if exported >= total {
-          Image(systemName: "checkmark.circle.fill")
-            .foregroundColor(.green)
-            .font(.caption)
-            .accessibilityLabel(yearTooltip(selection: selection, exported: exported, total: total))
-        } else {
-          let pct = Int(Double(exported) / Double(total) * 100)
-          Text("\(pct)%")
-            .foregroundColor(.orange)
-            .font(.caption)
-        }
-      }
+      CoverageBadge(group, title: String(year), manager: exportManager, isYear: true)
     }
-    .help(yearTooltip(selection: selection, exported: exported, total: total))
+    .contentShape(Rectangle())
     .accessibilityIdentifier("timeline-year:\(year)")
-  }
-
-  /// Returns nil until every month with assets has reported its adjusted count, so the
-  /// badge can't briefly flash 100% while counts are still loading. Both modes need the
-  /// adjusted count for the records-only sidebar formula's cap.
-  private func yearTotal() -> Int? {
-    for month in 1...12 {
-      let monthTotal = totalCountsByMonth[month] ?? 0
-      if monthTotal == 0 { continue }
-      if (adjustedCountsByMonth[month] ?? nil) == nil { return nil }
-    }
-    return totalAssets
-  }
-
-  private func yearTooltip(
-    selection: ExportVersionSelection, exported: Int, total: Int?
-  ) -> String {
-    guard let total else { return "Counting photos in \(year)…" }
-    switch selection {
-    case .edited:
-      return "\(exported) of \(total) photos exported in \(year)."
-    case .editedWithOriginals:
-      return
-        "\(exported) of \(total) photos fully exported in \(year) "
-        + "(including original copies for edited photos)."
-    }
   }
 }
 
@@ -227,83 +196,31 @@ struct MonthRow: View {
     @Environment(\.bodyInvalidationCounter) private var bodyCounter
   #endif
   @Environment(ExportManager.self) private var exportManager
-  @Environment(ExportRecordStore.self) private var exportRecordStore
+  @Environment(PhotoLibraryManager.self) private var library
 
   let year: Int
   let month: Int
   let total: Int
   let adjusted: Int?
+  let source: Int?
 
   var body: some View {
-    let selection = exportManager.versionSelection
-    let summary = exportRecordStore.sidebarSummary(
-      year: year, month: month, totalCount: total, adjustedCount: adjusted,
-      selection: selection,
-      livePhotosPaired: exportManager.livePhotosPairedExport)
-    let queue = exportManager.queueCoordinator.monthState(
-      placementId: ExportPlacement.timeline(year: year, month: month).id
-    ).snapshot
-    let queued = queue.queued
-    let isActive = queue.isActive
     #if DEBUG
       // swiftlint:disable:next redundant_discardable_let
       let _ = bodyCounter?.record("timeline-month-body:\(year)-\(month)")
     #endif
-    return HStack(spacing: 8) {
+    let current = source == library.libraryRevision && adjusted != nil
+    let group = CoverageGroup.timeline(
+      year: year, counts: [month: current ? total : 0], total: total,
+      store: exportManager.exportRecordStore, library: library,
+      unavailable: source == library.libraryRevision && !current)
+    HStack(spacing: 8) {
       Text(MonthFormatting.name(for: month))
       Spacer()
-      if queued > 0 {
-        if isActive {
-          // `.controlSize(.mini)` renders the spinner at the right pixel size as a
-          // vector; the previous `scaleEffect(0.5).frame(width:16, height:16)`
-          // pattern scaled the rasterised default and produced a fuzzy indicator.
-          ProgressView()
-            .controlSize(.mini)
-            .accessibilityLabel("Exporting \(MonthFormatting.name(for: month)) \(year)")
-        }
-        Text("\(queued) left")
-          .font(.caption2)
-          .foregroundColor(.orange)
-      } else if total > 0, let summary {
-        switch summary.status {
-        case .complete:
-          Image(systemName: "checkmark.circle.fill")
-            .foregroundColor(.green)
-            .font(.caption)
-            .accessibilityLabel(monthTooltip(selection: selection, summary: summary))
-        case .partial:
-          Text("\(summary.exportedCount)/\(summary.totalCount)")
-            .foregroundColor(.orange)
-            .font(.caption)
-        case .notExported:
-          Text("\(summary.totalCount)")
-            .foregroundColor(.secondary)
-            .font(.caption)
-        }
-      } else if total > 0 {
-        // Adjusted count is still loading; show a neutral dash so the row doesn't flicker
-        // between 0/0 and the real value.
-        Text("…").foregroundColor(.secondary).font(.caption)
-      }
+      CoverageBadge(
+        group, title: "\(MonthFormatting.name(for: month)) \(year)", manager: exportManager)
     }
     .contentShape(Rectangle())
-    .help(monthTooltip(selection: selection, summary: summary))
     .accessibilityIdentifier("timeline-month:\(year)-\(month)")
-  }
-
-  private func monthTooltip(
-    selection: ExportVersionSelection, summary: MonthStatusSummary?
-  ) -> String {
-    let monthName = MonthFormatting.name(for: month)
-    guard let summary else { return "Counting photos in \(monthName) \(year)…" }
-    switch selection {
-    case .edited:
-      return
-        "\(monthName) \(year): \(summary.exportedCount) of \(summary.totalCount) photos exported."
-    case .editedWithOriginals:
-      return
-        "\(monthName) \(year): \(summary.exportedCount) of \(summary.totalCount) "
-        + "photos fully exported (including original copies for edited photos)."
-    }
   }
 }

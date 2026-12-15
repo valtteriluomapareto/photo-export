@@ -172,6 +172,8 @@ struct DestinationFailureStopTests {
     f.start()
     await f.manager.waitForQueueDrained()
     #expect(f.writer.writeCalls.count == 1)
+    #expect(f.manager.exportRequests.first?.remainingCount == 4)
+    #expect(f.manager.exportRequests.first?.failedCount == 1)
     #expect(try await f.reloadVariants(f.ids[0])[.original]?.status == .failed)
     for id in f.ids.dropFirst() { #expect(f.variants(id).isEmpty) }
     #expect(f.manager.progressState.manualSummary?.completedCount == 1)
@@ -208,6 +210,17 @@ struct DestinationFailureStopTests {
     #expect(summary.failedCount == 1)
     #expect(summary.failures.count == 1)
     #expect(summary.failures.first?.category == category)
+    let progress = f.manager.progressState
+    if source == .autoSync {
+      let notice = try #require(progress.presentation.notice)
+      #expect(notice.message == ExportManager.destinationStopMessage(for: category))
+      #expect(progress.manualSummary == nil)
+      f.manager.interruptForDestinationUnavailable()
+      #expect(progress.presentation.notice == notice)
+    } else {
+      #expect(progress.presentation.manualSummary?.result == .failed)
+      #expect(progress.presentation.notice == nil)
+    }
     #expect(f.writer.writeCalls.count == 1)
     for id in f.ids.dropFirst() { #expect(f.variants(id).isEmpty) }
     await f.close()
@@ -681,14 +694,18 @@ struct DestinationFailureStopTests {
     ]
     f.photos.resourcesByAssetId["late-scan"] = [.init(type: .photo, originalFilename: "LATE.JPG")]
     f.writer.writeError = CocoaError(.fileWriteOutOfSpace)
-    f.manager.startExportYear(year: 2027)
+    let write = AsyncCheckpoint()
+    f.writer.checkpoint = write
+    f.start()
     var preparations: [Task<Void, Never>] = []
     var failure: Error?
     do {
+      try #require(await reached(write))
+      f.manager.startExportYear(year: 2027)
       try #require(await reached(scan))
       preparations = f.manager.currentPreparationTasks
       let generation = f.manager.generation
-      f.start()
+      await write.releaseAll()
       _ = await eventually("destination stop advances the generation") {
         f.manager.generation != generation
       }
@@ -702,6 +719,7 @@ struct DestinationFailureStopTests {
     } catch { failure = error }
     let physical = f.manager.currentTask
     f.manager.cancelAndClear()
+    await write.releaseAll()
     await scan.releaseAll()
     for task in preparations { await task.value }
     await physical?.value

@@ -80,20 +80,15 @@ struct MonthContentView: View, Equatable {
         .padding(.top, 8)
 
       // Export summary with action
-      HStack {
-        TimelineGridSummary(
-          assets: viewModel.assets, hasCompleteSnapshot: viewModel.hasCompleteSnapshot,
-          versionSelection: versionSelection, livePhotosPaired: livePhotosPaired
-        )
-        .equatable()
-        Spacer()
-        AutoSyncAwareExportButton("Export Month") {
-          onExportMonth()
-        }
-        .buttonStyle(.bordered)
-        .disabled(!availability.canStart)
-        .help(exportHelp)
-      }
+      AssetGridSummary(
+        assets: viewModel.assets,
+        hasCompleteSnapshot: viewModel.hasCompleteSnapshot(
+          for: .timeline(year: year, month: month)),
+        versionSelection: versionSelection, livePhotosPaired: livePhotosPaired,
+        placement: .timeline(year: year, month: month), availability: availability,
+        scope: "\(MonthFormatting.name(for: month)) \(String(year))", title: "Export Month",
+        help: exportHelp, action: onExportMonth
+      ).equatable()
 
       // Grid of thumbnails
       ScrollView {
@@ -103,7 +98,8 @@ struct MonthContentView: View, Equatable {
         LazyVGrid(columns: columns, spacing: 10) {
           ForEach(viewModel.assets) { asset in
             TimelineAssetTile(
-              asset: asset, versionSelection: versionSelection, livePhotosPaired: livePhotosPaired,
+              asset: asset, placement: .timeline(year: year, month: month),
+              versionSelection: versionSelection, livePhotosPaired: livePhotosPaired,
               selectedAsset: $selectedAsset, onSelect: { viewModel.select(assetId: asset.id) })
           }
         }

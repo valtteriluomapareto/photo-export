@@ -185,6 +185,12 @@ final class CollectionExportRecordStore {
   private typealias HeldLanding = (context: FinalCommitContext<Snapshot, LogOp>, replay: () -> Void)
   @ObservationIgnored private var commitsLandedWhileLoading: [String: [HeldLanding]] = [:]
   @ObservationIgnored private var configuredDestinationId: String?
+  /// Menu readiness follows configuration changes, independent of individual file writes.
+  func isConfigured(for id: String?) -> Bool {
+    _ = state
+    return id != nil && configuredDestinationId == id
+  }
+
   var destinationId: String? {
     trackRecords()
     return configuredDestinationId
@@ -1384,7 +1390,25 @@ final class CollectionExportRecordStore {
       livePhotosPaired: livePhotosPaired, convertHEIC: convertHEIC)
   }
 
+  /// Planning uses the request's settings, even if coverage for the next export has changed.
+  func isExported(
+    asset: AssetDescriptor, placement: ExportPlacement, settings: ExportSettingsSnapshot
+  ) -> Bool {
+    trackRecords()
+    return isExportedUntracked(
+      asset: asset, placement: placement, selection: settings.selection,
+      livePhotosPaired: settings.livePhotosPaired, convertHEIC: settings.convertHEICToJPEG)
+  }
+
   /// Observes one asset within one placement; aggregate queries retain their shared revision.
+  func tileHistory(assetId: String, placement: ExportPlacement) -> AssetHistory {
+    _ = tileHistoryRevision
+    access(keyPath: \.recordBodies[placement.id]?[assetId])
+    return AssetHistory(
+      variants: recordBodies[placement.id]?[assetId]?.typedVariants ?? [:],
+      destination: configuredDestinationId, ready: state == .ready)
+  }
+
   func isExportedForTile(
     asset: AssetDescriptor, placement: ExportPlacement,
     selection: ExportVersionSelection, livePhotosPaired: Bool
@@ -1394,6 +1418,16 @@ final class CollectionExportRecordStore {
     return isExportedUntracked(
       asset: asset, placement: placement, selection: selection,
       livePhotosPaired: livePhotosPaired, convertHEIC: convertHEICToJPEG)
+  }
+
+  let coverageIndex = CoverageIndex()
+
+  func matchesCoverage(
+    _ asset: AssetDescriptor, placement: ExportPlacement, settings: ExportSettingsSnapshot
+  ) -> Bool {
+    isExportedUntracked(
+      asset: asset, placement: placement, selection: settings.selection,
+      livePhotosPaired: settings.livePhotosPaired, convertHEIC: settings.convertHEICToJPEG)
   }
 
   private func isExportedUntracked(
@@ -1881,8 +1915,12 @@ final class CollectionExportRecordStore {
     placementsChanged = false
     mutationCounter &+= 1
     if allTiles {
+      coverageIndex.reset()
       tileHistoryRevision &+= 1
     } else {
+      for (id, changes) in Dictionary(grouping: records, by: \.placementId) {
+        coverageIndex.changed(Set(changes.map(\.assetId)), placementId: id)
+      }
       for key in records {
         withMutation(keyPath: \.recordBodies[key.placementId]?[key.assetId]) {}
       }

@@ -11,7 +11,6 @@ struct ExportToolbarView: ToolbarContent {
   /// Drives the primary action button's label and target. Timeline shows
   /// "Export All"; Collections shows "Export All Albums" by default and flips to
   /// "Export Folder" or "Export N Items" depending on the multi-selection shape.
-  /// The pause/cancel buttons are shared because the underlying queue is shared.
   let section: LibrarySection
   /// Current sidebar multi-selection. The toolbar normalizes this into per-section
   /// dispatch buckets at action time. Empty set → the section's "Export All" path.
@@ -21,6 +20,8 @@ struct ExportToolbarView: ToolbarContent {
   /// The global Export All Albums action excludes shared albums and would skip it.
   let focusedSelection: LibrarySelection?
   let historyState: RecordStoreState
+  var destinationSelection: () -> LibrarySelection? = { nil }
+  var importAction: ImportBackupAction?
 
   /// macOS 14+ environment action for opening the `Settings` scene. Used by
   /// the toolbar cog button so users have an in-app affordance for Settings
@@ -64,32 +65,14 @@ struct ExportToolbarView: ToolbarContent {
 
   // MARK: - Destination Indicator
 
-  /// One clickable item: an icon-coloured status glyph plus the destination
-  /// folder name, tap opens the folder picker. The previous design rendered
-  /// four visual elements (drive icon, "Destination" caption, filename,
-  /// standalone "Change…" button) for one job. Consolidation matches the way
-  /// Finder + Mail surface destination/account selectors — single button, full
-  /// path in the tooltip.
   @ViewBuilder
   private var destinationIndicator: some View {
-    let destinationHelp = exportDestinationManager.destinationHelp
-    if let url = exportDestinationManager.selectedFolderURL {
-      Button {
-        exportDestinationManager.selectFolder()
-      } label: {
-        HStack(alignment: .center, spacing: 6) {
-          Image(systemName: destinationIconName)
-            .foregroundColor(destinationIconColor)
-            .accessibilityHidden(true)
-          Text(url.lastPathComponent)
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .frame(maxWidth: 180, alignment: .leading)
-        }
-      }
-      .buttonStyle(.bordered)
-      .help(destinationHelp)
-      .accessibilityLabel(destinationHelp)
+    if exportDestinationManager.selectedFolderURL != nil
+      || exportDestinationManager.lastExportID != nil
+    {
+      DestinationMenu(
+        drive: exportDestinationManager, manager: exportManager,
+        selection: destinationSelection, importAction: importAction)
     } else {
       Button(
         exportDestinationManager.status == .permissionRequired
@@ -98,111 +81,40 @@ struct ExportToolbarView: ToolbarContent {
         exportDestinationManager.selectFolder()
       }
       .buttonStyle(.bordered)
-      .help(destinationHelp)
+      .help(exportDestinationManager.destinationHelp)
     }
-  }
-
-  private var destinationIconName: String {
-    exportDestinationManager.isAvailable && exportDestinationManager.isWritable
-      ? "externaldrive.fill" : "externaldrive.badge.exclamationmark"
-  }
-
-  private var destinationIconColor: Color {
-    exportDestinationManager.isAvailable && exportDestinationManager.isWritable
-      ? .green : .yellow
   }
 
   // MARK: - Primary Actions
 
-  @State private var isShowingSupersedeConfirm = false
+  @State private var prompt: ExportCommands.Takeover?
 
   private var primaryActions: some View {
     let presentation = self.presentation
+    let reason = ExportCommands.unavailableReason(
+      exportManager, store: section == .timeline ? .timeline : .collection)
     #if DEBUG
       // swiftlint:disable:next redundant_discardable_let
       let _ = bodyCounter?.record("export-toolbar-actions")
     #endif
-    // Internal spacing 12pt rather than 8pt — closer to macOS's default
-    // between-button spacing in system toolbars (Mail/Finder/Notes). 8pt
-    // packs the pause + cancel glyphs flush against the prominent Export
-    // All button; 12pt gives them room to read as separate controls.
-    return HStack(alignment: .center, spacing: 12) {
-      Button(presentation.label) {
-        handlePrimaryAction()
-      }
-      .buttonStyle(.borderedProminent)
-      .controlSize(.large)
-      .tint(.accentColor)
-      .keyboardShortcut("e", modifiers: .command)
-      .accessibilityIdentifier("manual-export-primary")
-      .disabled(!presentation.isEnabled)
-      .help(presentation.help)
-      .confirmationDialog(
-        "Auto Export is running",
-        isPresented: $isShowingSupersedeConfirm,
-        titleVisibility: .visible
+    return Button(presentation.label) {
+      let target = presentation.action
+      prompt = ExportCommands.request(
+        exportManager, store: section == .timeline ? .timeline : .collection,
+        label: presentation.label
       ) {
-        Button("Run \(presentation.label) Now", role: .destructive) {
-          ExportCommands.startManual(exportManager, confirm: true, perform: startManualExport)
-        }
-        Button("Cancel", role: .cancel) {}
-      } message: {
-        Text(
-          "Auto Export is currently running. Cancel it and run your manual export instead? Any in-progress file finishes; any remaining queued items stay pending and Auto Export will resume once your manual run completes."
-        )
-      }
-
-      // Pause + Cancel are conditional: they exist only when there's an
-      // active or pausable export. The previous design used `.opacity(0)` to
-      // reserve toolbar space so the layout wouldn't shift when state changed,
-      // but the toolbar's "Icon and Text" customization mode renders an item's
-      // text caption regardless of opacity — so an invisible Pause icon was
-      // leaving a ghost "Pause" caption underneath Export All. Conditionally
-      // rendering avoids that at the cost of a small reflow when an export
-      // starts (pause/cancel slide in from Export All's right). The reflow is
-      // bounded to the trailing-edge primaryAction position and only happens
-      // on state transitions a user just triggered, so it reads as feedback
-      // rather than jitter.
-      if exportManager.canTogglePause {
-        Button {
-          if exportManager.isPaused {
-            exportManager.resume()
-          } else {
-            exportManager.pause()
-          }
-        } label: {
-          let pauseLabel = exportManager.isPaused ? "Resume" : "Pause"
-          Label(
-            pauseLabel,
-            systemImage: exportManager.isPaused ? "play.fill" : "pause.fill")
-        }
-        .help(exportManager.isPaused ? "Resume export" : "Pause export")
-        .accessibilityLabel(exportManager.isPaused ? "Resume export" : "Pause export")
-      }
-
-      if exportManager.hasActiveExportWork {
-        Button {
-          // Cancel ⇒ disable Auto Export. Without this, AutoSync's debounce
-          // re-fires within ~30s of a cancelled run (it sees dirty state
-          // surviving the cancel and re-schedules), so "Cancel" felt to the
-          // user like "pause for 30 seconds." Treating Cancel as "stop, and
-          // don't restart automatically" matches the button's plain-language
-          // meaning. The user can re-enable Auto Export from Settings.
-          ExportCommands.cancel(exportManager, autoSync: autoSyncManager)
-        } label: {
-          Label("Cancel", systemImage: "xmark.circle")
-        }
-        .help(
-          autoSyncManager.isEnabled
-            ? "Cancel and clear queue. Also turns Auto Export off."
-            : "Cancel and clear queue"
-        )
-        .accessibilityLabel(
-          autoSyncManager.isEnabled
-            ? "Cancel and clear queue. Also turns Auto Export off."
-            : "Cancel and clear queue")
+        startManualExport(target)
       }
     }
+    .buttonStyle(.borderedProminent)
+    .controlSize(.large)
+    .tint(.accentColor)
+    .keyboardShortcut("e", modifiers: .command)
+    .accessibilityIdentifier("manual-export-primary")
+    .disabled(!presentation.isEnabled || reason != nil)
+    .help(presentation.availability.canStart ? reason ?? presentation.help : presentation.help)
+    .exportTakeover($prompt, manager: exportManager)
+
   }
 
   private var presentation: ManualToolbarPresentation {
@@ -217,14 +129,8 @@ struct ExportToolbarView: ToolbarContent {
       activeRunSource: exportManager.activeRunContext?.source)
   }
 
-  private func handlePrimaryAction() {
-    if !ExportCommands.startManual(exportManager, perform: startManualExport) {
-      isShowingSupersedeConfirm = true
-    }
-  }
-
-  private func startManualExport() {
-    switch presentation.action {
+  private func startManualExport(_ target: ManualToolbarAction) {
+    switch target {
     case .timelineAll:
       exportManager.startExportAll()
     case .timelineSelection(let buckets):

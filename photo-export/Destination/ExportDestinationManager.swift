@@ -109,9 +109,11 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   private let validationScopeReleaser: ((URL) -> Void)?
 
   private let validationProbe: any DestinationValidationProbing
-  private var validationGeneration = 0
+  private(set) var validationGeneration = 0
   private var validationTask: Task<Void, Never>?
-  private var isValidating = false
+  private(set) var isValidating = false {
+    willSet { if newValue != isValidating { objectWillChange.send() } }
+  }
   private struct ValidationPresentation {
     let available: Bool
     let writable: Bool
@@ -137,6 +139,14 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   /// verbatim afterwards, and refreshed only when the user explicitly picks a *different*
   /// folder (`FolderSelectionDecision.newDestination`).
   private var persistedStableId: String?
+
+  /// The last verified destination may be offline. Never use this for writes,
+  /// live coverage or Finder. An unverified same-folder claim cannot borrow history.
+  var lastExportID: String? {
+    guard !isValidating, !needsHistoryCheck else { return nil }
+    if let destinationId { return destinationId }
+    return selectedFolderURL != nil || status == .permissionRequired ? persistedStableId : nil
+  }
 
   /// Computes the destination fingerprint for a URL. Injectable so the network-share remount
   /// repro is a pure unit test — feed a drifted low-confidence fingerprint for the same folder
@@ -301,21 +311,25 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
     !needsHistoryCheck && !isValidating && selectedFolderURL != nil && isAvailable && isWritable
   }
   /// Import only reads the backup folder — it does not require write access.
+  var canRevealFiles: Bool { canImportNow && !needsHistoryCheck }
   var canImportNow: Bool { !isValidating && selectedFolderURL != nil && isAvailable }
 
   var exportUnavailableHelp: String {
+    if isValidating { return "Checking export folder…" }
     if needsHistoryCheck && canImportNow {
       return "Choose File → Import Existing Backup… to verify this folder before exporting."
     }
     return status.exportHelp
   }
 
-  var destinationWarning: String? { canExportNow ? nil : status.warningMessage }
+  var destinationWarning: String? {
+    if isValidating || (needsHistoryCheck && canImportNow) { return exportUnavailableHelp }
+    return canExportNow ? nil : status.warningMessage
+  }
 
   var destinationHelp: String {
     let path = selectedFolderURL.map { "Destination: \($0.path)" }
-    if status == .ready, let path { return path + " — click to change" }
-    return [status.exportHelp, path].compactMap { $0 }.joined(separator: "\n")
+    return [destinationWarning ?? status.exportHelp, path].compactMap { $0 }.joined(separator: "\n")
   }
 
   // MARK: - Lifecycle

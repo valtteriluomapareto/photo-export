@@ -33,7 +33,7 @@ struct ThumbnailViewLifecycleTests {
       let hosted = NSHostingView(
         rootView: ThumbnailView(
           asset: TestAssetFactory.makeAsset(id: "asset-A"),
-          isSelected: false, isExported: true
+          isSelected: false, state: .complete
         )
         .frame(width: 100, height: 100)
         .environment(manager))

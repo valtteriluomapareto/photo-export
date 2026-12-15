@@ -31,7 +31,19 @@ Photo Backup/
                 └── IMG_3124.HEIC
 ```
 
-Photo Export remembers progress for each destination and skips completed files on repeat runs. [Auto Export](https://valtteriluomapareto.github.io/photo-export/auto-export/) adds new photos while the app is running. Removing a photo from Photos leaves its exported copies in place.
+Photo Export remembers progress for each destination and skips completed files on repeat runs. You can add a month or album to a running or paused queue. Overlapping selections share work in the same folder and keep separate album copies. The bottom bar tracks the whole queue as you browse. Open **Details** for the current file, each group's settings and what remains. A photo saved to two locations counts once in each. Files shared by overlapping requests count only once. **Pause** lets the current item finish. Choose **Keep Exporting** to undo a pause in progress or **Resume** once paused. The manual export count excludes identical files it finds already on disk. [Auto Export](https://valtteriluomapareto.github.io/photo-export/auto-export/) adds new photos while the app is running. Removing a photo from Photos leaves its exported copies in place.
+
+Open the destination menu in the toolbar to check the full backup path and available space, open the folder in Finder or import an existing backup. For months and albums with saved files, you can also reveal their folder in Finder.
+
+Choose **Last Export** from the destination menu to revisit the latest manual or automatic result for that backup, even when the drive is offline. The summary describes what happened during that export. Dismissing it leaves unresolved issues in **Export Issues**.
+
+Use **Retry** in **Settings → Export Issues** to retry just the failed file. You can also retry failed files from a photo or an export summary. This works with Auto Export off and keeps successful copies in place.
+
+A sidebar checkmark means the current photos meet your export settings in the history for this destination. **Pending** shows how many still need work. **Queued** shows how many are waiting to export. The app checks files on disk separately.
+
+Select a thumbnail to see which files were saved for that month or album, which are queued, and what still needs exporting. **Show in Finder** looks for saved copies under their recorded filenames.
+
+**⌘E** runs the named toolbar action. Use **⌥⌘E** to export the current pane or selected folder tiles. **Stop Queue** keeps saved files and clears the whole queue. Stopping a manual export leaves Auto Export enabled if it was on. Stopping an automatic run asks you to turn it off.
 
 ## What gets saved
 
@@ -39,7 +51,7 @@ Photo Export remembers progress for each destination and skips completed files o
 | --- | --- |
 | Edited photos and videos | The edited version when available. Turn on **Include originals** to keep the unmodified file too. |
 | Live Photos | A still image by default. Enable paired video to keep the motion as well. |
-| HEIC photos | Keep HEIC or enable JPEG conversion for compatibility. |
+| HEIC photos | Keep HEIC or enable JPEG conversion for compatibility. Each export keeps the setting it started with, even after a pause. |
 | iCloud Shared Albums | Apple provides reduced-resolution JPEGs. Full-resolution originals and paired video are unavailable here. |
 | Locations and keywords | Original files keep embedded metadata. Photo Export doesn’t write locations or keywords added in Photos into those files. |
 

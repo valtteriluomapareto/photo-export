@@ -644,9 +644,7 @@ import Testing
         ]
         f.writer.checkpoint = gate
         f.manager.queueCoordinator.enqueue([
-          .init(
-            assetLocalIdentifier: "held", placement: .timeline(year: 2026, month: 9),
-            selection: .edited)
+          f.manager.queuedTestJob("held", placement: .timeline(year: 2026, month: 9))
         ])
         f.manager.queueCoordinator.processQueueIfNeeded()
         try #require(await gate.waitForEnter(count: 1))
@@ -701,7 +699,7 @@ import Testing
           ])
         }
         #expect(
-          await observe(in: f.window) { exportControl(f)?.isAccessibilityEnabled?() == false })
+          await observe(in: f.window) { exportControl(f)?.isAccessibilityEnabled?() == true })
         try #require(
           await observe(in: f.window) {
             f.window.map { NativeViewAccess.button("Pause export", in: $0) != nil } == true

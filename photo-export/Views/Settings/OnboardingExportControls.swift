@@ -65,6 +65,15 @@ struct OnboardingExportActions: View {
     return ManualExportAvailability.loadingHistoryText
   }
 
+  @State private var prompt: ExportCommands.Takeover?
+
+  private func finish(start: Bool) {
+    exportManager.versionSelection = includeOriginals ? .editedWithOriginals : .edited
+    exportManager.convertHEICToJPEG = convertHEICToJPEG
+    if start { exportManager.startExportAll() }
+    onSkip()
+  }
+
   var body: some View {
     HStack(spacing: 16) {
       Button("Skip") {
@@ -73,17 +82,15 @@ struct OnboardingExportActions: View {
       .buttonStyle(.borderless)
 
       Button(exportAll ? "Start Export" : "Continue") {
-        // Apply the chosen versions first so the export kicked off below uses the
-        // selection the user made here, not the persisted default.
-        exportManager.versionSelection = includeOriginals ? .editedWithOriginals : .edited
-        exportManager.convertHEICToJPEG = convertHEICToJPEG
-        let currentAvailability = ManualExportAvailability(
-          destinationCanExport: exportDestinationManager.canExportNow, history: historyState)
-        if exportAll && currentAvailability.canStart {
-          exportManager.startExportAll()
+        if exportAll && exportDestinationManager.canExportNow && exportAvailability.canStart {
+          prompt = ExportCommands.request(exportManager, store: .timeline, label: "Export All") {
+            finish(start: true)
+          }
+        } else {
+          finish(start: false)
         }
-        onSkip()
       }
+      .exportTakeover($prompt, manager: exportManager)
       .buttonStyle(.borderedProminent)
       // A folder picked here has its history read first; starting meanwhile would drop the
       // export.

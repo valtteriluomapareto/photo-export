@@ -8,7 +8,7 @@ import SwiftUI
 struct ThumbnailView: View {
   let asset: AssetDescriptor
   let isSelected: Bool
-  let isExported: Bool
+  let state: AssetExportStatus.State
 
   @Environment(PhotoLibraryManager.self) private var photoLibraryManager
 
@@ -80,22 +80,25 @@ struct ThumbnailView: View {
           .accessibilityLabel("Loading thumbnail")
       }
 
-      // Decorations: not-yet-exported dot, selection ring, and a media-kind badge for videos.
+      // Decorations: export badge, selection ring, and a media-kind badge for videos.
       // These are visual-only — the tile's combined accessibility element (below) describes
       // all of these states in a single VoiceOver readout.
-      if !isExported {
-        VStack {
-          HStack {
-            Circle()
-              .fill(Color.accentColor.opacity(0.95))
-              .frame(width: 8, height: 8)
-              .accessibilityHidden(true)
-            Spacer()
-          }
+      VStack {
+        HStack {
+          Image(systemName: state.symbol)
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(badgeColor, Color.black.opacity(0.7))
+            .font(.system(size: state == .missing ? 9 : 15, weight: .semibold))
+            .background(Circle().fill(.black.opacity(0.6)))
+            .overlay(Circle().stroke(.white.opacity(0.9), lineWidth: 1))
+            .accessibilityHidden(true)
           Spacer()
         }
-        .padding(6)
+        Spacer()
       }
+      .padding(7)
+      .frame(width: 100, height: 100)
+      .allowsHitTesting(false)
 
       if isSelected {
         RoundedRectangle(cornerRadius: 4)
@@ -122,6 +125,7 @@ struct ThumbnailView: View {
     }
     .cornerRadius(4)
     .accessibilityElement(children: .contain)
+    .help(state.label)
     .accessibilityLabel(accessibilityLabel)
     .accessibilityHint("Open details")
     .accessibilityAddTraits(accessibilityTraits)
@@ -195,6 +199,16 @@ struct ThumbnailView: View {
   /// Composed VoiceOver label that describes the asset and its current backup/selection
   /// state in a single, natural sentence. The decorative ZStack children are hidden so
   /// SwiftUI doesn't read them separately.
+  private var badgeColor: Color {
+    switch state {
+    case .missing: return .accentColor
+    case .failed: return .orange
+    case .partial: return .yellow
+    case .complete: return .green
+    case .active, .queued, .unavailable: return .white
+    }
+  }
+
   private var accessibilityLabel: String {
     var parts: [String] = []
     parts.append(asset.mediaType == .video ? "Video" : "Photo")
@@ -205,7 +219,7 @@ struct ThumbnailView: View {
       let seconds = Int(asset.duration.rounded())
       parts.append("duration \(seconds) seconds")
     }
-    parts.append(isExported ? "exported" : "not yet exported")
+    parts.append(state.label)
     if failed { parts.append("thumbnail failed to load") }
     return parts.joined(separator: ", ")
   }

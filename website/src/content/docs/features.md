@@ -15,7 +15,7 @@ Photo Export can keep an external drive (or any folder) automatically in sync wi
 - **Status surfaces** in three places: a pill in the main-window toolbar, an always-on menu bar item, and Settings → Auto Export
 - **Export Now** in Settings and the menu bar fires a run immediately without waiting
 - **Retry policy** waits longer between each attempt for transient failures (Photos library momentarily busy, iCloud download failed, etc.); hard failures (destination full, asset missing) need user action
-- **Export Issues** tab groups failures by category. Matching Auto Export retry history can offer a per-row **Retry** button; other failures can be retried with a manual export. See [failed exports and retry](/photo-export/auto-export/#failed-exports-and-retry)
+- **Export Issues** groups failures by category. Choose **Retry** to retry a single failed version, even with Auto Export off. The photo inspector and export summary also offer retries for matching failures.
 - **Open Photo Export at login** for a set-it-and-forget-it workflow — the app launches with your Mac and Auto Export starts watching
 - **Open in the menu bar** (off by default) — Photo Export opens in the menu bar with no window or Dock icon; choose **Open Photo Export** from the menu bar icon to show the window
 - **Manual exports always take precedence** — clicking any Export button (toolbar **Export All** or an in-pane **Export Year / Month / Folder / Album**) while an automatic run is in flight prompts to supersede the auto run
@@ -26,14 +26,16 @@ Photo Export can keep an external drive (or any folder) automatically in sync wi
 - Two sidebar sections via a Timeline / Collections segmented control
   - **Timeline**: year/month tree with asset counts and per-month export status
   - **Collections**: Favorites plus the user's albums and folders, grouped by Photos hierarchy
-- Export status indicators at both year and month level (not started, in progress with percentage, fully exported with checkmark). After Photos changes, badges keep their previous count pairs visible until fresh pairs are ready; export progress continues updating during the refresh. Each month’s pair is replaced together. Canceling outdated count work keeps the last pair visible; genuine count failures show unknown coverage for the affected month. Obsolete refreshes cannot overwrite newer counts. Historical sidebar summaries still approximate coverage from export records: deleting exported photos and adding new ones at unchanged counts can overstate completion.
+- Sidebar checkmarks compare the current photos with export history for the selected destination and settings. A pending count shows how many photos still need work. Queued and Exporting show activity independently of the row you select. Counts stay visible during a refresh. A checkmark returns only once every photo is accounted for, including any required originals, JPEGs and Live Photo videos. Disk checks happen separately.
 - **Year overview** — selecting a year in the Timeline sidebar opens a Photos.app-style grid of month tiles (four cover thumbnails per month, a green checkmark when fully exported). Click a tile to drill into that month.
 - Switching folders clears selected albums immediately. Refreshing the same folder keeps the selection for albums that are still there. If Photos keeps changing during an album scan, retry after syncing settles.
 - Collection headers, thumbnail badges, sidebar progress and folder summaries describe the current album name and folder location. Renaming or moving an album starts progress for the new target; existing files and historical records remain in their original folders.
 - Thumbnail preheating follows the visible grid while export runs. Image resolution and pixel decoding run off the main thread, with static placeholders during loading and bounded four-image cover queries.
 - Fast thumbnail grid with in-memory caching; the first available asset opens in the detail panel while the rest of the grid loads. Choosing another asset keeps your selection. After Photos changes, a surviving selection gets current details; removing it selects the first remaining asset, and an empty month or collection clears the detail panel.
 - Photos changes refresh the grid in place without blanking it. Edits update thumbnails already on screen without navigating away; the current image stays visible while its replacement loads, and older refreshes or image responses cannot replace newer results
-- Export status in the detail pane follows the current Timeline, Favorites, album, or Shared Album placement. Renamed or moved albums show history only for their current folder, and recorded converted versions and recovery messages stay visible
+- Each thumbnail shows its export status independently of the selection ring. A clock marks queued work, an arrow marks an active export and a checkmark means the required files are covered. A dot means work is still needed. A half-filled circle marks a partial export and a warning triangle marks a failure.
+- Select a photo to see the status of each required file for this month or album, including JPEG conversions and Live Photo videos. If Photos could only supply the original or the motion file was unavailable, the detail pane explains what was saved. Optional saved copies remain visible when you turn off **Include originals**.
+- **Show in Finder** looks up the recorded filenames in the selected backup folder. If you changed the photo’s date after exporting it, Photo Export looks in the month where the file was saved.
 - Full-size preview for any selected photo or video. Editing or reverting the selected asset in Photos refreshes the preview without changing selection; the existing image stays visible while replacement loads. Editing another asset leaves the selected preview stable. Switching selections or closing the detail view cancels obsolete requests, and late responses cannot replace revised content. If loading fails, the preview shows retry guidance
 - Detail panel showing original filename, creation date, dimensions, file size, media type, and export status
 
@@ -54,7 +56,15 @@ Photo Export can keep an external drive (or any folder) automatically in sync wi
 - Automatic folder creation in `<year>/<month>/` for the timeline and `Collections/...` for albums and favorites
 - Albums under folders preserve their hierarchy on disk (e.g. `Collections/Albums/Trips/Iceland/`)
 - Handles both images and videos, including edits made in Photos
-- Export progress in the content-column strip below the toolbar (count, current filename, and download/render status)
+- The bottom bar shows processed items across the whole queue. **Details** shows the current file, download or render activity and remaining count. A photo or video counts once per location, even when it produces several files. Processed items include failures.
+- **Details** lists requests in order with their original settings and destination. It separates newly exported items, files already present, previously recorded exports, failures and unfinished work. A partially saved item counts as one failure. Where two requests share work, the first owns it.
+- A stopped scan can leave more items undiscovered. The unfinished count covers only jobs already found. A successful result stays visible while you read its details.
+
+If a manual export finishes with failures, the **exported** count includes items
+that wrote at least one new file and finished successfully. A photo saved to a
+month and an album counts once in each location. An identical file recognized
+on disk adds no new export. If a Live Photo’s still saves but its video fails,
+the item counts once as failed and the still stays on disk.
 
 ### Album folder names
 
@@ -118,9 +128,12 @@ asymmetric rename.
   HEIC. Non-HEIC photos (already-JPEG captures, PNG, screenshots, edited photos that
   Photos rendered as JPEG) are unaffected.
 
-The toggle applies to **new exports only.** Existing HEIC files on disk aren't touched
-when you flip it on — re-run an Export action (Export All, Export Month, Export Album,
-or wait for Auto Export) to convert them.
+Each export keeps the conversion setting it started with, including while Photos
+prepares files and when you resume a paused queue. Changing this setting affects
+future requests. To add JPEG copies of unedited HEIC originals, enable conversion
+and export the selection again or wait for Auto Export. Existing files stay in place.
+If an edited photo was already exported as HEIC to that location, Photo Export
+still counts the edit as complete and skips it.
 
 The two toggles compose naturally. Under **Include originals + Convert HEIC to JPEG**,
 an unedited HEIC capture writes both the JPEG (at the natural filename) and the original
@@ -211,8 +224,15 @@ The shared-album pane shows an in-app banner with the same warning so the choice
 - Works with local folders, external drives, or mounted network volumes
 - Selection persists across app launches via security-scoped bookmarks
 - Re-selecting the same folder keeps an active export and its history running; choosing a different folder cancels the old run
-- Drive status indicator in the toolbar (connected/disconnected)
+- The toolbar destination menu shows the selected volume, full path and available space when macOS reports it. Unknown space does not mean the drive is full.
+- Choose **Open Backup Folder** to browse the destination or reveal a saved month, Favorites or an album in Finder. Browsing never creates a folder. **Choose Export Folder…** changes the destination. **Import Existing Backup…** uses the same checks as the File menu.
 - Destination problems stay visible in the main window and disable export controls whether Auto Export is on or off. Reconnect an unavailable drive or share, or restore access with **Choose Folder**
+
+### Last Export
+
+Choose **View Summary** after an export or **Last Export** in the destination menu. The result belongs to the backup selected when the export started. It shows when the export finished, the groups you requested, what was written, what was already present and what failed or remains unfinished. A photo saved in two locations counts once in each. Files shared between overlapping requests count once.
+
+Photo Export saves the latest result for each destination on this Mac. You can read it with the drive disconnected. Finder actions require access to the matching folder. Earlier versions recorded less detail for automatic runs and didn’t retain manual results. A result describes a past export, without checking files again. Dismissing it leaves unresolved issues and automatic retries in place.
 
 ## Tracking and resume
 
@@ -226,10 +246,11 @@ The shared-album pane shows an in-app banner with the same warning so the choice
 ## Queue controls
 
 - Pause and resume queued work. If the final file finishes while paused and no more files are being prepared, the export ends automatically.
-- Clicking **Export Month** for a month with paused work resumes the existing queue with its original settings, including other queued months, without adding duplicate jobs
+- Use **Add to Queue** in a month or album to append pending items. Overlapping selections share work in the same location. Selecting the same photo in two albums keeps both copies. Adding work while paused leaves the queue paused until you choose **Resume**.
 - Cancel and restart exports safely: a cancelled scan cannot change the new run’s progress or completion. A file already moved into place finishes its timestamps and history update for the original destination before a replacement export proceeds, avoiding a duplicate on retry. History storage failures retain the completed file for non-destructive Retry; process-crash recovery remains separate. An unfinished download, render or conversion cannot damage a restarted export or add failures to its result.
-- Cancel and clear the entire batch
-- Queue progress visible in the content-column strip below the toolbar; pause/resume/cancel controls remain in the toolbar
+- **⌘E** runs the toolbar action. **⌥⌘E** exports the current month, year, collection, folder or selected folder tiles. **⇧⌘E** runs Auto Export Now.
+- **Stop Queue** asks before clearing the whole queue. Stopping a manual export keeps your Auto Export preference. Stopping an automatic export turns it off after confirmation.
+- While **Pausing**, the current item can finish. Choose **Keep Exporting** to reverse the pause or **Resume** once paused. Queue controls are also available in the File menu.
 
 ## Existing backup import
 

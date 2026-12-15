@@ -414,6 +414,27 @@ struct RecordStoreRouterTests {
     #expect(reuse?.filename == "TL.HEIC", "timeline must be preferred over collection")
   }
 
+  @Test func reuseSearchContinuesPastIncompatibleEdits() async {
+    let h = await makeHarness()
+    defer { h.cleanup() }
+    h.timeline.markVariantExported(
+      assetId: "edit", variant: .edited, year: 2025, month: 7, relPath: "2025/07/",
+      filename: "TL.heif", exportedAt: Date())
+    let source = album("source")
+    h.collection.upsertPlacement(source)
+    h.collection.markVariantExported(
+      assetId: "edit", placement: source, variant: .edited,
+      filename: "EDIT.jpeg", exportedAt: Date())
+    func sourceName(for output: String) -> String? {
+      h.router.findReuseSource(
+        assetId: "edit", variant: .edited, currentPlacement: .favorites(),
+        acceptsFilename: { ResourceSelection.sameImageFormat($0, output) })?.filename
+    }
+    #expect(sourceName(for: "PHOTO.JPG") == "EDIT.jpeg")
+    #expect(sourceName(for: "PHOTO.HEIC") == "TL.heif")
+    #expect(sourceName(for: "PHOTO.PNG") == nil)
+  }
+
   // MARK: - ReuseSource per-variant subfolder (issue #38)
 
   /// `findReuseSource` reads `subfolder` from the *specific variant* it returns —

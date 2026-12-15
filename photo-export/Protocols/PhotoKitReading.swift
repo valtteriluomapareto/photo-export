@@ -2,7 +2,14 @@ import Foundation
 
 /// Refreshes one export job's metadata without sharing PhotoKit objects with its caller.
 protocol PhotoKitReading: Sendable {
+  func contains(id: String, in placement: ExportPlacement) async -> Bool
   func readAsset(id: String, livePhotosPaired: Bool) async -> PhotoKitAssetSnapshot?
+}
+
+extension PhotoKitReading {
+  func contains(id: String, in placement: ExportPlacement) async -> Bool {
+    placement.kind == .timeline
+  }
 }
 
 struct PhotoKitAssetSnapshot: Sendable {
@@ -34,6 +41,26 @@ struct PhotoKitAssetSnapshot: Sendable {
 @MainActor
 struct PhotoLibraryServiceReader: PhotoKitReading {
   let service: any PhotoLibraryService
+  func contains(id: String, in placement: ExportPlacement) async -> Bool {
+    let scope: PhotoFetchScope
+    switch placement.kind {
+    case .timeline: return true
+    case .favorites: scope = .favorites
+    case .album, .sharedAlbum:
+      guard let collection = placement.collectionLocalIdentifier else { return false }
+      scope =
+        placement.kind == .album
+        ? .album(collectionId: collection) : .sharedAlbum(collectionId: collection)
+    }
+    do {
+      for try await batch in service.fetchAssetsProgressive(
+        in: scope, mediaType: nil, batchSize: 200) where batch.contains(where: { $0.id == id })
+      {
+        return true
+      }
+    } catch { return false }
+    return false
+  }
 
   func readAsset(id: String, livePhotosPaired: Bool) async -> PhotoKitAssetSnapshot? {
     guard let descriptor = service.fetchAssetDescriptor(for: id) else { return nil }

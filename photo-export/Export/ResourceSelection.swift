@@ -221,6 +221,20 @@ enum ResourceSelection {
     return ext == "heic" || ext == "heif"
   }
 
+  /// An edited still can have a different format in each placement. Compare the
+  /// recorded filename to the selected producer before reusing its bytes.
+  static func sameImageFormat(_ lhs: String, _ rhs: String) -> Bool {
+    func format(_ filename: String) -> String {
+      let ext = (filename as NSString).pathExtension.lowercased()
+      switch ext {
+      case "heif": return "heic"
+      case "jpeg": return "jpg"
+      default: return ext
+      }
+    }
+    return format(lhs) == format(rhs)
+  }
+
   /// Renames a `<stem>.HEIC` (or `.heif`) filename to `<stem>.JPG`. The
   /// uppercase `.JPG` matches Apple's convention for the Photos-rendered
   /// edited JPEG filename — keeping the synthesized JPEG's filename shape

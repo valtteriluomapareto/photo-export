@@ -108,8 +108,9 @@ history when either category or signature changes. Shared albums have distinct p
 buckets too. Eligibility is checked both while planning and before writing; `skippedCount`
 is an asset/job count, and per-variant retry details remain in `AutoSyncRetryState`.
 The current [failure policy](../../photo-export/Models/AutoSyncFailureCategory.swift) also
-includes collision handling and attempt caps. Explicit Retry clears the selected entry before
-requesting Export Now; it does not turn Auto Export on.
+includes collision handling and attempt caps. Explicit Retry submits a manual request for the selected failed version.
+It preserves the failed record during staging and acknowledges the matching retry entry only
+after successful history persistence. It leaves Auto Export settings and other retry delays intact.
 
 ## Destination safety
 
@@ -212,6 +213,14 @@ The former login-controller comments specified:
 > Add the `Open Photo Export at login` setting via `SMAppService.mainApp` with `.enabled`/`.requiresApproval`/`.notRegistered`/`.notFound` status reporting and a deep link to System Settings → Login Items.
 
 > On `unregister()`, poll status when the Settings window becomes key; if status remains `.enabled`, surface a 'Still showing in Login Items? Open Login Items…' hint because System Settings does not notify the app.
+
+A confirmed manual Stop leaves Auto Export enabled. The reducer stores the stop time
+for that destination in `AutoSync.manualStops` before queue teardown. Dirty work and
+retry history survive. While held, launch, history replay, remounts, debounce and retry
+callbacks cannot start a run. Timer identities reject late callbacks. A relevant Photos
+change observed after the stop releases older holds, even before bookmark validation
+finishes. Explicit Export Now releases the current destination's hold. Turning
+Auto Export off clears holds. Stopping an automatic queue explicitly turns it off.
 
 These are status/reporting instructions, not a promise of closed-app execution.
 Quitting the app stops Auto Export (`AppCore.stopForQuit`): it asks first during a manual

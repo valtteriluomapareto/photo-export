@@ -54,12 +54,18 @@
         guard fixture?.containsAlbum(id) == true
         else { return .refused(.unknownSelection) }
       }
-      let accepted = ExportCommands.startManual(
-        manager, confirm: confirm && manager.manualExportShouldConfirmSupersede
-      ) {
-        manager.startExport(selection: selection)
+      let store: ExportRequest.Store = selection.isTimeline ? .timeline : .collection
+      guard ExportCommands.canStart(manager, store: store) else { return .refused(.unavailable) }
+      if let prompt = ExportCommands.request(
+        manager, store: store, label: "Export",
+        perform: {
+          manager.startExport(selection: selection)
+        })
+      {
+        guard confirm else { return .refused(.needsConfirmation) }
+        prompt.confirm(manager)
       }
-      return accepted ? .accepted : .refused(.needsConfirmation)
+      return .accepted
     }
   }
 #endif

@@ -281,7 +281,7 @@ struct ExportManagerRunExportTests {
     await harness.cleanup()
   }
 
-  @Test func preparationHandlesCoverOverlappingScopesCompletingOutOfOrder() async throws {
+  @Test func preparationHandlesKeepOverlappingScopesInSubmissionOrder() async throws {
     let harness = await makeHarness()
     let oldGate = AsyncCheckpoint()
     let freshGate = AsyncCheckpoint()
@@ -297,13 +297,14 @@ struct ExportManagerRunExportTests {
     harness.manager.startExportMonth(year: 2025, month: 1)
     #expect(harness.manager.currentPreparationTasks.count == 2)
     await oldGate.waitForEnter(count: 1)
+    await oldGate.releaseAll()
     await freshGate.waitForEnter(count: 1)
-    await freshGate.releaseAll()
     await writerGate.waitForEnter(count: 1)
+    #expect(harness.manager.currentJobAssetId == "2024")
     #expect(harness.manager.currentPreparationTasks.count == 1)
     let remaining = try #require(harness.manager.currentPreparationTasks.first)
     let drain = Task { await harness.manager.waitForQueueDrained() }
-    await oldGate.releaseAll()
+    await freshGate.releaseAll()
     await remaining.value
     #expect(harness.manager.currentPreparationTasks.isEmpty)
     await writerGate.releaseAll()
@@ -1120,7 +1121,8 @@ struct ExportManagerRunExportTests {
   /// first album's jobs queue, then the second throws, the catch block elects
   /// to drain the partial queue, and `incompleteScan` flips the natural
   /// `.completed` to `.failed` in `finalizeActiveRun`.
-  @Test func allAlbumsFullPartialEnqueueResolvesFailed() async {
+  @Test(arguments: [ExportRunSource.manual, .autoSync])
+  func allAlbumsFullPartialEnqueueResolvesFailed(source: ExportRunSource) async {
     let harness = await makeHarness()
     await withCleanup {
       let asset = TestAssetFactory.makeAsset(id: "a1")
@@ -1140,7 +1142,12 @@ struct ExportManagerRunExportTests {
         domain: "Test", code: 7, userInfo: [NSLocalizedDescriptionKey: "boom"])
 
       let summary = await harness.manager.runExport(
-        context: makeContext(scope: .allAlbumsFull))
+        context: .init(
+          source: source, visibility: source == .manual ? .userVisible : .background,
+          scope: .allAlbumsFull, selection: .edited))
+      if source == .autoSync {
+        #expect(harness.manager.progressState.presentation.notice?.message.contains("scan") == true)
+      }
 
       #expect(summary.result == .failed)
       #expect(summary.completedCount >= 1)
@@ -1476,6 +1483,8 @@ struct ExportManagerRunExportTests {
       editedEligible = false
       await gate.releaseAll()
       _ = await run.value
+      #expect(harness.manager.exportRequests.first?.deferredCount == 1)
+      #expect(harness.manager.exportRequests.first?.writtenCount == 0)
       #expect(harness.writer.writeCalls.count == 1)
       #expect(harness.writer.writeCalls.first?.resource.type == .photo)
     } cleanup: {

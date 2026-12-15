@@ -332,7 +332,7 @@ import Testing
         #expect(
           await observe {
             NativeViewAccess.texts(identifiedBy: "collection-row:favorites", in: f.window).contains(
-              "1/2")
+              "Favorites, 1 of 2 photos exported")
           })
         f.service.yearCounts = [(2027, 3), (2026, 2)]
         f.library.invalidateCache()

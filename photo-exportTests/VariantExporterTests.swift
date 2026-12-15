@@ -31,7 +31,6 @@ struct VariantExporterTests {
     var failureCalls:
       [(assetId: String, variant: ExportVariant, message: String, reason: ExportVariantReason?)] =
         []
-    var convertHEICToJPEG: Bool = false
 
     func setCurrentAssetFilename(_ name: String?) {}
     var onSetVariant: (() -> Void)?
@@ -41,7 +40,7 @@ struct VariantExporterTests {
     func recordVariantFailed(
       assetId: String, placement: ExportPlacement, variant: ExportVariant,
       sentinelMessage: String, reason: ExportVariantReason?, category: AutoSyncFailureCategory,
-      at: Date
+      at: Date, retry: RetryTarget?
     ) {
       failureCalls.append(
         (assetId: assetId, variant: variant, message: sentinelMessage, reason: reason))
@@ -288,7 +287,6 @@ struct VariantExporterTests {
   @Test func heicWithToggleOnAndUneditedAsset_invokesConverterAndWritesJPEG() async throws {
     let h = await makeHarness()
     defer { h.cleanup() }
-    h.host.convertHEICToJPEG = true
 
     let asset = TestAssetFactory.makeAsset(
       id: "heic-unedited", hasAdjustments: false,
@@ -304,7 +302,7 @@ struct VariantExporterTests {
       job: ExportManager.ExportJob(
         assetLocalIdentifier: asset.id,
         placement: .timeline(year: 2025, month: 7),
-        selection: .edited),
+        settings: ExportSettingsSnapshot(selection: .edited, convertHEICToJPEG: true)),
       groupStem: nil, pairOriginalWithSuffix: false,
       generation: 0, inFlight: &inFlight)
 
@@ -339,7 +337,6 @@ struct VariantExporterTests {
   @Test func heicWithToggleOffAndUneditedAsset_doesNotInvokeConverter() async throws {
     let h = await makeHarness()
     defer { h.cleanup() }
-    h.host.convertHEICToJPEG = false
 
     let asset = TestAssetFactory.makeAsset(
       id: "heic-untouched", hasAdjustments: false,
@@ -514,7 +511,6 @@ extension VariantExporterTests {
   @Test func conversionFailureCarriesTypedReasonAndPreservesRetryIdentity() async throws {
     let h = await makeHarness()
     defer { h.cleanup() }
-    h.host.convertHEICToJPEG = true
     h.converter.convertError = NSError(domain: "Test", code: 42)
     let asset = TestAssetFactory.makeAsset(id: "convert-error")
     let resource = TestAssetFactory.makeResource(type: .photo, originalFilename: "IMG.HEIC")
@@ -525,7 +521,8 @@ extension VariantExporterTests {
         resources: [resource], destDir: h.destDir, relPath: "2025/07/",
         job: ExportManager.ExportJob(
           assetLocalIdentifier: asset.id,
-          placement: .timeline(year: 2025, month: 7), selection: .edited),
+          placement: .timeline(year: 2025, month: 7),
+          settings: ExportSettingsSnapshot(selection: .edited, convertHEICToJPEG: true)),
         groupStem: nil, pairOriginalWithSuffix: false, generation: 0, inFlight: &inFlight)
       Issue.record("Expected conversion failure")
     } catch {

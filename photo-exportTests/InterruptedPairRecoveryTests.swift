@@ -117,14 +117,15 @@ struct InterruptedPairRecoveryTests {
         .appendingPathComponent(filename)
     }
 
-    func start() {
-      manager.queueCoordinator.enqueue([
-        .init(
-          assetLocalIdentifier: "asset", placement: placement,
-          selection: .editedWithOriginals, livePhotosPaired: true)
-      ])
+    @discardableResult
+    func start() -> ExportRequest {
+      let job = manager.queuedTestJob(
+        "asset", placement: placement,
+        settings: .init(selection: .editedWithOriginals, livePhotosPaired: true))
+      manager.queueCoordinator.enqueue([job])
       manager.processQueueIfNeeded()
       if let task = manager.currentTask { physicalTasks.append(task) }
+      return job.request
     }
 
     func variants() -> [ExportVariant: ExportVariantRecord] {
@@ -253,8 +254,9 @@ struct InterruptedPairRecoveryTests {
     let fixture = try await makeFixture(collection: collection, companion: companion)
     #expect(fixture.variants()[fixture.variant]?.reason == .interrupted)
     let before = try Data(contentsOf: fixture.finalURL)
-    fixture.start()
+    let request = fixture.start()
     await fixture.manager.waitForQueueDrained()
+    #expect(request.adoptedCount == 1 && request.writtenCount == 0)
     let variants = try await fixture.reloadVariants()
     #expect(variants[fixture.variant]?.status == .done)
     #expect(variants[fixture.variant]?.filename == fixture.filename)

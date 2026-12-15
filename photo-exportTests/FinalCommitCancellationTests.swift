@@ -267,6 +267,9 @@ struct FinalCommitCancellationTests {
       await old.value
       #expect(f.variants().isEmpty)
       #expect(f.variants("B-only")[.original]?.status == .done)
+      let request = try #require(f.manager.exportRequests.first)
+      #expect(request.interrupted && request.remainingCount == 1)
+      #expect(request.writtenCount == 0)
       #expect(f.manager.renderActivity == .rendering)
       #expect(try f.filesInA() == ["FILE.JPG"])
       try await f.flush()

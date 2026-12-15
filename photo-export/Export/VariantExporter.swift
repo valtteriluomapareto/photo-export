@@ -35,19 +35,13 @@ final class VariantExporter {
     func setCurrentJobVariant(_ variant: ExportVariant?)
     func clearRenderActivity()
 
-    /// Reads the HEIC→JPEG toggle's current value. Read at write
-    /// time so a mid-run toggle change takes effect on the next variant
-    /// without an in-flight reconfigure; the queue is small enough that a
-    /// flip mid-run is bounded.
-    var convertHEICToJPEG: Bool { get }
-
     // Bookkeeping-aware failure recording (updates run-summary failure counters in
     // addition to writing the record). The exporter never bypasses this for the
     // sentinel-message path — bookkeeping is load-bearing for `ExportRunSummary`.
     func recordVariantFailed(
       assetId: String, placement: ExportPlacement, variant: ExportVariant,
       sentinelMessage: String, reason: ExportVariantReason?, category: AutoSyncFailureCategory,
-      at: Date) async
+      at: Date, retry: RetryTarget?) async
   }
 
   // MARK: - Dependencies
@@ -188,6 +182,7 @@ final class VariantExporter {
     subfolder: String? = nil,
     acceptsEditedFallback: Bool = false,
     mayAdoptExisting: Bool = true,
+    effects: ExportJobEffects? = nil,
     context capturedContext: ExportDestinationContext? = nil
   ) async throws -> String? {
     try queueCoordinator?.throwIfCancelledOrStale(gen)
@@ -211,7 +206,7 @@ final class VariantExporter {
     // forwarded so the `.edited` case can synthesize a JPEG from a HEIC source.
     let producer = ResourceSelection.selectProducer(
       variant: variant, from: resources, descriptor: descriptor,
-      convertHEICToJPEG: host?.convertHEICToJPEG ?? false)
+      convertHEICToJPEG: job.settings.convertHEICToJPEG)
 
     guard let originalFilename = producer.originalFilename else {
       let errMsg: String
@@ -232,9 +227,11 @@ final class VariantExporter {
         errMsg = ExportVariantRecovery.editedResourceUnavailableMessage
         reason = .editedResourceUnavailable
       }
+      effects?.failures.insert(variant)
       await host?.recordVariantFailed(
         assetId: descriptor.id, placement: job.placement, variant: variant,
-        sentinelMessage: errMsg, reason: reason, category: .resourceMissing, at: Date())
+        sentinelMessage: errMsg, reason: reason, category: .resourceMissing, at: Date(),
+        retry: job.retry)
       logger.error(
         "No \(variant.rawValue, privacy: .public) byte source for id: \(descriptor.id, privacy: .public)"
       )
@@ -263,6 +260,7 @@ final class VariantExporter {
         acceptsEditedFallback: acceptsEditedFallback, context: context)
       {
       case .committed:
+        effects?.adopted = true
         measurement?.committed()
         return slot.chosenStem(forFilename: finalURL.lastPathComponent)
       case .collision(let error):
@@ -272,7 +270,11 @@ final class VariantExporter {
 
     let reuseSource: (url: URL, relativePath: String)?
     if let reuse = recordStoreRouter.findReuseSource(
-      assetId: descriptor.id, variant: variant, currentPlacement: job.placement),
+      assetId: descriptor.id, variant: variant, currentPlacement: job.placement,
+      acceptsFilename: { filename in
+        variant != .edited || descriptor.mediaType != .image
+          || ResourceSelection.sameImageFormat(filename, originalFilename)
+      }),
       case let destinationRoot = context.root
     {
       let sourceRelPath = ExportMediaPathPolicy.relativePath(
@@ -307,13 +309,17 @@ final class VariantExporter {
         try requireUnclaimed(
           finalURL.lastPathComponent, slot: slot, job: job,
           subfolder: subfolder, variant: variant, descriptor: descriptor)
+        if let retry = job.retry {
+          try retry.check()
+          return
+        }
         recordStoreRouter.markVariantInProgress(
           assetId: descriptor.id, placement: job.placement, variant: variant,
           relPath: relPath, filename: finalURL.lastPathComponent, subfolder: subfolder)
       }
       try checkOwnership(context, placement: job.placement)
 
-      // Reuse-source copy path: if `(asset, variant)` is already exported under another
+      // Reuse-source copy path: if a compatible output already exists under another
       // placement, copy the existing file rather than re-fetching from PhotoKit. On APFS
       // the copy is a CoW clone (no extra disk usage); on non-APFS it's a real copy.
       // PhotoKit fallback only on source-side errors (the prior `.done` record is stale);
@@ -467,7 +473,7 @@ final class VariantExporter {
         tempURL, slot: slot, markedName: finalURL.lastPathComponent, descriptor: descriptor,
         job: job, variant: variant, relPath: relPath, subfolder: subfolder,
         acceptsEditedFallback: acceptsEditedFallback, mayAdoptExisting: mayAdoptExisting,
-        context: context)
+        effects: effects, context: context)
       inFlight = nil
       measurement?.committed()
       logger.info(
@@ -542,12 +548,21 @@ final class VariantExporter {
       placement: job.placement, subfolder: subfolder, exceptVariant: variant, of: descriptor.id)
     let resolver = destinationResolver
     let files = fileSystem
+    let pinned = try job.retry?.savedStem(
+      in: recordStoreRouter.variants(forAssetId: descriptor.id, placement: job.placement))
     return try await context.io.run {
-      let slot = try resolver.resolveSlot(
+      var slot = try resolver.resolveSlot(
         variant: variant, descriptor: descriptor, originalFilename: originalFilename,
         resources: resources, destDir: destDir, groupStem: groupStem,
         pairOriginalWithSuffix: pairOriginalWithSuffix, interruptedFilename: interruptedFilename,
         isClaimed: claims.isClaimed)
+      if let pinned, case .suffix = slot.policy {
+        guard !claims.isClaimed(slot.filename), !files.fileExists(atPath: slot.naturalURL.path)
+        else {
+          throw CocoaError(.fileWriteFileExists)
+        }
+        slot = .init(directory: destDir, filename: slot.filename, policy: .refuse(stem: pinned))
+      }
       let url = resolver.firstFreeURL(in: slot, isClaimed: claims.isClaimed)
       return PreparedVariant(
         slot: slot, url: url,
@@ -618,7 +633,7 @@ final class VariantExporter {
     _ stagedURL: URL, slot: ExportDestinationResolver.Slot, markedName: String,
     descriptor: AssetDescriptor, job: ExportManager.ExportJob, variant: ExportVariant,
     relPath: String, subfolder: String?, acceptsEditedFallback: Bool, mayAdoptExisting: Bool,
-    context: ExportDestinationContext
+    effects: ExportJobEffects?, context: ExportDestinationContext
   ) async throws -> String {
     let gen = context.generation
     let destinationIO = context.io
@@ -642,7 +657,7 @@ final class VariantExporter {
           guard case .suffix = slot.policy else { throw FileIOService.destinationExistsError() }
           return false
         }
-        if commit.recordedName != markedName {
+        if job.retry == nil, commit.recordedName != markedName {
           markedName = commit.recordedName
           recordStoreRouter.markVariantInProgress(
             assetId: descriptor.id, placement: job.placement, variant: variant,
@@ -662,9 +677,12 @@ final class VariantExporter {
       {
       case .committed(let filename):
         if case .adopt = commit {
+          effects?.adopted = true
           logger.info(
             "Adopted existing identical \(filename, privacy: .public) for id: \(descriptor.id, privacy: .public) variant: \(variant.rawValue, privacy: .public)"
           )
+        } else {
+          effects?.wrote = true
         }
         return filename
       case .collision(let error):
@@ -739,6 +757,7 @@ final class VariantExporter {
     do {
       task = try await recordStoreRouter.withMutationAdmission(placement: job.placement) {
         try checkOwnership(context, placement: job.placement)
+        try job.retry?.check()
         if case .interrupted = commit {
           try requireUnclaimed(
             commit.recordedName, slot: slot, job: job, subfolder: subfolder,

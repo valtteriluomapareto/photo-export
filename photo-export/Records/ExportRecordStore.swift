@@ -112,6 +112,13 @@ final class ExportRecordStore {
     return state
   }
 
+  func hasSavedFiles(year: Int, month: Int) -> Bool {
+    _ = sidebarMonth(year: year, month: month).counters
+    guard !configurationPending, let counts = monthCounters[MonthKey(year: year, month: month)]
+    else { return false }
+    return counts.variantStatus.values.contains { ($0[.done] ?? 0) > 0 }
+  }
+
   private func publishSidebarMonths() {
     for (key, state) in sidebarMonths {
       let next = monthCounters[key] ?? .zero
@@ -159,6 +166,12 @@ final class ExportRecordStore {
   )
   @ObservationIgnored private var commitsLandedWhileLoading: [String: [HeldLanding]] = [:]
   @ObservationIgnored private var configuredDestinationId: String?
+  /// Menu readiness follows configuration changes, independent of individual file writes.
+  func isConfigured(for id: String?) -> Bool {
+    _ = state
+    return id != nil && configuredDestinationId == id
+  }
+
   var destinationId: String? {
     trackRecords()
     return configuredDestinationId
@@ -754,12 +767,13 @@ final class ExportRecordStore {
     variant: ExportVariant,
     error: String,
     reason: ExportVariantReason? = nil,
-    at date: Date
+    at date: Date, placement: ExportPlacement? = nil
   ) {
     var record =
       recordsById[assetId]
       ?? ExportRecord(
-        id: assetId, year: 0, month: 0, relPath: "")
+        id: assetId, year: placement?.timelineYearMonth?.year ?? 0,
+        month: placement?.timelineYearMonth?.month ?? 0, relPath: placement?.relativePath ?? "")
     var variantRecord =
       record.variants[variant]
       ?? ExportVariantRecord(
@@ -838,7 +852,25 @@ final class ExportRecordStore {
       convertHEIC: convertHEIC)
   }
 
+  /// Planning uses the request's settings, even if coverage for the next export has changed.
+  func isExported(asset: AssetDescriptor, settings: ExportSettingsSnapshot) -> Bool {
+    trackRecords()
+    return isExportedUntracked(
+      asset: asset, selection: settings.selection, livePhotosPaired: settings.livePhotosPaired,
+      convertHEIC: settings.convertHEICToJPEG)
+  }
+
   /// Observes this tile's record without subscribing the grid to all record changes.
+  func tileHistory(assetId: String) -> AssetHistory {
+    _ = tileHistoryRevision
+    access(keyPath: \.recordsById[assetId])
+    let record = recordsById[assetId]
+    return AssetHistory(
+      variants: record?.variants ?? [:], destination: configuredDestinationId,
+      ready: state == .ready,
+      recordedYear: record?.year, recordedMonth: record?.month)
+  }
+
   func isExportedForTile(
     asset: AssetDescriptor, selection: ExportVersionSelection, livePhotosPaired: Bool
   ) -> Bool {
@@ -847,6 +879,17 @@ final class ExportRecordStore {
     return isExportedUntracked(
       asset: asset, selection: selection, livePhotosPaired: livePhotosPaired,
       convertHEIC: convertHEICToJPEG)
+  }
+
+  let coverageIndex = CoverageIndex()
+
+  /// Photos dates can change. Timeline records follow the asset even across months.
+  private(set) var hasSidebarHistory = false
+
+  func matchesCoverage(_ asset: AssetDescriptor, settings: ExportSettingsSnapshot) -> Bool {
+    isExportedUntracked(
+      asset: asset, selection: settings.selection, livePhotosPaired: settings.livePhotosPaired,
+      convertHEIC: settings.convertHEICToJPEG)
   }
 
   private func isExportedUntracked(
@@ -1567,11 +1610,14 @@ final class ExportRecordStore {
     let assets = pendingTileAssets
     invalidatesAllTiles = false
     pendingTileAssets = []
+    if hasSidebarHistory != !recordsById.isEmpty { hasSidebarHistory = !recordsById.isEmpty }
     publishSidebarMonths()
     mutationCounter &+= 1
     if allTiles {
+      coverageIndex.reset()
       tileHistoryRevision &+= 1
     } else {
+      coverageIndex.changed(assets)
       for assetId in assets { withMutation(keyPath: \.recordsById[assetId]) {} }
     }
   }

@@ -18,7 +18,7 @@ import Testing
           columns: Array(repeating: GridItem(.fixed(100), spacing: 0), count: 6), spacing: 0
         ) {
           ForEach(assets) { asset in
-            ThumbnailView(asset: asset, isSelected: false, isExported: true)
+            ThumbnailView(asset: asset, isSelected: false, state: .complete)
               .frame(width: 100, height: 100)
           }
         }.frame(width: 600, height: 1000)

@@ -25,6 +25,9 @@ struct SameFolderVerificationTests {
     let token = h.manager.isImportingPublisher.sink { held = $0 }
     defer { token.cancel() }
     #expect(held)
+    let status = DestinationMenuStatus(selection, h.manager, conflict: true)
+    #expect(status.warning?.contains("Auto Export settings") == true)
+    #expect(!status.canBrowse)
     #expect(!h.manager.isImporting)
     #expect(!selection.canExportNow)
     h.manager.startImport()

@@ -38,6 +38,10 @@ final class MonthViewModel {
   // isLoading ends at the first batch; only a complete snapshot proves absence.
   private(set) var hasCompleteSnapshot = false
 
+  func hasCompleteSnapshot(for scope: PhotoFetchScope) -> Bool {
+    hasCompleteSnapshot && currentScope == scope && errorMessage == nil
+  }
+
   struct SelectionUpdate {
     let asset: AssetDescriptor?
   }
@@ -174,6 +178,7 @@ final class MonthViewModel {
     guard !Task.isCancelled, isCurrent(), let scope, currentScope == scope else { return }
     requestGeneration &+= 1
     let generation = requestGeneration
+    hasCompleteSnapshot = false
     var collected: [AssetDescriptor] = []
     let stream = photoLibraryService.fetchAssetsProgressive(
       in: scope, mediaType: nil, batchSize: progressiveBatchSize)

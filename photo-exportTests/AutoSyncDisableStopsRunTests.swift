@@ -116,7 +116,7 @@ struct AutoSyncDisableStopsRunTests {
     #expect(h.runSummaries.first?.cancelReason == .userCancelled)
     #expect(h.autoSync.state == .disabled)
     #expect(h.builder.clock.pendingCount == 0, "Nothing may restart while disabled")
-    // The toolbar's Cancel follows `setEnabled(false)` with `cancelAndClear()`.
+    // A later teardown must also be idempotent.
     h.exportManager.cancelAndClear()
     #expect(h.runSummaries.count == 1)
 
@@ -159,7 +159,10 @@ struct AutoSyncDisableStopsRunTests {
     try #require(h.exportManager.activeRunContext != nil)
     try #require(h.exportManager.pendingJobs.map(\.assetLocalIdentifier) == [h.assetB.id])
 
-    h.autoSync.setEnabled(false)
+    let stop = try #require(ExportCommands.Stop(h.exportManager))
+    #expect(stop.automatic)
+    stop.confirm(h.exportManager, autoSync: h.autoSync)
+    #expect(!h.autoSync.isEnabled)
 
     #expect(h.exportManager.activeRunContext == nil)
     #expect(h.runSummaries.map(\.result) == [.cancelled])

@@ -65,7 +65,8 @@ final class AppCore {
       assetResourceWriter: composition.assetResourceWriter,
       mediaRenderer: composition.mediaRenderer,
       fileSystem: composition.fileSystem,
-      phAssetCacheControl: composition.phAssetCacheControl(plm), userDefaults: defaults)
+      phAssetCacheControl: composition.phAssetCacheControl(plm),
+      lastExport: LastExportHistory(root: composition.appStateRoot), userDefaults: defaults)
     #if DEBUG
       if composition.makeControlDestination != nil {
         em.controlSettlingWork = ControlSettlingWork()
@@ -128,6 +129,7 @@ final class AppCore {
       safetyMonitor: safetyMonitor)
     let scopeStore = UserDefaultsAutoExportScopeStore(userDefaults: defaults)
     let asm = AutoSyncManager()
+    em.retryScheduler = asm
     // AutoSync retry eligibility for ExportManager, evaluated at enqueue time and before each
     // variant attempt. `AutoSyncManager` reads its current retry state, kept up to date after
     // every recorded failure and on destination change. `[weak asm]` so the closure doesn't
@@ -165,7 +167,7 @@ final class AppCore {
       runSummaryStore: runSummaryStore,
       clock: clock,
       photosAuthorization: plm,
-      userDefaults: defaults)
+      userDefaults: defaults, lastExport: em.lastExport)
   }
 
   private static func makeDestinationManager(for composition: AppComposition)
