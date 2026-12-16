@@ -40,7 +40,9 @@ final class ExportRequest: Equatable {
   // A move may commit after the UI has already parked the job. Keep its outcome
   // until that same job settles, including a partially saved Live Photo.
   var committedAsset: String?
-  var committedOutputs: Set<ExportVariant> = []
+  // Only a dispatched writer can prove completion. Its obligations may differ
+  // from the reservations made while scanning, e.g. after a new edit.
+  var outstandingOutputs: Set<ExportVariant>?
   var retryIssue: ExportIssue?
   var title = "Export"
   var usesPlacementTitle = false
@@ -100,7 +102,7 @@ final class ExportRequest: Equatable {
   /// A placement is counted once. Partial failures are a subset of failures.
   func settle(_ effects: ExportJobEffects, historyFailed: Bool = false) {
     committedAsset = nil
-    committedOutputs.removeAll()
+    outstandingOutputs = nil
     settledCount += 1
     failedVariantCount += effects.failures.count
     if historyFailed || !effects.failures.isEmpty {

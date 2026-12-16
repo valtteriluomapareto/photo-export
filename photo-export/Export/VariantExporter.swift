@@ -780,7 +780,7 @@ final class VariantExporter {
         let acknowledge = try recordStoreRouter.captureFinalCommit(
           assetId: descriptor.id, placement: job.placement, variant: variant,
           relPath: relPath, subfolder: subfolder, acceptsEditedFallback: acceptsEditedFallback,
-          onDurable: { job.request.committedOutputs.insert(variant) })
+          onDurable: { job.request.outstandingOutputs?.remove(variant) })
         let task = Task { [fileSystem] () -> Result<CommitOutcome, Error> in
           defer { finalCommitTask = nil }
           do {

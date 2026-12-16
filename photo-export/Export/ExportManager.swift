@@ -1656,8 +1656,8 @@ final class ExportManager {
   private func finishParking(_ reason: DriveRecovery.Reason) {
     progressState.beginSourceUpdates()
     defer { progressState.endSourceUpdates() }
-    if reason != .history, let job = pendingJobs.first, !job.outputs.isEmpty,
-      job.outputs.isSubset(of: job.request.committedOutputs)
+    if reason != .history, let job = pendingJobs.first,
+      job.request.outstandingOutputs?.isEmpty == true
     {
       let effects = ExportJobEffects()
       effects.wrote = job.request.committedAsset == job.assetLocalIdentifier
@@ -1690,6 +1690,7 @@ final class ExportManager {
     let jobs = pendingJobs.map { job in
       var copy = job
       copy.recovered = true
+      copy.request.outstandingOutputs = nil
       let variants = recordStoreRouter.variants(
         forAssetId: job.assetLocalIdentifier, placement: job.placement)
       copy.outputs = ExportCompletionPolicy.missingVariants(
@@ -2354,6 +2355,7 @@ final class ExportManager {
         return nil
       }
 
+      job.request.outstandingOutputs = missing
       guard
         let firstEligibleVariant =
           [.original, .originalPairedVideo, .edited, .editedPairedVideo]

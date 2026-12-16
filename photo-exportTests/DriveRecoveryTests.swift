@@ -9,6 +9,55 @@ struct DriveRecoveryTests {
   typealias Fixture = DestinationFailureStopTests.Fixture
   let folder = RecoveryFolder(volume: "volume-A", file: 14, bytes: 900_000_000)
 
+  @Test(arguments: [false, true])
+  func expandedOutputsStayUnfinishedWhenDriveFills(motion: Bool) async throws {
+    let f = await Fixture()
+    f.destination.recoveryFolder = folder
+    f.manager.versionSelection = .editedWithOriginals
+    f.manager.livePhotosPairedExport = true
+    let id = f.ids[1]
+    f.photos.assetsByYearMonth["2026-9"] = Array(
+      try #require(f.photos.assetsByYearMonth["2026-9"]).prefix(2))
+    let gate = AsyncCheckpoint()
+    f.writer.checkpoint = gate
+    f.start()
+    await gate.waitForEnter(count: 1)
+    let changed = TestAssetFactory.makeAsset(id: id, hasAdjustments: !motion, isLivePhoto: motion)
+    f.photos.assetsByYearMonth["2026-9"]?[1] = changed
+    f.photos.favoritesAssets[1] = changed
+    f.photos.resourcesByAssetId[id] = [
+      .init(type: .photo, originalFilename: "IMG.JPG"),
+      .init(
+        type: motion ? .pairedVideo : .fullSizePhoto,
+        originalFilename: motion ? "IMG.MOV" : "IMG.JPG"),
+    ]
+    let writer = f.writer
+    writer.checkpoint = nil
+    writer.writeHook = { [weak writer] _ in
+      if writer?.writeCalls.count == 3 { throw CocoaError(.fileWriteOutOfSpace) }
+    }
+    await gate.releaseAll()
+    _ = await eventually("expanded output interrupted") {
+      f.manager.recovery.isHolding || !f.manager.hasActiveExportWork
+    }
+    await f.manager.recovery.settlement?.value
+    writer.writeHook = nil
+    #expect(writer.writeCalls.count == 3)
+    #expect(f.variants(id)[.original]?.status == .done)
+    #expect(f.variants(id)[motion ? .originalPairedVideo : .edited]?.status != .done)
+    #expect(f.manager.recovery.reason == .full)
+    #expect(f.manager.queueCount == 1)
+    #expect(f.manager.exportRequests.first?.writtenCount == 1)
+    #expect(f.manager.lastExport.current("A") == nil)
+    await f.manager.checkRecovery(resume: false)
+    await f.manager.checkRecovery(resume: true)
+    if !f.manager.recovery.isHolding { await f.manager.waitForQueueDrained() }
+    #expect(f.manager.lastExport.current("A")?.unfinished == 1)
+    #expect(f.manager.progressState.manualSummary?.failureMessage != nil)
+    #expect(writer.writeCalls.count == 3)
+    await f.close()
+  }
+
   @Test func recoveryActionsDescribeWhatHappensNext() {
     #expect(DriveRecovery.Reason.full.action == "Check Again")
     #expect(DriveRecovery.Reason.ready.action == "Resume")
