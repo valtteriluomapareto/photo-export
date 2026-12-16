@@ -939,9 +939,8 @@ final class ExportManager {
         in: target.store, scope: "retry",
         title: "Retry · \(target.issue.scopeLabel) · \(target.issue.variantLabel)",
         alreadyDoneMessage: "This file is already saved.",
-        failureMessage: "Couldn’t retry this file."
+        failureMessage: "Couldn’t retry this file.", retryIssue: target.issue
       ) { manager, request in
-        request.retryIssue = target.issue
         let asset = await manager.photoKitReader.readAsset(
           id: target.issue.assetId, livePhotosPaired: request.settings.livePhotosPaired)
         try manager.checkRequest(request)
@@ -995,12 +994,14 @@ final class ExportManager {
     in store: ExportRequest.Store,
     selectionOverride: ExportVersionSelection? = nil,
     scope: String, title: String, alreadyDoneMessage: String, failureMessage: String,
+    retryIssue: ExportIssue? = nil,
     enqueue:
       @escaping @MainActor (ExportManager, ExportRequest) async throws
       -> EnqueueOutcome
   ) {
     let request = prepareExport(in: store, selectionOverride: selectionOverride)
     request.title = title
+    request.retryIssue = retryIssue
     request.usesPlacementTitle = scope == "album" || scope == "shared-album"
     trackPreparation(request: request) { [weak self] in
       guard let self, self.ownsRequest(request) else { return .finished }
@@ -2229,14 +2230,11 @@ final class ExportManager {
   /// matches never entered the queue, so they don't inflate its processed count.
   private func manualSummary(failureMessage: String?) -> ManualExportSummary? {
     guard manualRunFeedback != nil else { return nil }
-    var completed = 0
-    var failed = 0
-    var written = 0
-    for request in exportRequests where request.source == .manual {
-      completed += request.settledCount
-      failed += request.failedCount
-      written += request.writtenCount
-    }
+    let receipt = QueueReceipt(
+      requests: exportRequests.filter { $0.source == .manual }, active: nil)
+    let completed = receipt?.processed ?? 0
+    let failed = receipt?.failed ?? 0
+    let written = receipt?.groups.reduce(0) { $0 + $1.written } ?? 0
     guard completed > 0 || failureMessage != nil else { return nil }
     return ManualExportSummary(
       completedCount: completed, failedCount: failed, failureMessage: failureMessage,

@@ -189,11 +189,15 @@ final class ExportProgressState {
     // A synchronous observer may cancel or replace feedback during willSet. Re-read the
     // sources after storage so the outer publication cannot restore an obsolete snapshot.
     while true {
+      let receipt = currentReceipt
+      let grouped = receipt?.combinesRetries == true && totalJobsEnqueued > 0 ? receipt : nil
       let next = Presentation(
-        receipt: currentReceipt, queue: queue, placement: currentJobPlacement ?? nextPlacement,
+        receipt: receipt, queue: queue, placement: currentJobPlacement ?? nextPlacement,
         notice: notice,
-        manualSummary: manualSummary, totalJobsEnqueued: totalJobsEnqueued,
-        totalJobsCompleted: totalJobsCompleted, currentAssetFilename: currentAssetFilename,
+        manualSummary: manualSummary,
+        totalJobsEnqueued: grouped?.groups.reduce(0) { $0 + $1.admitted } ?? totalJobsEnqueued,
+        totalJobsCompleted: grouped?.processed ?? totalJobsCompleted,
+        currentAssetFilename: currentAssetFilename,
         renderActivity: renderActivity, emptyRunMessage: emptyRunMessage,
         queueWarningMessage: queueWarningMessage)
       guard presentation != next else { return }
