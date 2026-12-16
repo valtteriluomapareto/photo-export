@@ -51,6 +51,230 @@ struct TargetedRetryTests {
     h.manager.recordStoreRouter.variants(forAssetId: id, placement: .favorites())
   }
 
+  private func retryPair(_ h: ExportManagerHarness) throws -> [RetryTarget] {
+    h.collectionStore.markVariantFailed(
+      assetId: "live", placement: .favorites(), variant: .original, error: "Network", at: Date())
+    let rows = ExportIssuesProjection.snapshot(
+      destinationId: "A", timeline: h.store, collections: h.collectionStore,
+      retryState: .empty, retryDestinationId: nil
+    ).rows
+    let pair = rows.filter { $0.assetId == "live" && $0.id.source != .timeline }
+      .compactMap { RetryTarget($0, manager: h.manager) }
+    try #require(pair.count == 2)
+    return pair.sorted { $0.variant == .original && $1.variant != .original }
+  }
+
+  @Test(arguments: ["appendFails", "appendStopped", "retryFails"])
+  func retryFeedbackBelongsOnlyToSelectedFiles(_ outcome: String) async throws {
+    let h = await fixture()
+    let gate = AsyncCheckpoint()
+    try await withCleanup {
+      let manager = h.manager
+      let writer = h.writer
+      let retryFails = outcome == "retryFails"
+      let expected: ExportManager.RetryFeedback = retryFails ? .failed : .complete
+      let choice = try target(h)
+      manager.queueCoordinator.pause()
+      try #require(manager.retryFailures([choice]))
+      for task in manager.currentPreparationTasks { await task.value }
+      h.photoLib.favoritesAssets.append(TestAssetFactory.makeAsset(id: "other", isLivePhoto: true))
+      h.photoLib.resourcesByAssetId["other"] = h.photoLib.resourcesByAssetId["live"]
+      writer.checkpoint = gate
+      writer.writeHook = { [weak writer] _ in
+        if let id = writer?.writeCalls.last?.assetId, id == (retryFails ? "live" : "other") {
+          throw CocoaError(.fileWriteUnknown)
+        }
+      }
+      manager.startExportFavorites()
+      for task in manager.currentPreparationTasks { await task.value }
+      manager.resume()
+      try #require(await gate.waitForEnter(count: 1))
+      #expect(writer.writeCalls.first?.assetId == "live")
+      #expect(manager.retryFeedback == .running)
+      await gate.release()
+      try #require(await gate.waitForEnter(count: 2))
+      #expect(writer.writeCalls.last?.assetId == "other")
+      #expect(manager.retryFeedback(for: "A") == expected)
+      #expect(manager.retryFeedback(for: "B") == nil)
+      let task = manager.currentTask
+      if outcome == "appendStopped" {
+        manager.stopQueue { manager.cancelAndClear(destinationChanged: false) }
+      }
+      await gate.releaseAll()
+      await task?.value
+      try #require(await eventually("append settled") { !manager.hasActiveExportWork })
+      #expect(manager.retryFeedback == expected)
+      let last = try #require(manager.lastExport.current("A"))
+      if outcome == "appendStopped" {
+        #expect(last.stopped)
+      } else {
+        #expect(last.failed == 1)
+        #expect(manager.progressState.manualSummary?.failedCount == 1)
+      }
+    } cleanup: {
+      await gate.releaseAll()
+      await h.manager.currentTask?.value
+      close(h)
+    }
+  }
+
+  @Test func skippedTargetWaitsForOutstandingRetry() async throws {
+    let h = await fixture()
+    let gate = AsyncCheckpoint()
+    try await withCleanup {
+      let rows = ExportIssuesProjection.snapshot(
+        destinationId: "A", timeline: h.store, collections: h.collectionStore,
+        retryState: .empty, retryDestinationId: nil
+      ).rows
+      let missing = try #require(rows.first { $0.assetId == "other" })
+      let skipped = try #require(RetryTarget(missing, manager: h.manager))
+      let live = try target(h)
+      h.photoLib.missingAssetIds.insert("other")
+      h.writer.checkpoint = gate
+      try #require(h.manager.retryFailures([skipped, live]))
+      try #require(await gate.waitForEnter(count: 1))
+      #expect(h.manager.retryFeedback == .running)
+      await gate.releaseAll()
+      try #require(await eventually("skip and retry settled") { !h.manager.hasActiveExportWork })
+      #expect(h.manager.retryFeedback == .skipped)
+    } cleanup: {
+      await gate.releaseAll()
+      await h.manager.currentTask?.value
+      close(h)
+    }
+  }
+
+  @Test func unavailableRetryPairSkipsOneItemWithoutProcessingIt() async throws {
+    let h = await fixture()
+    defer { close(h) }
+    let pair = try retryPair(h)
+    h.photoLib.missingAssetIds.insert("live")
+    try #require(h.manager.retryFailures(pair))
+    try #require(await eventually("unavailable pair skipped") { !h.manager.hasActiveExportWork })
+    #expect(h.writer.writeCalls.isEmpty)
+    let last = try #require(h.manager.lastExport.current("A"))
+    #expect(last.isValid(for: "A"))
+    #expect(last.unfinished == 1)
+    #expect(last.groups.first?.state == .deferred)
+    #expect(last.groups.first?.skipped == 1)
+    #expect(last.groups.first?.processed == 0)
+    #expect(last.groups.first?.admitted == 0)
+    #expect(h.manager.progressState.manualSummary?.completedCount == 0)
+  }
+
+  @Test func retryPairKeepsOtherPlacementsAndRegularAppendsSeparate() async throws {
+    let h = await fixture()
+    defer { close(h) }
+    let pair = try retryPair(h)
+    h.store.markVariantFailed(
+      assetId: "live", variant: .original, error: "Network", at: Date(),
+      placement: .timeline(year: 2026, month: 9))
+    let rows = ExportIssuesProjection.snapshot(
+      destinationId: "A", timeline: h.store, collections: h.collectionStore,
+      retryState: .empty, retryDestinationId: nil
+    ).rows
+    let timeline = try #require(rows.first { $0.id.source == .timeline })
+    let batch = UUID()
+    func request(_ issue: ExportIssue?) -> ExportRequest {
+      let request = ExportRequest(
+        batchID: batch, source: .manual, generation: 1,
+        store: issue?.id.source == .timeline ? .timeline : .collection,
+        destinationID: "A", root: h.dest.rootURL, settings: pair[0].settings)
+      request.retryIssue = issue
+      return request
+    }
+    let still = request(pair[0].issue)
+    let other = request(timeline)
+    let movie = request(pair[1].issue)
+    let regular = request(nil)
+    for item in [still, other, regular] {
+      item.admit(jobs: 1, alreadyComplete: 0, deferred: 0)
+      item.finishScan(failed: false)
+      let effects = ExportJobEffects()
+      effects.wrote = true
+      item.settle(effects)
+    }
+    movie.admit(jobs: 0, alreadyComplete: 0, deferred: 1)
+    movie.finishScan(failed: false)
+    let receipt = try #require(QueueReceipt(requests: [still, other, movie, regular], active: nil))
+    #expect(receipt.groups.map(\.id) == [still.id, other.id, regular.id])
+    #expect(receipt.groups.first?.state == .deferred)
+    #expect(receipt.groups.first?.written == 0)
+    #expect(receipt.groups.first?.deferred == 1)
+    #expect(receipt.groups.dropFirst().allSatisfy { $0.written == 1 })
+  }
+
+  @Test(arguments: [0, 1, 2])
+  func retryPairCountsOneItemAndKeepsEachFailure(failures: Int) async throws {
+    let h = await fixture()
+    defer { close(h) }
+    let writer = h.writer
+    writer.writeHook = { [weak writer] _ in
+      if let count = writer?.writeCalls.count, count > 2 - failures {
+        throw CocoaError(.fileWriteUnknown)
+      }
+    }
+    let pair = try retryPair(h)
+    try #require(h.manager.retryFailures(pair))
+    try #require(await eventually("pair finished") { !h.manager.hasActiveExportWork })
+    #expect(writer.writeCalls.count == 2)
+    #expect(saved(h).values.filter { $0.status == .done }.count == 2 - failures)
+    let summary = try #require(h.manager.progressState.manualSummary)
+    #expect(summary.completedCount == 1)
+    #expect(summary.failedCount == min(1, failures))
+    #expect(summary.exportedCount == (failures == 0 ? 1 : 0))
+    let last = try #require(h.manager.lastExport.current("A"))
+    #expect(last.isValid(for: "A"))
+    #expect(last.groups.count == 1)
+    #expect(last.failed == min(1, failures))
+    #expect(last.written == (failures == 0 ? 1 : 0))
+    #expect(last.groups.first?.partial == (failures == 1 ? 1 : 0))
+    #expect((last.groups.first?.attempts ?? []).count == failures)
+    let history = LastExportHistory(root: h.storeRoot)
+    history.finish(h.manager.exportRequests)
+    await history.flush()
+    let reloaded = await LastExportHistory(root: h.storeRoot).load("A")
+    #expect(reloaded?.groups == last.groups)
+  }
+
+  @Test func retryPairRemainsOnePendingItemUntilBothVersionsFinish() async throws {
+    let h = await fixture()
+    let gate = AsyncCheckpoint()
+    try await withCleanup {
+      let pair = try retryPair(h)
+      h.writer.checkpoint = gate
+      let manager = h.manager
+      try #require(manager.retryFailures(pair))
+      let first = try #require(manager.exportRequests.first?.id)
+      #expect(manager.progressState.currentReceipt?.groups.count == 1)
+      try #require(await gate.waitForEnter(count: 1))
+      await gate.release()
+      try #require(await gate.waitForEnter(count: 2))
+      manager.progressState.flushPresentation()
+      let display = manager.progressState.presentation
+      #expect(display.totalJobsEnqueued == 1)
+      #expect(display.totalJobsCompleted == 0)
+      #expect(display.receipt?.current?.id == first)
+      #expect(display.receipt?.remaining == 1)
+      #expect(display.receipt?.processed == 0)
+      #expect(manager.retryFeedback == .running)
+      let task = manager.currentTask
+      manager.stopQueue { manager.cancelAndClear(destinationChanged: false) }
+      await gate.releaseAll()
+      await task?.value
+      let last = try #require(manager.lastExport.current("A"))
+      #expect(last.isValid(for: "A"))
+      #expect(last.stopped)
+      #expect(last.unfinished == 1)
+      #expect(manager.retryFeedback == .stopped)
+      #expect(last.written == 0)
+    } cleanup: {
+      await gate.releaseAll()
+      await h.manager.currentTask?.value
+      close(h)
+    }
+  }
+
   @Test(arguments: [false, true])
   func onlyMotionUsesRecordedStemAndLeavesOtherFailuresAlone(fails: Bool) async throws {
     let h = await fixture()

@@ -539,7 +539,10 @@ final class ExportManager {
       guard let self else { return }
       self.progressState.beginSourceUpdates()
       defer { self.progressState.endSourceUpdates() }
-      if self.isCurrent(gen) { request.finishScan(failed: end == .failed) }
+      if self.isCurrent(gen) {
+        request.finishScan(failed: end == .failed)
+        self.finishRetryIfReady(request)
+      }
       self.preparationTasks[id] = nil
       let preparing = !self.preparationTasks.isEmpty
       if !preparing {
@@ -939,9 +942,8 @@ final class ExportManager {
         in: target.store, scope: "retry",
         title: "Retry · \(target.issue.scopeLabel) · \(target.issue.variantLabel)",
         alreadyDoneMessage: "This file is already saved.",
-        failureMessage: "Couldn’t retry this file."
+        failureMessage: "Couldn’t retry this file.", retryIssue: target.issue
       ) { manager, request in
-        request.retryIssue = target.issue
         let asset = await manager.photoKitReader.readAsset(
           id: target.issue.assetId, livePhotosPaired: request.settings.livePhotosPaired)
         try manager.checkRequest(request)
@@ -963,8 +965,23 @@ final class ExportManager {
   }
 
   private func skipRetry() {
-    retryFeedback = .skipped
     noteManualPreparationFailure(RetryFeedback.skipped.rawValue)
+  }
+
+  /// Settings describes only the selected retries. Appended exports share the
+  /// queue summary but cannot delay or change the result of those attempts.
+  private func finishRetryIfReady(_ request: ExportRequest) {
+    guard retryFeedback == .running, request.retryIssue != nil,
+      request.destinationID == retryDestination, request.batchID == exportRequests.first?.batchID
+    else { return }
+    let targets = exportRequests.lazy.filter { $0.retryIssue != nil }
+    guard targets.allSatisfy({ !$0.scanning && $0.remainingCount == 0 && !$0.interrupted })
+    else { return }
+    if targets.contains(where: { $0.failedCount > 0 || $0.incompleteScan }) {
+      retryFeedback = .failed
+    } else {
+      retryFeedback = targets.contains(where: { $0.deferredCount > 0 }) ? .skipped : .complete
+    }
   }
 
   func startExportMonth(year: Int, month: Int) {
@@ -995,12 +1012,14 @@ final class ExportManager {
     in store: ExportRequest.Store,
     selectionOverride: ExportVersionSelection? = nil,
     scope: String, title: String, alreadyDoneMessage: String, failureMessage: String,
+    retryIssue: ExportIssue? = nil,
     enqueue:
       @escaping @MainActor (ExportManager, ExportRequest) async throws
       -> EnqueueOutcome
   ) {
     let request = prepareExport(in: store, selectionOverride: selectionOverride)
     request.title = title
+    request.retryIssue = retryIssue
     request.usesPlacementTitle = scope == "album" || scope == "shared-album"
     trackPreparation(request: request) { [weak self] in
       guard let self, self.ownsRequest(request) else { return .finished }
@@ -1666,6 +1685,7 @@ final class ExportManager {
       reservations.settle(job, failures: [], through: nil)
       queueCoordinator.completeParkedHead()
       job.retry?.acknowledge()
+      finishRetryIfReady(job.request)
     }
     recovery.show(reason)
     if recovery.stopRequested || pendingJobs.isEmpty {
@@ -2220,23 +2240,17 @@ final class ExportManager {
     let summary = manualSummary(failureMessage: feedback.failureMessage)
     manualRunFeedback = nil
     progressState.manualSummary = summary
-    if retryFeedback == .running {
-      retryFeedback = summary?.result == .completed ? .complete : .failed
-    }
   }
 
   /// Roll up the same placement outcomes used by request details. Pre-scan history
   /// matches never entered the queue, so they don't inflate its processed count.
   private func manualSummary(failureMessage: String?) -> ManualExportSummary? {
     guard manualRunFeedback != nil else { return nil }
-    var completed = 0
-    var failed = 0
-    var written = 0
-    for request in exportRequests where request.source == .manual {
-      completed += request.settledCount
-      failed += request.failedCount
-      written += request.writtenCount
-    }
+    let receipt = QueueReceipt(
+      requests: exportRequests.filter { $0.source == .manual }, active: nil)
+    let completed = receipt?.processed ?? 0
+    let failed = receipt?.failed ?? 0
+    let written = receipt?.groups.reduce(0) { $0 + $1.written } ?? 0
     guard completed > 0 || failureMessage != nil else { return nil }
     return ManualExportSummary(
       completedCount: completed, failedCount: failed, failureMessage: failureMessage,
@@ -2869,6 +2883,7 @@ final class ExportManager {
       reservations.settle(
         job, failures: effects.failures,
         through: isPreparingExport ? exportRequests.last?.submission : nil)
+      finishRetryIfReady(request)
       if let stop {
         stopForDestinationFailure(stop)
         return
@@ -2883,6 +2898,7 @@ final class ExportManager {
       guard ownsRequest(request) else { return }
       request.captureFailures(effects, asset: job.assetLocalIdentifier, placement: job.placement)
       request.settle(effects, historyFailed: true)
+      finishRetryIfReady(request)
       // Preserve feedback before teardown clears counters and ownership. This
       // synchronous publication cannot be overtaken by a replacement generation.
       let message =
