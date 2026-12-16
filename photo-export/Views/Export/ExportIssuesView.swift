@@ -97,9 +97,9 @@ struct ExportIssuesView: View {
           Section(header: Self.header(for: category, count: entries.count)) {
             ForEach(entries) { entry in
               ExportIssueRow(
-                autoSyncManager: autoSyncManager,
+                availability: autoSyncManager.retryAvailability(for: entry.scopeKey),
                 exportDestinationManager: exportDestinationManager,
-                entry: entry, canRetry: canRetry, autoExportEnabled: autoSyncManager.isEnabled)
+                entry: entry, canRetry: canRetry)
             }
           }
         }
@@ -161,7 +161,7 @@ struct ExportIssuesView: View {
 }
 
 struct ExportIssueRow: View {
-  let autoSyncManager: AutoSyncManager
+  let availability: AutoSyncManager.RetryAvailability
   let exportDestinationManager: ExportDestinationManager
   @Environment(ExportRecordStore.self) private var exportRecordStore
   @Environment(CollectionExportRecordStore.self) private var collectionExportRecordStore
@@ -169,7 +169,6 @@ struct ExportIssueRow: View {
   @Environment(\.locale) private var locale
   let entry: ExportIssue
   let canRetry: Bool
-  let autoExportEnabled: Bool
 
   var body: some View {
     let target = manager.flatMap { RetryTarget(entry, manager: $0) }
@@ -232,29 +231,33 @@ struct ExportIssueRow: View {
   }
 
   private var timeFooter: String {
-    entry.timeFooter(autoExportEnabled: autoExportEnabled, now: Date())
+    entry.timeFooter(availability: availability, now: Date())
   }
 }
 
 extension ExportIssue {
   /// The row's footer: when it last failed, then what happens next for its retry.
-  func timeFooter(autoExportEnabled: Bool, now: Date) -> String {
+  func timeFooter(availability: AutoSyncManager.RetryAvailability, now: Date) -> String {
     guard let date = failedAt else { return "Failure time unavailable" }
     let formatter = RelativeDateTimeFormatter()
     formatter.unitsStyle = .short
-    var result = "Last failed \(formatter.localizedString(for: date, relativeTo: now))"
-    if !isCovered, retry != nil, !autoExportEnabled {
-      result += " · Auto Export is off"
-    } else if !isCovered, let next = retry?.nextEligibleAt {
-      result +=
-        next > now
-        ? " · auto-retry \(formatter.localizedString(for: next, relativeTo: now))"
-        : " · eligible to retry now"
-    } else if !isCovered, retry?.category == .destinationUnavailable {
-      result += " · retries on the next Auto Export run"
-    } else if !isCovered, retry != nil {
-      result += " · needs action"
+    let result = "Last failed \(formatter.localizedString(for: date, relativeTo: now))"
+    guard !isCovered, let retry else { return result }
+    if availability == .off { return result + " · Auto Export is off" }
+    guard retry.nextEligibleAt != nil || retry.category == .destinationUnavailable else {
+      return result + " · needs action"
+    }
+    switch availability {
+    case .excluded: return result + " · Outside your Auto Export selection"
+    case .held: return result + " · Waiting for a Photos change or Export Now"
+    case .selected, .off: break
+    }
+    guard let next = retry.nextEligibleAt else {
+      return result + " · eligible when the destination returns"
     }
     return result
+      + (next > now
+        ? " · eligible for automatic retry after \(next.formatted(date: .abbreviated, time: .standard))"
+        : " · eligible to retry now")
   }
 }

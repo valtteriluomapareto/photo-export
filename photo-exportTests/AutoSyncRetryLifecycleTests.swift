@@ -34,6 +34,64 @@ struct AutoSyncRetryLifecycleTests {
     manager.attach(to: builder.environment)
   }
 
+  @Test func retryAvailabilityFollowsScopeAndHold() {
+    let builder = FakeAutoSyncEnvironmentBuilder()
+    let auto = AutoSyncManager()
+    #expect(auto.retryAvailability(for: .timeline) == .off)
+    attach(auto, builder)
+    #expect(auto.retryAvailability(for: .timeline) == .selected)
+    auto.holdAfterManualStop()
+    #expect(auto.retryAvailability(for: .timeline) == .held)
+    #expect(auto.retryAvailability(for: .favorites) == .excluded)
+    builder.scopes.subject.send(.init(timeline: false, favorites: true))
+    #expect(auto.retryAvailability(for: .timeline) == .excluded)
+    #expect(auto.retryAvailability(for: .favorites) == .held)
+    auto.runNow()
+    #expect(auto.retryAvailability(for: .favorites) == .selected)
+  }
+
+  /// Model either side of the token boundary at the Photos source seam. When a
+  /// pre-Stop fetch already includes the insert, its follow-up has no delta.
+  @Test(arguments: [false, true])
+  func catchUpCrossingStopPreservesWork(consumedByFirst: Bool) async throws {
+    let builder = FakeAutoSyncEnvironmentBuilder()
+    let auto = AutoSyncManager()
+    attach(auto, builder)
+    let observed = builder.clock.now()
+    let gate = AsyncCheckpoint()
+    let fetch = Task { @MainActor in
+      await gate.enter()
+      builder.photos.push(
+        .init(
+          insertedLocalIdentifiers: consumedByFirst ? ["new"] : [], observedAt: observed))
+    }
+    let started = await gate.waitForEnter(count: 1)
+    builder.clock.advance(by: 1)
+    auto.holdAfterManualStop()
+    builder.clock.advance(by: 1)
+    let follow = PhotoLibraryPersistentChangeAdapter.PendingCatchUp(
+      trigger: .observer, observedAt: builder.clock.now())
+    await gate.releaseAll()
+    await fetch.value
+    #expect(started)
+    builder.photos.push(
+      .init(
+        insertedLocalIdentifiers: consumedByFirst ? [] : ["new"], observedAt: follow.observedAt))
+    #expect(
+      builder.dirtyStore.load(destinationId: "retry-A").scope(.timeline).pendingAssetIds.contains(
+        "new"))
+    builder.clock.advance(by: 60)
+    if consumedByFirst {
+      #expect(auto.activeRunFanOutTask == nil)
+      #expect(builder.exportRunner.receivedContexts.isEmpty)
+      auto.runNow()
+      builder.clock.advance(by: 0)
+    }
+    let run = try #require(auto.activeRunFanOutTask)
+    await run.value
+    #expect(builder.exportRunner.receivedContexts.count == 1)
+  }
+
   @Test(arguments: [false, true])
   func manualStopKeepsAutomaticWorkButSuppressesOldTriggers(relaunch: Bool) async throws {
     let builder = FakeAutoSyncEnvironmentBuilder()

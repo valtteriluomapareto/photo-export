@@ -13,6 +13,15 @@ enum AutoSyncRetryScopeKey: Equatable, Hashable, Sendable {
   case album(placementId: String)
   case sharedAlbum(placementId: String)
 
+  var libraryScope: AutoExportLibraryScope {
+    switch self {
+    case .timeline: .timeline
+    case .favorites: .favorites
+    case .album: .albums
+    case .sharedAlbum: .sharedAlbums
+    }
+  }
+
   /// String form used as the persisted dictionary key. The `album:` and
   /// `shared-album:` prefixes let callers recognize album-scoped entries when
   /// iterating the raw map for diagnostics. The shared-album prefix is intentionally
