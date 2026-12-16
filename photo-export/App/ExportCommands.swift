@@ -8,6 +8,7 @@ enum ExportCommands {
   }
 
   static func unavailableReason(_ manager: ExportManager, store: ExportRequest.Store) -> String? {
+    if manager.recovery.isHolding { return "Resume or stop the paused queue first." }
     if manager.isImporting { return "Wait for the import to finish." }
     if manager.previousBackupMissing || manager.importCoordinator.requiresHistoryCheck {
       return "Check the existing backup before exporting."
@@ -92,7 +93,7 @@ enum ExportCommands {
       return
     }
     guard manager.hasActiveExportWork else { return }
-    autoSync.holdAfterManualStop()
+    autoSync.holdAfterManualStop(destination: manager.exportRequests.first?.destinationID)
     manager.cancelAndClear(destinationChanged: false)
   }
 }

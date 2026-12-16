@@ -12,10 +12,10 @@ final class ExportRequest: Equatable {
   let batchID: UUID
   let submission: Int
   let source: ExportRunSource
-  let generation: Int
+  private(set) var generation: Int
   let store: Store
   let destinationID: String?
-  let root: URL?
+  private(set) var root: URL?
   nonisolated let settings: ExportSettingsSnapshot
 
   nonisolated init(
@@ -32,6 +32,15 @@ final class ExportRequest: Equatable {
     self.settings = settings
   }
 
+  func rebind(generation: Int, root: URL) {
+    self.generation = generation
+    self.root = root
+  }
+
+  // A move may commit after the UI has already parked the job. Keep its outcome
+  // until that same job settles, including a partially saved Live Photo.
+  var committedAsset: String?
+  var committedOutputs: Set<ExportVariant> = []
   var retryIssue: ExportIssue?
   var title = "Export"
   var usesPlacementTitle = false
@@ -90,6 +99,8 @@ final class ExportRequest: Equatable {
 
   /// A placement is counted once. Partial failures are a subset of failures.
   func settle(_ effects: ExportJobEffects, historyFailed: Bool = false) {
+    committedAsset = nil
+    committedOutputs.removeAll()
     settledCount += 1
     failedVariantCount += effects.failures.count
     if historyFailed || !effects.failures.isEmpty {

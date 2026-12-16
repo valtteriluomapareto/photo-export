@@ -33,7 +33,7 @@ enum AutoExportPresentation {
   static func statusHeadline(_ state: AutoSyncState) -> String {
     switch state {
     case .disabled: return "Auto Export is off"
-    case .idle: return "Up to date"
+    case .idle: return "Auto Export idle"
     case .scheduled: return "Run scheduled"
     case .running: return "Exporting\u{2026}"
     case .waiting(let reason): return "Waiting — \(reason.userFacingLabel)"

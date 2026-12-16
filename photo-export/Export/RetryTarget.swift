@@ -10,6 +10,7 @@ final class RetryTarget: Equatable {
   let variant: ExportVariant
   let placement: ExportPlacement
   let settings: ExportSettingsSnapshot
+  private let recovered: Bool
   private let root: URL
   private let token: DestinationMenuToken?
   private let record: ExportVariantRecord
@@ -19,7 +20,9 @@ final class RetryTarget: Equatable {
 
   var store: ExportRequest.Store { placement.kind == .timeline ? .timeline : .collection }
 
-  init?(_ issue: ExportIssue, manager: ExportManager) {
+  init?(
+    _ issue: ExportIssue, manager: ExportManager, recoveredSettings: ExportSettingsSnapshot? = nil
+  ) {
     guard issue.showsRetry, let variant = issue.variant,
       let root = manager.exportDestination.selectedFolderURL,
       let placement = Self.placement(for: issue, manager: manager),
@@ -34,7 +37,8 @@ final class RetryTarget: Equatable {
     self.manager = manager
     self.record = record
     self.placement = placement
-    self.settings = ExportSettingsSnapshot(manager: manager)
+    self.settings = recoveredSettings ?? ExportSettingsSnapshot(manager: manager)
+    recovered = recoveredSettings != nil
     token = (manager.exportDestination as? ExportDestinationManager).map(DestinationMenuToken.init)
     ticket =
       placement.kind == .timeline
@@ -57,12 +61,22 @@ final class RetryTarget: Equatable {
     }
   }
 
+  func refreshed(for manager: ExportManager) -> RetryTarget? {
+    guard manager.retryScheduler?.entry(for: issue) == expectedRetry else { return nil }
+    let previous = FailedAttempt(
+      assetID: issue.assetId, placement: placement, variant: variant, record: record)
+    guard let fresh = previous.target(for: manager, destination: issue.destinationId),
+      fresh.placement.relativePath == placement.relativePath, fresh.expectedRetry == expectedRetry
+    else { return nil }
+    return RetryTarget(fresh.issue, manager: manager, recoveredSettings: settings)
+  }
+
   func isCurrent() -> Bool {
     guard let manager, root == manager.exportDestination.selectedFolderURL,
       manager.destinationID(for: store) == issue.destinationId,
       ExportCommands.canStart(manager, store: store),
       manager.retryScheduler?.entry(for: issue) == expectedRetry,
-      settings == ExportSettingsSnapshot(manager: manager),
+      recovered || settings == ExportSettingsSnapshot(manager: manager),
       let current = Self.placement(for: issue, manager: manager), current == placement,
       current.kind == placement.kind,
       current.collectionLocalIdentifier == placement.collectionLocalIdentifier,

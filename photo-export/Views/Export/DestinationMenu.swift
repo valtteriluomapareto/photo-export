@@ -31,7 +31,8 @@ struct DestinationMenu: View {
     let name = volume?.name ?? folderName
     let label = name == folderName ? name : "\(name) · \(folderName)"
     let path = token.root?.path ?? ""
-    let warning = screenshot ? nil : status.warning
+    let issue = manager.recovery.reason
+    let warning = screenshot ? nil : (issue?.message ?? status.warning ?? volume?.spaceWarning)
     let message =
       warning
       ?? (drive.status == .bookmarkSaveFailed
@@ -44,6 +45,11 @@ struct DestinationMenu: View {
       Text(message)
       if drive.canImportNow { Text(space) }
       Divider()
+      if volume?.spaceWarning != nil {
+        Button("Open Drive") {
+          if token == DestinationMenuToken(drive) { drive.openRecoveryDrive(drive.recoveryFolder) }
+        }.disabled(!status.canBrowse)
+      }
       Button("Open Backup Folder") { show(.backup, token: token) }
         .disabled(!status.canBrowse)
       if let placement {
@@ -71,15 +77,34 @@ struct DestinationMenu: View {
         drive.selectFolder()
       }
       .disabled(!status.canChoose)
+      if manager.hasActiveExportWork { Text("Finish or stop the queue to change folders.") }
       ImportBackupButton(action: importAction)
       if let reason = status.importReason, reason != message { Text(reason) }
+      if manager.recovery.eject != nil {
+        Divider()
+        if drive.recoveryFolder?.device?.eligible == true {
+          Button("Eject \(name)") {
+            Task {
+              guard token == DestinationMenuToken(drive) else { return }
+              await manager.ejectDrive()
+            }
+          }.disabled(!manager.canEject)
+          if !manager.canEject { Text("Pause the queue and wait for file operations to finish.") }
+        } else {
+          Text(
+            "Eject requires a removable drive. Internal disks and network shares aren’t eligible.")
+        }
+      }
     } label: {
       HStack(spacing: 5) {
         Image(
           systemName: warning == nil ? "externaldrive.fill" : "externaldrive.badge.exclamationmark"
         )
         .foregroundStyle(warning == nil ? Color.green : .orange)
-        Text(label).lineLimit(1).truncationMode(.middle).frame(maxWidth: 180, alignment: .leading)
+        Text(
+          issue == .full
+            ? "\(name) · Full" : (volume?.spaceWarning == nil ? label : "\(name) · Low space")
+        ).lineLimit(1).truncationMode(.middle).frame(maxWidth: 180, alignment: .leading)
       }
     }
     .help([name, path, message, space].joined(separator: "\n"))

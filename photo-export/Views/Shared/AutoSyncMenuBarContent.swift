@@ -78,7 +78,7 @@ struct AutoSyncMenuBarLabel: View {
     // Match the toolbar pill's `circle.slash` for consistency.
     switch state {
     case .disabled: return "circle.slash"
-    case .idle: return "checkmark.icloud"
+    case .idle: return "clock"
     case .scheduled: return "clock.arrow.2.circlepath"
     case .running: return "arrow.triangle.2.circlepath.icloud"
     case .waiting: return "pause.circle"
@@ -92,7 +92,7 @@ private extension AutoSyncState {
   var menuBarStatusLabel: String {
     switch self {
     case .disabled: return "Auto Export is off"
-    case .idle: return "Auto Export: up to date"
+    case .idle: return "Auto Export idle"
     case .scheduled(let reason, _): return "Auto Export: scheduled (\(reason.userFacingLabel))"
     case .running: return "Auto Export: running\u{2026}"
     case .waiting(let reason): return "Auto Export: waiting (\(reason.userFacingLabel))"

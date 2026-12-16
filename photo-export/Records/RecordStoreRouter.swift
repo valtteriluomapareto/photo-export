@@ -208,18 +208,18 @@ final class RecordStoreRouter {
   /// acknowledgement takes the committed filename, or `nil` when nothing was committed.
   func captureFinalCommit(
     assetId: String, placement: ExportPlacement, variant: ExportVariant,
-    relPath: String, subfolder: String?, acceptsEditedFallback: Bool
+    relPath: String, subfolder: String?, acceptsEditedFallback: Bool, onDurable: (() -> Void)? = nil
   ) throws -> (_ finalFilename: String?) async -> Void {
     switch placement.kind {
     case .timeline:
       let (year, month) = placement.timelineYearMonth ?? (0, 0)
       return try timelineStore.captureFinalCommit(
         assetId: assetId, variant: variant, year: year, month: month, relPath: relPath,
-        subfolder: subfolder, acceptsEditedFallback: acceptsEditedFallback)
+        subfolder: subfolder, acceptsEditedFallback: acceptsEditedFallback, onDurable: onDurable)
     case .favorites, .album, .sharedAlbum:
       return try collectionStore.captureFinalCommit(
         assetId: assetId, variant: variant, placement: placement,
-        subfolder: subfolder, acceptsEditedFallback: acceptsEditedFallback)
+        subfolder: subfolder, acceptsEditedFallback: acceptsEditedFallback, onDurable: onDurable)
     }
   }
 

@@ -1,0 +1,296 @@
+import Foundation
+import Testing
+
+@testable import Photo_Export
+
+@MainActor
+@Suite(.timeLimit(.minutes(2)))
+struct DriveRecoveryTests {
+  typealias Fixture = DestinationFailureStopTests.Fixture
+  let folder = RecoveryFolder(volume: "volume-A", file: 14, bytes: 900_000_000)
+
+  @Test func recoveryActionsDescribeWhatHappensNext() {
+    #expect(DriveRecovery.Reason.full.action == "Check Again")
+    #expect(DriveRecovery.Reason.ready.action == "Resume")
+    #expect(DriveRecovery.Reason.denied.action == "Restore Access…")
+    #expect(DriveRecovery.Reason.busy.action == "Try Ejecting Again")
+    #expect(DriveRecovery.Reason.ejecting.action == nil)
+    #expect(DriveRecovery.Reason.ejected.message.contains("disconnect"))
+    #expect(!DriveRecovery.Reason.busy.message.contains("safe"))
+  }
+
+  @Test func devicePolicyExcludesInternalAndRemoteStorage() {
+    let local = DriveDevice(
+      root: URL(fileURLWithPath: "/"), local: true, internalDisk: false,
+      removable: true, ejectable: true)
+    #expect(!local.eligible)
+    let removable = URL(fileURLWithPath: "/Volumes/Fixture")
+    for remote in [false, true] {
+      for fixed in [false, true] {
+        let volume = DriveDevice(
+          root: removable, local: !remote, internalDisk: fixed,
+          removable: true, ejectable: true)
+        #expect(volume.eligible == (!remote && !fixed))
+      }
+    }
+    #expect(
+      !DriveDevice(
+        root: removable, local: true, internalDisk: false, removable: false,
+        ejectable: false
+      ).eligible)
+  }
+
+  @Test func ejectWaitsForOutstandingReadersAndRejectsLateAccess() async {
+    let access = DriveAccess()
+    #expect(access.enter())
+    #expect(access.close())
+    #expect(!access.enter())
+    #expect(!access.close())
+    let waiter = Task { await access.waitUntilIdle() }
+    #expect(await eventually("eject waits on a scoped reader") { access.isWaiting })
+    access.leave()
+    await waiter.value
+    #expect(!access.enter())
+    access.reopen()
+    #expect(access.enter())
+    access.leave()
+  }
+
+  @Test func failedEjectLeavesAnExplicitDecision() async throws {
+    let f = await Fixture()
+    let volume = DriveDevice(
+      root: f.destination.rootURL, local: true, internalDisk: false,
+      removable: true, ejectable: true)
+    var evidence = folder
+    evidence.device = volume
+    f.destination.recoveryFolder = evidence
+    f.manager.recovery.eject = { _ in throw CocoaError(.fileWriteUnknown) }
+    f.start()
+    let gate = AsyncCheckpoint()
+    f.writer.checkpoint = gate
+    await gate.waitForEnter(count: 1)
+    f.manager.pause()
+    #expect(!f.manager.canEject)
+    await gate.releaseAll()
+    await f.manager.currentTask?.value
+    try #require(f.manager.canEject)
+    await f.manager.ejectDrive()
+    #expect(f.manager.recovery.reason == .busy)
+    #expect(f.manager.hasActiveExportWork && f.manager.isPaused)
+    #expect(f.writer.writeCalls.count == 1)
+    var ejections = 0
+    f.manager.recovery.eject = { _ in ejections += 1 }
+    await f.manager.ejectDrive()
+    #expect(ejections == 1)
+    #expect(f.manager.recovery.reason == .ejected)
+    #expect(f.manager.queueCount == 4)
+    f.manager.resume()
+    #expect(f.writer.writeCalls.count == 1)
+    await f.close()
+  }
+
+  @Test func firstScanLostBeforeAdmissionExplainsHowToRestart() async {
+    let f = await Fixture()
+    let scan = AsyncCheckpoint()
+    f.photos.progressiveCheckpointByScopeKey["timeline:2026-9"] = scan
+    f.destination.recoveryFolder = folder
+    f.start()
+    await scan.waitForEnter(count: 1)
+    f.manager.interruptForDestinationUnavailable()
+    await scan.releaseAll()
+    await f.manager.recovery.settlement?.value
+    #expect(!f.manager.recovery.isHolding)
+    #expect(f.manager.progressState.notice?.message.contains("Scan incomplete") == true)
+    #expect(f.writer.writeCalls.isEmpty)
+    await f.close()
+  }
+
+  @Test func resumedSelectionDoesNotExpandIntoAnEditedPhotoOrUnfinishedScan() async throws {
+    let f = await Fixture()
+    f.destination.recoveryFolder = folder
+    let write = AsyncCheckpoint()
+    let scan = AsyncCheckpoint()
+    f.writer.checkpoint = write
+    f.start()
+    await write.waitForEnter(count: 1)
+    f.photos.progressiveCheckpointByScopeKey["favorites"] = scan
+    f.manager.startExportFavorites()
+    await scan.waitForEnter(count: 1)
+    f.manager.interruptForDestinationUnavailable()
+    await scan.releaseAll()
+    await write.releaseAll()
+    await f.manager.recovery.settlement?.value
+    f.useAssets(hasAdjustments: true)
+    await f.manager.checkRecovery(resume: false)
+    await f.manager.checkRecovery(resume: true)
+    try #require(!f.manager.recovery.isHolding)
+    await f.manager.waitForQueueDrained()
+    #expect(f.manager.progressState.manualSummary?.failureMessage != nil)
+    #expect(f.manager.lastExport.current("A")?.incomplete == true)
+    #expect(f.manager.exportRequests.first?.deferredCount == 5)
+    #expect(f.writer.writeCalls.count == 1)
+    await f.close()
+  }
+
+  @Test func lowSpaceIsAdvisoryAndUnknownIsNotZero() {
+    #expect(DestinationVolume(name: "Disk", bytes: nil).spaceWarning == nil)
+    #expect(DestinationVolume(name: "Disk", bytes: -1).spaceWarning == nil)
+    #expect(DestinationVolume(name: "Disk", bytes: 12_000_000).spaceWarning != nil)
+    #expect(DestinationVolume(name: "Disk", bytes: 1_000_000_000).spaceWarning == nil)
+    #expect(DestinationVolume(name: "Disk", bytes: 0).spaceWarning != nil)
+  }
+
+  @Test(arguments: [false, true])
+  func fullDriveParksFailedJobAndResumesOnlyOriginalWork(collection: Bool) async throws {
+    let f = await Fixture(collection: collection)
+    f.destination.recoveryFolder = folder
+    f.writer.writeError = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))
+    f.start()
+    for task in f.manager.currentPreparationTasks { await task.value }
+    await f.manager.currentTask?.value
+    await f.manager.recovery.settlement?.value
+    #expect(f.manager.recovery.reason == .full)
+    #expect(f.manager.queueCount == 5)
+    #expect(f.manager.exportRequests.first?.remainingCount == 5)
+    #expect(f.manager.progressState.manualSummary == nil)
+    #expect(!ExportCommands.canStart(f.manager, store: .timeline))
+    f.writer.writeError = nil
+    f.manager.resume()
+    f.start()
+    #expect(f.writer.writeCalls.count == 1)
+    f.destination.recoveryFolder = RecoveryFolder(volume: "volume-A", file: 15, bytes: 900_000_000)
+    await f.manager.checkRecovery(resume: false)
+    #expect(f.manager.recovery.reason == .wrongFolder)
+    f.destination.recoveryFolder = folder
+    f.photos.favoritesAssets.append(TestAssetFactory.makeAsset(id: "late"))
+    f.photos.assetsByYearMonth["2026-9"]?.append(TestAssetFactory.makeAsset(id: "late"))
+    await f.manager.checkRecovery(resume: false)
+    #expect(f.manager.recovery.reason == .ready)
+    #expect(f.writer.writeCalls.count == 1)
+    f.destination.recoveryFolder = RecoveryFolder(volume: "other", file: 14, bytes: 900_000_000)
+    await f.manager.checkRecovery(resume: true)
+    #expect(f.manager.recovery.reason == .wrongFolder)
+    #expect(f.writer.writeCalls.count == 1)
+    f.destination.recoveryFolder = folder
+    f.manager.versionSelection = .editedWithOriginals
+    await f.manager.checkRecovery(resume: false)
+    await f.manager.checkRecovery(resume: true)
+    await f.manager.checkRecovery(resume: true)
+    #expect(f.manager.exportRequests.first?.settings.selection == .edited)
+    if !f.manager.recovery.isHolding { await f.manager.waitForQueueDrained() }
+    #expect(f.writer.writeCalls.map(\.assetId) == [f.ids[0]] + f.ids)
+    #expect(f.manager.exportRequests.first?.writtenCount == 5)
+    #expect(f.manager.exportRequests.first?.failedCount == 0)
+    #expect(try await f.reloadVariants(f.ids[0])[.original]?.status == .done)
+    await f.close()
+  }
+
+  @Test(arguments: [false, true])
+  func replacedRootAfterResumeRetainsStagedItemWithoutNewFailure(afterWrite: Bool) async throws {
+    let f = await Fixture()
+    let root = f.destination.rootURL
+    let original = root.appendingPathComponent("Original")
+    try FileManager.default.createDirectory(at: original, withIntermediateDirectories: false)
+    f.destination.selectedFolderURL = original
+    f.destination.verifiesPhysicalFolder = true
+    f.destination.recoveryFolder = RecoveryFolder.inspect(original)
+    f.writer.writeError = CocoaError(.fileWriteOutOfSpace)
+    f.start()
+    for task in f.manager.currentPreparationTasks { await task.value }
+    await f.manager.currentTask?.value
+    await f.manager.recovery.settlement?.value
+    try #require(f.manager.recovery.reason == .full)
+    f.writer.writeError = nil
+    let gate = AsyncCheckpoint()
+    if afterWrite { f.writer.afterWriteCheckpoint = gate } else { f.writer.checkpoint = gate }
+    await f.manager.checkRecovery(resume: false)
+    await f.manager.checkRecovery(resume: true)
+    try #require(!f.manager.recovery.isHolding)
+    await gate.waitForEnter(count: 1)
+    let moved = root.appendingPathComponent("Moved")
+    try FileManager.default.moveItem(at: original, to: moved)
+    try FileManager.default.createDirectory(at: original, withIntermediateDirectories: false)
+    await gate.releaseAll()
+    await f.manager.currentTask?.value
+    await f.manager.recovery.settlement?.value
+    #expect(f.manager.recovery.isHolding)
+    #expect(f.manager.queueCount == 5)
+    #expect(f.manager.exportRequests.first?.failedCount == 0)
+    #expect(f.writer.writeCalls.count == 2)
+    await f.close()
+  }
+
+  @Test func replacementDuringWritingCannotReceiveACommit() async throws {
+    let f = await Fixture()
+    f.destination.recoveryFolder = folder
+    let write = AsyncCheckpoint()
+    f.writer.checkpoint = write
+    f.start()
+    await write.waitForEnter(count: 1)
+    f.destination.recoveryFolder = RecoveryFolder(volume: "other", file: 14, bytes: 42)
+    await write.releaseAll()
+    await f.manager.currentTask?.value
+    await f.manager.recovery.settlement?.value
+    #expect(f.manager.recovery.isHolding)
+    #expect(f.manager.queueCount == 5)
+    #expect(f.writer.writeCalls.count == 1)
+    #expect(try await f.reloadVariants(f.ids[0])[.original]?.status != .done)
+    await f.close()
+  }
+
+  @Test func deniedScopeOffersRestoreWithoutDroppingTheQueue() async {
+    let f = await Fixture()
+    f.destination.recoveryFolder = folder
+    f.destination.scopedAccessAvailable = false
+    f.start()
+    for task in f.manager.currentPreparationTasks { await task.value }
+    await f.manager.currentTask?.value
+    await f.manager.recovery.settlement?.value
+    #expect(f.manager.recovery.reason == .denied)
+    #expect(f.manager.queueCount == 5)
+    #expect(f.writer.writeCalls.isEmpty)
+    await f.close()
+  }
+
+  @Test func samePathReplacementCannotClaimTheQueue() throws {
+    let root = TestScratch.directory("same-name")
+    let backup = root.appendingPathComponent("Backup")
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: root) }
+    try fm.createDirectory(at: backup, withIntermediateDirectories: true)
+    let evidence = RecoveryFolder.inspect(backup)
+    #expect(evidence.matches(RecoveryFolder.inspect(backup)))
+    let moved = root.appendingPathComponent("Previous")
+    try fm.moveItem(at: backup, to: moved)
+    try fm.createDirectory(at: backup, withIntermediateDirectories: false)
+    #expect(!evidence.matches(RecoveryFolder.inspect(backup)))
+    #expect(evidence.matches(RecoveryFolder.inspect(moved)))
+    #expect(!RecoveryFolder(volume: nil, file: nil, bytes: nil).matches(nil))
+  }
+
+  @Test func disconnectDuringSoleWriteHoldsUntilSettlementAndAllowsOfflineStop() async {
+    let f = await Fixture(collection: true)
+    f.photos.favoritesAssets = Array(f.photos.favoritesAssets.prefix(1))
+    f.destination.recoveryFolder = folder
+    let gate = AsyncCheckpoint()
+    f.writer.checkpoint = gate
+    f.start()
+    await gate.waitForEnter(count: 1)
+    f.destination.canExportNow = false
+    f.manager.interruptForDestinationUnavailable()
+    f.manager.interruptForDestinationUnavailable()
+    #expect(f.manager.hasActiveExportWork)
+    #expect(f.manager.queueCount == 1)
+    #expect(f.manager.recovery.reason == .settling)
+    await gate.releaseAll()
+    await f.manager.recovery.settlement?.value
+    #expect(f.manager.recovery.reason == .offline)
+    #expect(ExportCommands.Stop(f.manager)?.remaining(f.manager) == 1)
+    f.manager.stopQueue { f.manager.cancelAndClear(destinationChanged: false) }
+    #expect(!f.manager.hasActiveExportWork)
+    #expect(!f.manager.recovery.isHolding)
+    #expect(f.manager.progressState.notice?.message.contains("1 unfinished") == true)
+    #expect(f.writer.writeCalls.count == 1)
+    await f.close()
+  }
+}

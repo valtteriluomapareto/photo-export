@@ -1,6 +1,6 @@
 import SwiftUI
 
-private struct QueueActions: FocusedValueKey {
+struct QueueActions: FocusedValueKey {
   typealias Value = QueueActions
   let pauseTitle: String
   let pause: (() -> Void)?
@@ -9,7 +9,7 @@ private struct QueueActions: FocusedValueKey {
 }
 
 extension FocusedValues {
-  fileprivate var queueActions: QueueActions? {
+  var queueActions: QueueActions? {
     get { self[QueueActions.self] }
     set { self[QueueActions.self] = newValue }
   }

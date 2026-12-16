@@ -1192,14 +1192,14 @@ final class CollectionExportRecordStore {
   /// must run this only when no export is active. Obsolete configurations, mutations,
   /// replacement reconciliation or cancelled callers cannot apply the snapshot.
   func reconcileAgainstFilesystem(
-    at root: URL, isCurrent: @MainActor () -> Bool = { true }
+    at root: URL, recovery: RecoveryScope? = nil, isCurrent: @MainActor () -> Bool = { true }
   ) async throws -> ReconcileSummary {
     guard isCurrent(), !Task.isCancelled, state == .ready else { return .zero }
     reconciliationRevision &+= 1
     let revision = reconciliationRevision
 
     // Snapshot on main: invalid placement metadata cannot prove a file missing.
-    let probes = try completedVariantProbes(root: root)
+    let probes = try completedVariantProbes(root: root, recovery: recovery)
 
     // Probe off-main: preserve errors until ownership has been checked.
     let probesCopy = probes
@@ -1217,6 +1217,7 @@ final class CollectionExportRecordStore {
           }
           try Task.checkCancellation()
           try await fileChecker.validateRoot(atPath: root.path)
+          try recovery?.verify(root)
           return .success(keys)
         } catch { return .failure(error) }
       }
@@ -1256,15 +1257,22 @@ final class CollectionExportRecordStore {
     let path: String
   }
 
-  private func completedVariantProbes(root: URL) throws -> [CompletedVariantProbe] {
+  private func completedVariantProbes(root: URL, recovery: RecoveryScope? = nil) throws
+    -> [CompletedVariantProbe]
+  {
     var probes: [CompletedVariantProbe] = []
     for (placementId, byAsset) in recordBodies {
+      if let recovery, recovery.placements[placementId] == nil { continue }
       guard let placement = placements[placementId] else {
         throw ReconciliationVerificationError(
           path: root.path, detail: "History is missing a placement")
       }
       for (assetId, body) in byAsset {
         for (variantKey, vr) in body.variants where vr.status == .done {
+          if let recovery, recovery.placements[placementId]?[assetId]?.contains(variantKey) != true
+          {
+            continue
+          }
           // per-variant subfolder. A standalone-video asset's variants
           // may live in `<placement>/videos/`, while image-asset variants live at
           // the bare placement path. Probe each variant against its own stored
@@ -1532,7 +1540,7 @@ final class CollectionExportRecordStore {
   /// when nothing was committed.
   func captureFinalCommit(
     assetId: String, variant: ExportVariant, placement: ExportPlacement,
-    subfolder: String?, acceptsEditedFallback: Bool
+    subfolder: String?, acceptsEditedFallback: Bool, onDurable: (() -> Void)? = nil
   ) throws -> (_ finalFilename: String?) async -> Void {
     guard state == .ready, let destinationId = configuredDestinationId, let file = jsonl else {
       throw RecordPersistenceUnavailable()
@@ -1597,6 +1605,7 @@ final class CollectionExportRecordStore {
       guard landing != .held else { return }
       do {
         try await context.file.flush()
+        onDurable?()
       } catch {
         retainFinalCommitFailure(error, context: context)
       }

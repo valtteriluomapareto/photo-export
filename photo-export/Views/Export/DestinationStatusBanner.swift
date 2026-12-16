@@ -13,7 +13,7 @@ struct DestinationStatusBanner: View {
     let message = screenshot ? nil : status.warning
     let offersFolder =
       status.canChoose && !status.checking && destination.status.offersFolderSelection
-    if let message {
+    if let message, !manager.recovery.isHolding {
       HStack(spacing: 8) {
         Image(systemName: status.checking ? "hourglass" : "externaldrive.badge.exclamationmark")
           .foregroundStyle(.orange)

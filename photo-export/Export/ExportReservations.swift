@@ -51,6 +51,19 @@ final class ExportReservations {
     changed(Set(observers.keys))
   }
 
+  func remount(from previous: URL, to root: URL) {
+    // All scans ended at interruption. Restore active claims from the pending
+    // jobs, and carry the earlier failed shared owners across mount-point drift.
+    active.removeAll()
+    failed = Dictionary(
+      uniqueKeysWithValues: failed.map { key, variants in
+        let next = Key(
+          destination: key.destination, root: key.root == previous ? root : key.root,
+          placement: key.placement, asset: key.asset, profile: key.profile)
+        return (next, variants)
+      })
+  }
+
   func finishScanning() { settled.removeAll() }
 
   func reserved(_ key: Key, at submission: Int = .max) -> Set<ExportVariant> {

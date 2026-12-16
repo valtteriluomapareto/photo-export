@@ -36,6 +36,12 @@ struct DestinationVolume: Sendable {
   let name: String?
   let bytes: Int64?
 
+  // A small fixed reserve is a warning only. Rendered asset sizes are unknown.
+  var spaceWarning: String? {
+    guard let bytes, (0..<100_000_000).contains(bytes) else { return nil }
+    return "Space is low. This export may stop if the drive fills."
+  }
+
   var space: String {
     guard let bytes, bytes >= 0 else { return "Available space unknown" }
     if bytes == 0 { return "0 bytes available" }
@@ -75,7 +81,8 @@ struct DestinationMenuStatus {
     let matching = timeline.isConfigured(for: id) && albums.isConfigured(for: id)
     let loading = timeline.state == .loading || albums.state == .loading
     canBrowse = drive.canRevealFiles && !manager.isImporting && !hold
-    canChoose = !manager.isImporting && !manager.previousBackupMissing
+    canChoose =
+      !manager.isImporting && !manager.previousBackupMissing && !manager.hasActiveExportWork
     checking = drive.isValidating || manager.isImporting || (drive.canImportNow && loading)
     if drive.isValidating || !drive.canImportNow {
       warning = drive.destinationWarning

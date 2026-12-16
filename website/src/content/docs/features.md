@@ -238,10 +238,20 @@ Photo Export saves the latest result for each destination on this Mac. You can r
 
 - Every exported asset is tracked by its Photos library identifier
 - Per-destination tracking — switching destinations reconfigures automatically
-- Resume-safe: interrupted exports pick up where they left off without re-copying
+- Starting another export checks the saved history for the selected destination.
 - Tracking snapshots are replaced atomically, preserving previous export history if the replacement is interrupted
 - Export preparation uses progressive Photos enumeration and yields between planning slices of at most 200 assets. Each scope commits after its scan succeeds. This bounds planning work per turn; buffers and staged jobs can still grow with the scope. Large-library responsiveness still needs real Photos validation.
 - Sidebar badges update as exports complete
+
+### When a drive fills up or disconnects
+
+A **Low space** warning is an estimate. You can still export. If the drive fills up, free space on the destination. If it disconnects, reconnect the original drive or share. For a read-only drive, restore write access. For a permission problem, choose **Restore Access…** and select the original folder.
+
+Keep Photo Export open. During a manual export, the bottom bar shows how many items remain. Use **Check Again** or **Locate Folder…** if the drive returned under a different path. Photo Export checks the original folder, write access and export history. Reconnecting alone won’t start writing. Auto Export waits while you decide.
+
+Choose **Resume** to check for missing files and continue with the same queued items and settings. New photos aren’t added to that queue. If the scan was interrupted, select the unscanned items again after this queue ends.
+
+If the folder can’t be verified, including on some network shares, choose **Stop Queue…** and start a new export after choosing the correct folder. You can stop while offline. Stopping or quitting clears the pending queue. Files already saved and their recorded history stay in place. Wait for writes to finish and eject a removable drive in Finder before disconnecting it.
 
 ## Queue controls
 

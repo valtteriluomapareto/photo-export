@@ -75,6 +75,65 @@ struct TargetedRetryTests {
     #expect(h.writer.writeCalls.count == 1)
   }
 
+  @Test(arguments: [false, true])
+  func retryOriginalRetainsEditedCompanionNaming(interrupt: Bool) async throws {
+    let h = await ExportManagerHarness(label: "RetryOriginal", destinationId: "A")
+    defer { close(h) }
+    h.manager.versionSelection = .editedWithOriginals
+    h.photoLib.favoritesAssets = [TestAssetFactory.makeAsset(id: "live", hasAdjustments: true)]
+    h.photoLib.resourcesByAssetId["live"] = [
+      .init(type: .photo, originalFilename: "IMG.JPG"),
+      .init(type: .fullSizePhoto, originalFilename: "IMG.JPG"),
+    ]
+    let place = ExportPlacement.favorites()
+    h.collectionStore.upsertPlacement(place)
+    h.collectionStore.markVariantExported(
+      assetId: "live", placement: place, variant: .edited, filename: "IMG.JPG", exportedAt: Date())
+    h.collectionStore.markVariantFailed(
+      assetId: "live", placement: place, variant: .original, error: "Network", at: Date())
+    h.dest.recoveryFolder = RecoveryFolder(volume: "test", file: 42, bytes: nil)
+    if interrupt { h.writer.writeError = CocoaError(.fileWriteOutOfSpace) }
+    let selected = try target(h)
+    try #require(h.manager.retryFailures([selected]))
+    if interrupt {
+      for task in h.manager.currentPreparationTasks { await task.value }
+      await h.manager.currentTask?.value
+      await h.manager.recovery.settlement?.value
+      try #require(h.manager.recovery.reason == .full)
+      h.writer.writeError = nil
+      await h.manager.checkRecovery(resume: false)
+      await h.manager.checkRecovery(resume: true)
+      try #require(!h.manager.recovery.isHolding)
+    }
+    await h.manager.waitForQueueDrained()
+    #expect(saved(h)[.edited]?.filename == "IMG.JPG")
+    #expect(saved(h)[.original]?.filename?.lowercased() == "img_orig.jpg")
+    #expect(h.writer.writeCalls.allSatisfy { $0.resource.type == .photo })
+  }
+
+  @Test func interruptedRetrySurvivesHistoryReloadWithoutWidening() async throws {
+    let h = await fixture()
+    defer { close(h) }
+    h.dest.recoveryFolder = RecoveryFolder(volume: "test", file: 42, bytes: nil)
+    h.writer.writeError = CocoaError(.fileWriteOutOfSpace)
+    let selected = try target(h)
+    try #require(h.manager.retryFailures([selected]))
+    for task in h.manager.currentPreparationTasks { await task.value }
+    await h.manager.currentTask?.value
+    await h.manager.recovery.settlement?.value
+    try #require(h.manager.recovery.reason == .full)
+    await h.collectionStore.configureAndWait(for: nil)
+    await h.collectionStore.configureAndWait(for: "A")
+    h.writer.writeError = nil
+    await h.manager.checkRecovery(resume: false)
+    await h.manager.checkRecovery(resume: true)
+    try #require(!h.manager.recovery.isHolding)
+    await h.manager.waitForQueueDrained()
+    #expect(saved(h)[.original]?.filename == "IMG_1234.JPG")
+    #expect(saved(h)[.originalPairedVideo]?.filename?.lowercased() == "img_1234.mov")
+    #expect(h.writer.writeCalls.map(\.resource.type) == [.pairedVideo, .pairedVideo])
+  }
+
   @Test func stopDuringStagingKeepsOriginalFailedAttempt() async throws {
     let h = await fixture()
     defer { close(h) }

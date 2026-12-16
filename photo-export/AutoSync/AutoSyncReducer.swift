@@ -127,8 +127,8 @@ enum AutoSyncReducer {
     var cancelsResumeHookSchedule = false
 
     switch event {
-    case .manualQueueStopped:
-      guard state.enabled, let id = state.destination.id else { return (state, []) }
+    case .manualQueueStopped(let destination):
+      guard state.enabled, let id = destination ?? state.destination.id else { return (state, []) }
       newState.manualStops[id] = now
       newState.pendingTriggerReason = nil
       newState.resumeHookSchedule = nil

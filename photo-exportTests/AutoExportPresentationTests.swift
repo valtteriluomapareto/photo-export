@@ -21,6 +21,7 @@ struct AutoExportPresentationTests {
     #expect(AutoExportPresentation.statusHeadline(.running(reason: .appLaunch)) == "Exporting…")
     #expect(
       AutoExportPresentation.statusDetail(.running(reason: .appLaunch), now: now) == "app launch")
+    #expect(AutoExportPresentation.statusHeadline(.idle) == "Auto Export idle")
     #expect(AutoExportPresentation.statusDetail(.idle, now: now) == nil)
   }
 

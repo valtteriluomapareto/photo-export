@@ -40,7 +40,7 @@ struct AutoSyncStatusPill: View {
   private var iconName: String {
     switch state {
     case .disabled: return "circle.slash"
-    case .idle: return "checkmark.circle.fill"
+    case .idle: return "clock"
     case .scheduled: return "clock.fill"
     case .running: return "arrow.triangle.2.circlepath"
     case .waiting: return "pause.circle.fill"
@@ -53,7 +53,7 @@ struct AutoSyncStatusPill: View {
     case .blocked: return .orange
     case .running, .scheduled: return .blue
     case .waiting: return .secondary
-    case .idle: return .green
+    case .idle: return .secondary
     case .disabled: return .secondary
     }
   }
@@ -61,7 +61,7 @@ struct AutoSyncStatusPill: View {
   private var label: String {
     switch state {
     case .disabled: return "Auto Export off"
-    case .idle: return "Up to date"
+    case .idle: return AutoExportPresentation.statusHeadline(state)
     case .scheduled: return "Scheduled"
     case .running: return "Exporting"
     case .waiting: return "Waiting"
@@ -76,7 +76,7 @@ struct AutoSyncStatusPill: View {
   private var helpText: String {
     switch state {
     case .disabled: return "Auto Export is off. Click to open settings."
-    case .idle: return "Auto Export is up to date. Click to open settings."
+    case .idle: return "Auto Export is idle. Click to open settings."
     case .scheduled(let reason, let fireAt):
       let secs = max(0, Int(fireAt.timeIntervalSinceNow.rounded()))
       return "Run scheduled (\(reason.userFacingLabel)) — fires in \(secs)s"

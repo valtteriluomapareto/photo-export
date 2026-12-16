@@ -13,6 +13,7 @@ final class ExportProgressState {
     var destination: URL?
     var automatic = false
     var preparing = false
+    var held = false
     var paused = false
     var writing = false
   }
@@ -29,6 +30,7 @@ final class ExportProgressState {
     var notice: Notice?
     var remaining: Int { max(0, totalJobsEnqueued - totalJobsCompleted) }
     var phase: Phase {
+      if queue.held { return .paused }
       if queue.paused && queue.writing { return .pausing }
       if queue.paused && (remaining > 0 || queue.preparing) { return .paused }
       if queue.writing || remaining > 0 { return .exporting }

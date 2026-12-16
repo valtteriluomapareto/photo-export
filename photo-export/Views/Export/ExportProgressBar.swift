@@ -38,32 +38,40 @@ struct ExportProgressBar: View {
       let _ = counter?.record("export-progress-body")
     #endif
     VStack(spacing: 0) {
-      switch ExportProgressPresentation.content(for: progressState.presentation) {
-      case .hidden:
-        EmptyView()
-      case .summary(let summary):
-        terminalSummary(summary)
-      case .active:
-        VStack(alignment: .leading, spacing: 0) {
-          if let warning = progressState.presentation.queueWarningMessage {
-            queueWarningBanner(message: warning)
+      if let reason = manager.recovery.reason {
+        DriveRecoveryRow(
+          reason: reason, snapshot: progressState.presentation, detailsID: $detailsID)
+      } else {
+        switch ExportProgressPresentation.content(for: progressState.presentation) {
+        case .hidden:
+          EmptyView()
+        case .summary(let summary):
+          terminalSummary(summary)
+        case .active:
+          VStack(alignment: .leading, spacing: 0) {
+            if let warning = progressState.presentation.queueWarningMessage {
+              queueWarningBanner(message: warning)
+            }
+            QueueProgressRow(detailsID: $detailsID, snapshot: progressState.presentation)
           }
-          QueueProgressRow(detailsID: $detailsID, snapshot: progressState.presentation)
-        }
-      case .notice(let notice):
-        HStack {
-          Label(notice.message, systemImage: "stop.circle")
-          Spacer()
-          detailsButton
-          dismissButton {
-            if progressState.notice?.id == notice.id { progressState.notice = nil }
+        case .notice(let notice):
+          HStack {
+            Label(notice.message, systemImage: "stop.circle")
+            Spacer()
+            detailsButton
+            dismissButton {
+              if progressState.notice?.id == notice.id { progressState.notice = nil }
+            }
           }
+          .padding(12)
+          .background(.bar)
+        case .empty(let message):
+          emptyRunBanner(message: message)
         }
-        .padding(12)
-        .background(.bar)
-      case .empty(let message):
-        emptyRunBanner(message: message)
       }
+    }
+    .onChange(of: manager.recovery.reason) { _, reason in
+      if let reason, let message = manager.recovery.announcement(for: reason) { announce(message) }
     }
     .transaction { $0.animation = nil }
     .popover(

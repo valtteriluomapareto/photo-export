@@ -120,6 +120,58 @@ final class ExportQueueCoordinator: ObservableObject {
 
   private var jobStorage: [ExportManager.ExportJob] = []
   private var jobHead = 0
+  private var dispatched: ExportManager.ExportJob?
+  private var dispatchedSettled = false
+
+  func markDispatchedSettled() { dispatchedSettled = true }
+
+  func completeParkedHead() {
+    guard isPaused, let job = pendingJobs.first else { return }
+    jobHead += 1
+    if jobHead == jobStorage.count { removePendingJobs() }
+    let id = job.placement.id
+    queuedCountsByPlacementId[id, default: 1] -= 1
+    if queuedCountsByPlacementId[id] == 0 { queuedCountsByPlacementId[id] = nil }
+    assetActivity.dispatch(job)
+    assetActivity.finish(job)
+    totalJobsCompleted += 1
+    updateQueueCount()
+    refreshMonthState(id)
+  }
+
+  /// The current job was removed from pending storage before any writer ran.
+  /// Put it back without admitting it twice or publishing a transient idle queue.
+  func park() {
+    bumpGeneration()
+    currentTask?.cancel()
+    currentTask = nil
+    if let job = dispatched, dispatchedSettled {
+      dispatched = nil
+      assetActivity.finish(job)
+      totalJobsCompleted += 1
+    } else if let job = dispatched {
+      dispatched = nil
+      jobStorage = [job] + pendingJobs
+      jobHead = 0
+      queuedCountsByPlacementId[job.placement.id, default: 0] += 1
+      assetActivity.finish(job)
+      assetActivity.enqueue([job])
+      refreshMonthState(job.placement.id)
+    }
+    isPaused = true
+    isProcessing = false
+    isRunning = false
+    setActivePlacement(nil)
+    updateQueueCount()
+  }
+
+  func restore(_ jobs: [ExportManager.ExportJob]) {
+    precondition(isPaused && !isProcessing && jobs.count == pendingJobs.count)
+    jobStorage = jobs
+    jobHead = 0
+    assetActivity.clear()
+    assetActivity.enqueue(jobs)
+  }
   var pendingJobs: ArraySlice<ExportManager.ExportJob> { jobStorage[jobHead...] }
 
   /// A month observes only its own queued and active state, published atomically.
@@ -276,6 +328,7 @@ final class ExportQueueCoordinator: ObservableObject {
     let previous = placementRevision
     currentTask?.cancel()
     currentTask = nil
+    dispatched = nil
     removePendingJobs()
     if !queuedCountsByPlacementId.isEmpty { placementRevision &+= 1 }
     queuedCountsByPlacementId.removeAll()
@@ -356,6 +409,8 @@ final class ExportQueueCoordinator: ObservableObject {
     }
     let currentGen = generation
     let job = jobStorage[jobHead]
+    dispatched = job
+    dispatchedSettled = false
     jobHead += 1
     if jobHead == jobStorage.count { removePendingJobs() }
     placementRevision &+= 1
@@ -379,6 +434,7 @@ final class ExportQueueCoordinator: ObservableObject {
         guard let self, self.isCurrent(currentGen) else { return }
         host?.beginProgressUpdates()
         defer { host?.endProgressUpdates() }
+        self.dispatched = nil
         host?.clearCurrentJobIdentifiers(keepingPlacement: true)
         self.assetActivity.finish(job)
         guard self.isCurrent(currentGen) else { return }
