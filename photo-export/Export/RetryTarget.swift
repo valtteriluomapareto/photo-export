@@ -73,6 +73,12 @@ final class RetryTarget: Equatable {
 
   /// Explain only exclusions known before looking up the current Photos asset.
   var unavailableReason: String? {
+    Self.unavailableReason(for: variant, at: placement, settings: settings)
+  }
+
+  static func unavailableReason(
+    for variant: ExportVariant, at placement: ExportPlacement, settings: ExportSettingsSnapshot
+  ) -> String? {
     if placement.kind.variantPolicy == .singleResource && variant != .original {
       return "Shared Albums provide only one copy. This version can’t be retried."
     }
