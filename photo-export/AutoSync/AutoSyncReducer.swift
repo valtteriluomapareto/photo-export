@@ -860,14 +860,7 @@ enum AutoSyncReducer {
     var candidates: [(RetryPosition, RetryEntry)] = []
     for (rawScope, assets) in retry.entriesByPlacement {
       guard let scope = AutoSyncRetryScopeKey(rawValue: rawScope) else { continue }
-      let libraryScope: AutoExportLibraryScope
-      switch scope {
-      case .timeline: libraryScope = .timeline
-      case .favorites: libraryScope = .favorites
-      case .album: libraryScope = .albums
-      case .sharedAlbum: libraryScope = .sharedAlbums
-      }
-      guard state.scopeSelection.includes(libraryScope) else { continue }
+      guard state.scopeSelection.includes(scope.libraryScope) else { continue }
       for (assetId, variants) in assets {
         for (rawVariant, entry) in variants {
           guard let variant = ExportVariant(rawValue: rawVariant),

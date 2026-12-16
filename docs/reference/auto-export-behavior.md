@@ -219,7 +219,10 @@ for that destination in `AutoSync.manualStops` before queue teardown. Dirty work
 retry history survive. While held, launch, history replay, remounts, debounce and retry
 callbacks cannot start a run. Timer identities reject late callbacks. A relevant Photos
 change observed after the stop releases older holds, even before bookmark validation
-finishes. Explicit Export Now releases the current destination's hold. Turning
+finishes. A catch-up started before Stop can include an insert before a later
+observer fetch runs. If that follow-up is empty, the first event retains its
+original timestamp and the work stays pending. Treating an empty event or fetch
+completion as new work could undo a deliberate Stop. Explicit Export Now releases the current destination's hold. Turning
 Auto Export off clears holds. Stopping an automatic queue explicitly turns it off.
 
 These are status/reporting instructions, not a promise of closed-app execution.

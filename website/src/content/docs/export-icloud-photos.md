@@ -124,6 +124,8 @@ If an import fails, including a failure saving history partway through, the shee
 
 ## If an export gets stuck
 
+If you stopped a manual export and want Auto Export to continue immediately, choose **Export Now** in Auto Export settings.
+
 If the progress fraction stops climbing or you suspect specific photos are failing, use **Help → Save Diagnostic Report…**. The app writes a plain-text file listing every photo whose export is in `failed` or `in-progress` state, along with the underlying error message (e.g. iCloud download failure, disk full). If a previous Auto Export run was interrupted by the operating system (rare, but possible on very large libraries), the report also names which scope was in flight at the time of the interruption. Attach the file to a [GitHub issue](https://github.com/valtteriluomapareto/photo-export/issues) so the actual failure cause is visible — it is otherwise only in the macOS unified log under the `com.valtteriluoma.photo-export` subsystem.
 
 When Photos can't provide the edited version of an asset (`Edited resource unavailable` in the report), the app **falls back to writing the original instead**, with a `_orig` suffix on the filename — for example `IMG_4019_orig.MOV`. Once the original has been written, the asset is considered exported and won't be retried on future runs — the original is your backup. The diagnostic report flags these assets so you can see which ones used the original instead of the edit.

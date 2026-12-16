@@ -312,6 +312,16 @@ final class AutoSyncManager: ObservableObject {
     dispatch(.runNowRequested)
   }
 
+  enum RetryAvailability { case off, excluded, held, selected }
+
+  func retryAvailability(for scope: AutoSyncRetryScopeKey?) -> RetryAvailability {
+    guard isEnabled else { return .off }
+    guard let scope, reducerState.scopeSelection.includes(scope.libraryScope) else {
+      return .excluded
+    }
+    return reducerState.heldAfterManualStop ? .held : .selected
+  }
+
   func entry(for issue: ExportIssue) -> RetryEntry? {
     guard currentRetryDestinationId == issue.destinationId, let scope = issue.scopeKey,
       let variant = issue.variant
@@ -398,6 +408,13 @@ final class AutoSyncManager: ObservableObject {
     let (next, effects) = AutoSyncReducer.reduce(event, in: reducerState, now: now)
     if reducerState.manualStops != next.manualStops {
       environment.userDefaults.set(next.manualStops, forKey: Self.manualStopsKey)
+    }
+    // Export Issues also observes eligibility changes while Auto Export stays idle.
+    if state == next.current
+      && (reducerState.heldAfterManualStop != next.heldAfterManualStop
+        || reducerState.scopeSelection != next.scopeSelection)
+    {
+      objectWillChange.send()
     }
     reducerState = next
     // Equatable guard: skip the `@Published` assignment when the value is

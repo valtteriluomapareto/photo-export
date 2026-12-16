@@ -326,14 +326,14 @@ struct ExportIssuePresentationTests {
       let content = Group {
         if rowOnly {
           ExportIssueRow(
-            autoSyncManager: autoSync, exportDestinationManager: destination,
+            availability: .selected, exportDestinationManager: destination,
             entry: ExportIssuesProjection.snapshot(
               destinationId: destinationId, timeline: timeline, collections: collections,
               retryState: autoSync.currentRetryState,
               retryDestinationId: autoSync.currentRetryDestinationId
             ).rows[0]
               .enriched(with: .init(creationDate: created, originalFilename: nil)),
-            canRetry: true, autoExportEnabled: true)
+            canRetry: true)
         } else {
           ExportIssuesView()
         }
@@ -463,15 +463,26 @@ struct ExportIssuePresentationTests {
   @Test func retryFooterSaysWhatHappensNext() {
     let now = failedAt.addingTimeInterval(120)
     func suffix(_ issue: ExportIssue, enabled: Bool = true) -> String {
-      let footer = issue.timeFooter(autoExportEnabled: enabled, now: now)
+      let footer = issue.timeFooter(availability: enabled ? .selected : .off, now: now)
       guard let range = footer.range(of: " · ") else { return "" }
       return String(footer[range.lowerBound...])
     }
-    #expect(suffix(issue(.destinationUnavailable)) == " · retries on the next Auto Export run")
+    #expect(suffix(issue(.destinationUnavailable)) == " · eligible when the destination returns")
     #expect(suffix(issue(.destinationUnavailable), enabled: false) == " · Auto Export is off")
     #expect(suffix(issue(.destinationPermission)) == " · needs action")
     #expect(
       suffix(issue(.unknown, deadline: now.addingTimeInterval(-1))) == " · eligible to retry now")
+    let delayed = issue(.iCloudTransient, deadline: now.addingTimeInterval(60))
+    #expect(!suffix(delayed).contains("auto-retry"))
+    #expect(suffix(delayed).contains("eligible"))
+    for entry in [delayed, issue(.destinationUnavailable)] {
+      #expect(
+        entry.timeFooter(availability: .held, now: now).hasSuffix(
+          "Waiting for a Photos change or Export Now"))
+      #expect(
+        entry.timeFooter(availability: .excluded, now: now).hasSuffix(
+          "Outside your Auto Export selection"))
+    }
     #expect(suffix(issue(nil)) == "")
     #expect(suffix(issue(.destinationUnavailable, reason: .pairedVideoUnavailable)) == "")
   }
