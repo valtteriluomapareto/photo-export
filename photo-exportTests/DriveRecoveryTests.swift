@@ -369,6 +369,105 @@ struct DriveRecoveryTests {
     await f.close()
   }
 
+  private func livePhotoFixture() async -> Fixture {
+    let f = await Fixture(collection: true)
+    f.destination.recoveryFolder = folder
+    f.manager.livePhotosPairedExport = true
+    let id = f.ids[0]
+    f.photos.assetsByYearMonth = [:]
+    f.photos.favoritesAssets = [
+      TestAssetFactory.makeAsset(id: id, hasAdjustments: true, isLivePhoto: true)
+    ]
+    f.photos.resourcesByAssetId[id] = [
+      .init(type: .photo, originalFilename: "IMG.JPG"),
+      .init(type: .pairedVideo, originalFilename: "IMG.MOV"),
+      .init(type: .fullSizePhoto, originalFilename: "IMG.JPG"),
+      .init(type: .fullSizePairedVideo, originalFilename: "IMG.MOV"),
+    ]
+    return f
+  }
+
+  @Test func resumedOriginalMotionKeepsItsSuffixSeparateFromEditedPair() async throws {
+    let f = await livePhotoFixture()
+    f.manager.versionSelection = .editedWithOriginals
+    let id = f.ids[0]
+    let writer = f.writer
+    writer.writeHook = { [weak writer] _ in
+      if writer?.writeCalls.count == 2 { throw CocoaError(.fileWriteOutOfSpace) }
+    }
+    f.start()
+    for task in f.manager.currentPreparationTasks { await task.value }
+    await f.manager.currentTask?.value
+    await f.manager.recovery.settlement?.value
+    try #require(f.manager.recovery.reason == .full)
+    writer.writeHook = nil
+    await f.manager.checkRecovery(resume: false)
+    await f.manager.checkRecovery(resume: true)
+    await f.manager.currentTask?.value
+    let files = f.variants(id)
+    #expect(files[.original]?.filename == "IMG_orig.JPG")
+    #expect(files[.originalPairedVideo]?.filename == "IMG_orig.MOV")
+    #expect(files[.edited]?.filename == "IMG.JPG")
+    #expect(files[.editedPairedVideo]?.filename == "IMG.MOV")
+    #expect(f.manager.lastExport.current("A")?.written == 1)
+    await f.close()
+  }
+
+  enum Occupant: CaseIterable { case free, beforeResume, beforeMove }
+
+  @Test(arguments: Occupant.allCases, [false, true])
+  func resumePreservesLiveCompanionName(occupant: Occupant, motionFirst: Bool) async throws {
+    let f = await livePhotoFixture()
+    let id = f.ids[0]
+    let dir = f.destination.rootURL.appendingPathComponent(f.placement.relativePath)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let prior = Data("saved".utf8)
+    let saved = dir.appendingPathComponent(motionFirst ? "IMG (2).MOV" : "IMG.JPG")
+    let target = dir.appendingPathComponent(motionFirst ? "IMG (2).JPG" : "IMG.MOV")
+    if motionFirst {
+      try prior.write(to: saved)
+      f.collections.upsertPlacement(f.placement)
+      f.collections.markVariantExported(
+        assetId: id, placement: f.placement, variant: .editedPairedVideo,
+        filename: saved.lastPathComponent, exportedAt: Date())
+    }
+    let writer = f.writer
+    writer.writeHook = { [weak writer] _ in
+      if writer?.writeCalls.count == (motionFirst ? 1 : 2) {
+        throw CocoaError(.fileWriteOutOfSpace)
+      }
+    }
+    f.start()
+    for task in f.manager.currentPreparationTasks { await task.value }
+    await f.manager.currentTask?.value
+    await f.manager.recovery.settlement?.value
+    try #require(f.manager.recovery.reason == .full)
+    writer.writeHook = nil
+    let before = try Data(contentsOf: saved)
+    let unrelated = Data("other".utf8)
+    if occupant == .beforeResume { try unrelated.write(to: target, options: .withoutOverwriting) }
+    if occupant == .beforeMove {
+      f.files.beforeMoveHook = { _, _ in
+        try unrelated.write(to: target, options: .withoutOverwriting)
+      }
+    }
+    await f.manager.checkRecovery(resume: false)
+    await f.manager.checkRecovery(resume: true)
+    await f.manager.currentTask?.value
+    let record = f.variants(id)[motionFirst ? .edited : .editedPairedVideo]
+    #expect(try Data(contentsOf: saved) == before)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).count == 2)
+    if occupant == .free {
+      #expect(record?.status == .done)
+      #expect(record?.filename == target.lastPathComponent)
+    } else {
+      #expect(try Data(contentsOf: target) == unrelated)
+      #expect(record?.status == .failed)
+      #expect(f.manager.lastExport.current("A")?.failed == 1)
+    }
+    await f.close()
+  }
+
   @Test func replacementDuringWritingCannotReceiveACommit() async throws {
     let f = await Fixture()
     f.destination.recoveryFolder = folder

@@ -243,16 +243,25 @@ final class VariantExporter {
       return nil
     }
 
+    // Each pair owns its exact saved stem. A saved original may already end in _orig.
+    let pinned =
+      job.recovered || job.retry != nil
+      ? try RetryTarget.savedStem(
+        for: variant,
+        in: recordStoreRouter.variants(
+          forAssetId: descriptor.id, placement: job.placement)) : nil
+    let effectiveStem = pinned ?? groupStem
     let interruptedFilename = try await verifiedInterruptedFilename(
       variant: variant, descriptor: descriptor, producer: producer, destDir: destDir,
-      relPath: relPath, job: job, groupStem: groupStem, subfolder: subfolder, generation: gen,
+      relPath: relPath, job: job, groupStem: effectiveStem, subfolder: subfolder, generation: gen,
       destinationIO: destinationIO)
     try checkOwnership(context, placement: job.placement)
 
     let prepared = try await prepareVariant(
       variant: variant, descriptor: descriptor, originalFilename: originalFilename,
-      resources: resources, destDir: destDir, groupStem: groupStem,
-      pairOriginalWithSuffix: pairOriginalWithSuffix, interruptedFilename: interruptedFilename,
+      resources: resources, destDir: destDir, groupStem: effectiveStem, pinned: pinned,
+      pairOriginalWithSuffix: pinned == nil && pairOriginalWithSuffix,
+      interruptedFilename: interruptedFilename,
       job: job, subfolder: subfolder, context: context)
     try checkOwnership(context, placement: job.placement)
     let slot = prepared.slot
@@ -267,7 +276,7 @@ final class VariantExporter {
       case .committed:
         effects?.adopted = true
         measurement?.committed()
-        return slot.chosenStem(forFilename: finalURL.lastPathComponent)
+        return pinned == nil ? slot.chosenStem(forFilename: finalURL.lastPathComponent) : groupStem
       case .collision(let error):
         throw error
       }
@@ -497,7 +506,7 @@ final class VariantExporter {
       logger.info(
         "Exported \(committedName, privacy: .public) variant: \(variant.rawValue, privacy: .public) -> \(destDir.path, privacy: .public) asset: \(descriptor.id, privacy: .public)"
       )
-      return slot.chosenStem(forFilename: committedName)
+      return pinned == nil ? slot.chosenStem(forFilename: committedName) : groupStem
     }
     let result: Result<String?, Error>
     do {
@@ -566,15 +575,14 @@ final class VariantExporter {
   private func prepareVariant(
     variant: ExportVariant, descriptor: AssetDescriptor, originalFilename: String,
     resources: [ResourceDescriptor], destDir: URL, groupStem: String?,
-    pairOriginalWithSuffix: Bool, interruptedFilename: String?, job: ExportManager.ExportJob,
+    pinned: String?, pairOriginalWithSuffix: Bool, interruptedFilename: String?,
+    job: ExportManager.ExportJob,
     subfolder: String?, context: ExportDestinationContext
   ) async throws -> PreparedVariant {
     let claims = recordStoreRouter.filenameClaimSnapshot(
       placement: job.placement, subfolder: subfolder, exceptVariant: variant, of: descriptor.id)
     let resolver = destinationResolver
     let files = fileSystem
-    let pinned = try job.retry?.savedStem(
-      in: recordStoreRouter.variants(forAssetId: descriptor.id, placement: job.placement))
     return try await context.io.run {
       var slot = try resolver.resolveSlot(
         variant: variant, descriptor: descriptor, originalFilename: originalFilename,

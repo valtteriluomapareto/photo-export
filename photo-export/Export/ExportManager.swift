@@ -2446,16 +2446,13 @@ final class ExportManager {
       // `.originalPairedVideo` (if present) at `<stem>_orig.mov`; otherwise both land at the
       // bare stem. The image-side `.edited` flag is sufficient: a Live Photo whose still side
       // is edited always has its motion side considered edited too.
-      let pinnedStem = try job.retry?.savedStem(in: existingVariants)
-      let pairOriginalWithSuffix = pinnedStem == nil && required.contains(.edited)
+      let pairOriginalWithSuffix = required.contains(.edited)
       // A stem chosen for the whole group skips names another asset's records hold, so no
       // member is later written at a name another record claims, or pushed alone onto
       // another stem.
 
-      var groupStem =
-        pinnedStem
-        ?? ExportDestinationResolver.inheritedGroupStem(
-          from: existingRecord, descriptor: descriptor, resources: resources)
+      var groupStem = ExportDestinationResolver.inheritedGroupStem(
+        from: existingRecord, descriptor: descriptor, resources: resources)
 
       // Pre-allocate a paired stem when we will write multiple files at the same stem in
       // this run with no inherited stem to anchor them. This guarantees every member of
