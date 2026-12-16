@@ -134,17 +134,18 @@ extension ExportManager {
       recovery.show(.full)
       return
     }
-    await exportRecordStore.waitUntilSettled()
-    await collectionExportRecordStore.waitUntilSettled()
+    let required = Set(pendingJobs.lazy.map { $0.request.store })
+    if required.contains(.timeline) { await exportRecordStore.waitUntilSettled() }
+    if required.contains(.collection) { await collectionExportRecordStore.waitUntilSettled() }
     guard ticket == recovery.ticket else { return }
     let current = {
       self.recovery.ticket == ticket && drive.recoveryRevision == revision
         && drive.selectedFolderURL == root && drive.canExportNow
         && self.recovery.original?.matches(drive.recoveryFolder) == true
-        && self.exportRecordStore.isConfigured(for: id)
-        && self.collectionExportRecordStore.isConfigured(for: id)
-        && self.exportRecordStore.state == .ready
-        && self.collectionExportRecordStore.state == .ready
+        && (!required.contains(.timeline)
+          || (self.exportRecordStore.isConfigured(for: id) && self.canExportTimeline))
+        && (!required.contains(.collection)
+          || (self.collectionExportRecordStore.isConfigured(for: id) && self.canExportCollection))
         && !self.isImporting && !self.previousBackupMissing
         && !self.importCoordinator.requiresHistoryCheck
     }
@@ -166,7 +167,7 @@ extension ExportManager {
       return
     }
     do {
-      try await flushRecoveryHistory()
+      try await flushRecoveryHistory(required)
       guard current(), !Task.isCancelled else { throw CancellationError() }
       guard resume else {
         recovery.show(.ready)
@@ -175,13 +176,17 @@ extension ExportManager {
       let scope = RecoveryScope(
         jobs: pendingJobs,
         original: drive.verifiesPhysicalFolder ? recovery.original : nil)
-      _ = try await exportRecordStore.reconcileAgainstFilesystem(
-        at: root, recovery: scope, isCurrent: current)
-      guard current() else { throw CancellationError() }
-      _ = try await collectionExportRecordStore.reconcileAgainstFilesystem(
-        at: root, recovery: scope, isCurrent: current)
-      guard current() else { throw CancellationError() }
-      try await flushRecoveryHistory()
+      if required.contains(.timeline) {
+        _ = try await exportRecordStore.reconcileAgainstFilesystem(
+          at: root, recovery: scope, isCurrent: current)
+        guard current() else { throw CancellationError() }
+      }
+      if required.contains(.collection) {
+        _ = try await collectionExportRecordStore.reconcileAgainstFilesystem(
+          at: root, recovery: scope, isCurrent: current)
+        guard current() else { throw CancellationError() }
+      }
+      try await flushRecoveryHistory(required)
       try await runDetached { try scope.verify(root) }
       guard current(), !Task.isCancelled, photoLibraryService.isAuthorized else {
         throw CancellationError()
@@ -194,8 +199,11 @@ extension ExportManager {
     }
   }
 
-  func flushRecoveryHistory() async throws {
-    try await exportRecordStore.flush()
-    try await collectionExportRecordStore.flush()
+  // Eject still requires both stores, including when there are no queued jobs.
+  func flushRecoveryHistory(
+    _ stores: Set<ExportRequest.Store> = [.timeline, .collection]
+  ) async throws {
+    if stores.contains(.timeline) { try await exportRecordStore.flush() }
+    if stores.contains(.collection) { try await collectionExportRecordStore.flush() }
   }
 }

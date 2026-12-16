@@ -285,6 +285,7 @@ final class VariantExporter {
     let reuseSource: (url: URL, relativePath: String)?
     if let reuse = recordStoreRouter.findReuseSource(
       assetId: descriptor.id, variant: variant, currentPlacement: job.placement,
+      recoveringDestination: job.recovered ? job.request.destinationID : nil,
       acceptsFilename: { filename in
         variant != .edited || descriptor.mediaType != .image
           || ResourceSelection.sameImageFormat(filename, originalFilename)

@@ -291,10 +291,14 @@ final class RecordStoreRouter {
   /// in `videos/` returns the per-variant truth.
   func findReuseSource(
     assetId: String, variant: ExportVariant, currentPlacement: ExportPlacement,
+    recoveringDestination: String? = nil,
     acceptsFilename: (String) -> Bool = { _ in true }
   ) -> ReuseSource? {
     // 1) Timeline store (skip if we're currently writing to a timeline placement).
-    if currentPlacement.kind != .timeline {
+    if currentPlacement.kind != .timeline,
+      recoveringDestination == nil
+        || (timelineStore.state == .ready && timelineStore.isConfigured(for: recoveringDestination))
+    {
       if let record = timelineStore.exportInfo(assetId: assetId),
         let variantRec = record.variants[variant],
         variantRec.status == .done,
@@ -306,6 +310,11 @@ final class RecordStoreRouter {
       }
     }
     // 2) Collection placements, sorted for deterministic behavior.
+    if let recoveringDestination {
+      guard collectionStore.state == .ready,
+        collectionStore.isConfigured(for: recoveringDestination)
+      else { return nil }
+    }
     let sortedIds = collectionStore.recordBodies.keys.sorted()
     for placementId in sortedIds {
       if placementId == currentPlacement.id { continue }
