@@ -210,7 +210,6 @@ struct LibraryRootView: View {
       Text("Collections").tag(LibrarySection.collections)
     }
     .pickerStyle(.segmented)
-    .frame(width: 220)
     .onChange(of: section) { _, newSection in
       restoreSelection(forSection: newSection)
       assetSelection.asset = nil

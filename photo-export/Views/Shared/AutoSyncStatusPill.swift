@@ -5,13 +5,8 @@ import SwiftUI
 /// run history is presented separately in Settings.
 /// See docs/reference/auto-export-behavior.md#run-ownership-and-presentation.
 ///
-/// Visual treatment: status icon + label, no border, no fill. The pill used
-/// to render with a `.quaternary` rounded-rectangle background, which gave it
-/// the same visual weight as the action buttons next to it and ate prime
-/// toolbar real estate. The HIG review flagged that as a structural problem —
-/// state indicators should look passive (caption typography, status glyph
-/// only), action triggers get the button chrome. The `.borderless` button
-/// style keeps the click target without the chrome.
+/// Inherit the toolbar button style so the status icon has the same inset
+/// as the neighboring controls when macOS groups it with Settings.
 struct AutoSyncStatusPill: View {
   let state: AutoSyncState
 
@@ -32,7 +27,6 @@ struct AutoSyncStatusPill: View {
       }
       .opacity(isDisabled ? 0.7 : 1.0)
     }
-    .buttonStyle(.borderless)
     .help(helpText)
     .accessibilityLabel(accessibilityLabel)
     .accessibilityHint("Opens Auto Export settings")
