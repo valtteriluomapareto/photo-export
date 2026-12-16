@@ -46,7 +46,8 @@ struct RecoveryScope: Sendable {
 @MainActor
 final class DriveRecovery {
   enum Reason: Equatable {
-    case settling, full, denied, readOnly, offline, checking, wrongFolder, history, photos, ready
+    case settling, full, localFull, denied, readOnly, offline, checking, wrongFolder, history,
+      photos, ready
     case ejecting, busy, ejected
   }
 

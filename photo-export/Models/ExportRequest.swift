@@ -123,6 +123,7 @@ final class ExportRequest: Equatable {
 /// Private to one executing placement. Only the owning job may settle it after flushing history.
 @MainActor
 final class ExportJobEffects {
+  var localSpaceExhausted = false
   var wrote = false
   var adopted = false
   var cancelled = false

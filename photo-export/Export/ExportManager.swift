@@ -2845,7 +2845,7 @@ final class ExportManager {
       if let stop {
         let cause: DriveRecovery.Reason =
           switch stop.category {
-          case .destinationNoSpace: .full
+          case .destinationNoSpace: effects.localSpaceExhausted ? .localFull : .full
           case .destinationPermission: stop.readOnly ? .readOnly : .denied
           default: .offline
           }

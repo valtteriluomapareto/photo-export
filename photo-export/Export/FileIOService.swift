@@ -413,3 +413,62 @@ private final class OpenDirectoryHandle: FileDirectoryHandle, @unchecked Sendabl
     return URL(fileURLWithPath: path, isDirectory: true)
   }
 }
+
+/// Delayed producers use private temporary storage during verified recovery.
+/// Deliver the completed file through a retained directory, even if its path moves.
+struct RecoveryStage: Sendable {
+  let url: URL
+  let remove: @Sendable () -> Void
+}
+
+extension FileSystemService {
+  func stageForRecovery(
+    source: URL, directory: URL, root: URL, folder: RecoveryFolder
+  ) throws -> RecoveryStage {
+    try folder.verifyPhysicalIdentity(at: root)
+    let parent = try OpenDirectoryHandle(url: directory)
+    let physicalRoot = try openDirectory(at: root)
+    let base = try physicalRoot.physicalPath().path
+    let dest = try parent.physicalPath().path
+    guard physicalRoot.identity.inode == folder.file,
+      dest.hasPrefix(base == "/" ? "/" : base + "/"),
+      try directoryIdentity(at: directory) == parent.identity
+    else { throw RecoveryScope.ChangedFolder() }
+    try folder.verifyPhysicalIdentity(at: root)
+    return try parent.copyStage(source, into: directory)
+  }
+}
+
+extension OpenDirectoryHandle {
+  fileprivate func copyStage(_ source: URL, into directory: URL) throws -> RecoveryStage {
+    let input = open(source.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+    guard input >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+    defer { close(input) }
+    let name = ".photo-export-\(UUID().uuidString).tmp"
+    let output = openat(descriptor, name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+    guard output >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+    var info = stat()
+    guard fstat(output, &info) == 0 else {
+      let code = errno
+      close(output)
+      unlinkat(descriptor, name, 0)
+      throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+    }
+    let inode = info.st_ino
+    let stage = RecoveryStage(url: directory.appendingPathComponent(name)) { [self] in
+      var current = stat()
+      if fstatat(descriptor, name, &current, AT_SYMLINK_NOFOLLOW) == 0, current.st_ino == inode {
+        unlinkat(descriptor, name, 0)
+      }
+    }
+    let result = fcopyfile(input, output, nil, copyfile_flags_t(COPYFILE_DATA))
+    let copyError = errno
+    let closed = close(output)
+    guard result == 0, closed == 0 else {
+      let code = result == 0 ? errno : copyError
+      stage.remove()
+      throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+    }
+    return stage
+  }
+}

@@ -296,14 +296,18 @@ final class VariantExporter {
     // The legacy sweep also finishes within the caller's scoped access. It probes the
     // network volume on utility, leaving the main thread's bounded path checks alone.
     await destinationIO.run { [fileSystem] in
-      if fileSystem.fileExists(atPath: legacyTempURL.path) {
+      if context.physicalFolder == nil, fileSystem.fileExists(atPath: legacyTempURL.path) {
         try? fileSystem.removeItem(at: legacyTempURL)
       }
     }
     try checkOwnership(context, placement: job.placement)
     // Any producer can finish after cancellation. Its stage belongs to this attempt,
     // including fallback and HEIC materialization, never a same-path replacement.
-    let tempURL = destDir.appendingPathComponent(".photo-export-\(UUID().uuidString).tmp")
+    let producerDirectory =
+      context.physicalFolder == nil ? destDir : FileManager.default.temporaryDirectory
+    let tempURL = producerDirectory.appendingPathComponent(".photo-export-\(UUID().uuidString).tmp")
+    var delivered: RecoveryStage?
+    var producing = true
     @MainActor func writeAndCommit() async throws -> String? {
       try checkOwnership(context, placement: job.placement)
       host?.setCurrentAssetFilename(finalURL.lastPathComponent)
@@ -367,7 +371,6 @@ final class VariantExporter {
               try checkOwnership(context, placement: job.placement)
             }
             try await destinationIO.run { [fileSystem] in
-              try context.physicalFolder?.verifyPhysicalIdentity(at: context.root)
               if fileSystem.fileExists(atPath: tempURL.path) {
                 try fileSystem.removeItem(at: tempURL)
               }
@@ -475,8 +478,17 @@ final class VariantExporter {
       // can prevent a partial final file only when cancellation is checked before the move.
       try checkOwnership(context, placement: job.placement)
 
+      producing = false
+      if let folder = context.physicalFolder {
+        delivered = try await destinationIO.run { [fileSystem] in
+          try fileSystem.stageForRecovery(
+            source: tempURL, directory: destDir, root: context.root, folder: folder)
+        }
+        try checkOwnership(context, placement: job.placement)
+      }
       let committedName = try await commitStaged(
-        tempURL, slot: slot, markedName: finalURL.lastPathComponent, descriptor: descriptor,
+        delivered?.url ?? tempURL, slot: slot, markedName: finalURL.lastPathComponent,
+        descriptor: descriptor,
         job: job, variant: variant, relPath: relPath, subfolder: subfolder,
         acceptsEditedFallback: acceptsEditedFallback, mayAdoptExisting: mayAdoptExisting,
         effects: effects, context: context)
@@ -491,15 +503,21 @@ final class VariantExporter {
     do {
       result = .success(try await writeAndCommit())
     } catch {
+      if producing, context.physicalFolder != nil,
+        AutoSyncFailureCategory.classify(error).category == .destinationNoSpace
+      {
+        effects?.localSpaceExhausted = true
+      }
       result = .failure(error)
     }
     // Physical cleanup finishes while the caller still owns destination access, even
     // when cancellation or an obsolete generation ended the producer.
-    try await destinationIO.run { [fileSystem] in
-      try context.physicalFolder?.verifyPhysicalIdentity(at: context.root)
+    try await destinationIO.run { [fileSystem, delivered] in
+      delivered?.remove()
       if fileSystem.fileExists(atPath: tempURL.path) {
         try? fileSystem.removeItem(at: tempURL)
       }
+      try context.physicalFolder?.verifyPhysicalIdentity(at: context.root)
     }
     try checkOwnership(context, placement: job.placement)
     return try result.get()
@@ -608,7 +626,7 @@ final class VariantExporter {
       try checkOwnership(context, placement: placement)
     } catch {
       try checkOwnership(context, placement: placement)
-      guard Self.isMissingDirectoryError(error) else { throw error }
+      guard context.physicalFolder == nil, Self.isMissingDirectoryError(error) else { throw error }
       try await context.io.run { try context.directories.revalidateDirectory(relativePath) }
       try checkOwnership(context, placement: placement)
       try await operation()
@@ -816,6 +834,11 @@ final class VariantExporter {
           case .move(_, let url), .interrupted(let url):
             if let createdAt = descriptor.creationDate {
               await destinationIO.run {
+                if let folder = context.physicalFolder,
+                  !folder.matches(RecoveryFolder.inspect(context.root))
+                {
+                  return
+                }
                 fileSystem.applyTimestamps(creationDate: createdAt, to: url)
               }
             }

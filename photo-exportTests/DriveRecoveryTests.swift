@@ -258,7 +258,10 @@ struct DriveRecoveryTests {
     await gate.waitForEnter(count: 1)
     let moved = root.appendingPathComponent("Moved")
     try FileManager.default.moveItem(at: original, to: moved)
-    try FileManager.default.createDirectory(at: original, withIntermediateDirectories: false)
+    let replacement = original.appendingPathComponent(f.placement.relativePath)
+    try FileManager.default.createDirectory(at: replacement, withIntermediateDirectories: true)
+    let sentinel = replacement.appendingPathComponent("unrelated.JPG")
+    try Data("keep".utf8).write(to: sentinel)
     await gate.releaseAll()
     await f.manager.currentTask?.value
     await f.manager.recovery.settlement?.value
@@ -266,6 +269,103 @@ struct DriveRecoveryTests {
     #expect(f.manager.queueCount == 5)
     #expect(f.manager.exportRequests.first?.failedCount == 0)
     #expect(f.writer.writeCalls.count == 2)
+    let fm = FileManager.default
+    #expect(try fm.contentsOfDirectory(atPath: replacement.path) == ["unrelated.JPG"])
+    #expect(try Data(contentsOf: sentinel) == Data("keep".utf8))
+    #expect(
+      try fm.contentsOfDirectory(
+        atPath: moved.appendingPathComponent(f.placement.relativePath).path
+      ).isEmpty)
+    let stage = try #require(f.writer.writeCalls.last).url
+    #expect(!fm.fileExists(atPath: stage.path))
+    await f.close()
+  }
+
+  @Test(arguments: [false, true])
+  func recoveredBytesReachOnlyTheVerifiedDirectory(localFull: Bool) async throws {
+    let f = await Fixture()
+    let root = f.destination.rootURL
+    f.destination.verifiesPhysicalFolder = true
+    f.destination.recoveryFolder = RecoveryFolder.inspect(root)
+    f.photos.assetsByYearMonth["2026-9"] = Array(
+      try #require(f.photos.assetsByYearMonth["2026-9"]).prefix(1))
+    f.writer.writeError = CocoaError(.fileWriteOutOfSpace)
+    f.start()
+    for task in f.manager.currentPreparationTasks { await task.value }
+    await f.manager.currentTask?.value
+    await f.manager.recovery.settlement?.value
+    try #require(f.manager.recovery.reason == .full)
+    if !localFull { f.writer.writeError = nil }
+    await f.manager.checkRecovery(resume: false)
+    await f.manager.checkRecovery(resume: true)
+    await f.manager.currentTask?.value
+    await f.manager.recovery.settlement?.value
+    let write = try #require(f.writer.writeCalls.last)
+    let folder = root.appendingPathComponent(f.placement.relativePath)
+    let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+    #expect(!FileManager.default.fileExists(atPath: write.url.path))
+    if localFull {
+      #expect(f.manager.recovery.reason?.message.contains("Mac") == true)
+      #expect(names.isEmpty)
+      #expect(f.manager.queueCount == 1)
+    } else {
+      #expect(names == ["asset-0.JPG"])
+      let data = try Data(contentsOf: folder.appendingPathComponent("asset-0.JPG"))
+      #expect(data == FakeAssetResourceWriter.content(for: write.resource, assetId: write.assetId))
+      #expect(f.variants(write.assetId)[.original]?.status == .done)
+    }
+    await f.close()
+  }
+
+  @Test(arguments: [false, true])
+  func recoveredConversionAndRenderCleanUpAfterFolderSwap(render: Bool) async throws {
+    let f = await Fixture()
+    let fm = FileManager.default
+    let original = f.destination.rootURL.appendingPathComponent("Original")
+    try fm.createDirectory(at: original, withIntermediateDirectories: false)
+    f.destination.selectedFolderURL = original
+    f.destination.verifiesPhysicalFolder = true
+    f.destination.recoveryFolder = RecoveryFolder.inspect(original)
+    if render {
+      f.useAssets(mediaType: .video, hasAdjustments: true, resourceType: .video, ext: "MOV")
+      f.renderer.renderError = CocoaError(.fileWriteOutOfSpace)
+    } else {
+      f.manager.convertHEICToJPEG = true
+      f.useAssets(originalUTI: "public.heic", ext: "HEIC")
+      f.converter.convertError = CocoaError(.fileWriteOutOfSpace)
+    }
+    f.start()
+    for task in f.manager.currentPreparationTasks { await task.value }
+    await f.manager.currentTask?.value
+    await f.manager.recovery.settlement?.value
+    try #require(f.manager.recovery.reason == .full)
+    let gate = AsyncCheckpoint()
+    f.renderer.renderError = nil
+    f.converter.convertError = nil
+    f.renderer.beforeRenderCheckpoint = gate
+    f.converter.beforeConvertCheckpoint = gate
+    await f.manager.checkRecovery(resume: false)
+    await f.manager.checkRecovery(resume: true)
+    await gate.waitForEnter(count: 1)
+    let moved = f.destination.rootURL.appendingPathComponent("Moved")
+    try fm.moveItem(at: original, to: moved)
+    try fm.createDirectory(
+      at: original.appendingPathComponent(f.placement.relativePath),
+      withIntermediateDirectories: true)
+    await gate.releaseAll()
+    await f.manager.currentTask?.value
+    await f.manager.recovery.settlement?.value
+    #expect(f.manager.recovery.isHolding)
+    let urls =
+      render
+      ? f.renderer.renderCalls.suffix(1).map(\.url)
+      : f.converter.convertCalls.suffix(1).flatMap { [$0.sourceURL, $0.destURL] }
+    #expect(urls.count == (render ? 1 : 2))
+    for url in urls { #expect(!fm.fileExists(atPath: url.path)) }
+    for root in [original, moved] {
+      let paths = try fm.subpathsOfDirectory(atPath: root.path)
+      #expect(!paths.contains { $0.contains(".photo-export-") })
+    }
     await f.close()
   }
 
