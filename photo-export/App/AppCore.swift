@@ -84,8 +84,20 @@ final class AppCore {
         collectionStore: cers
       )
     }
+    edm.onValidatedFolder = { [weak em] folder in
+      guard let em, em.hasActiveExportWork, !em.recovery.isHolding,
+        let expected = em.recovery.original, expected.verifiable, !expected.matches(folder)
+      else { return }
+      em.interruptForDestinationUnavailable()
+    }
     let coordinator = AppLifecycleCoordinator(
-      cancelActiveWork: { [em] in em.cancelAndClear() },
+      cancelActiveWork: { [em] in
+        if em.recovery.isHolding {
+          em.interruptForDestinationUnavailable()
+        } else {
+          em.cancelAndClear()
+        }
+      },
       interruptForDestinationUnavailable: { [em] in em.interruptForDestinationUnavailable() },
       configureRecordStores: configure,
       gcLegacyState: { [composition] legacyId in composition.removeLegacyState(for: legacyId) }

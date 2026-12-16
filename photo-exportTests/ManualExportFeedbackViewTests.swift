@@ -160,6 +160,9 @@ import Testing
     private func settledContentSize(in f: Fixture) async throws -> CGSize {
       let window = try #require(f.window)
       let hosted = try #require(f.hosted)
+      // A resize can leave the prior height stable until the next SwiftUI render.
+      // Measure after that render, including under a congested main actor.
+      try await f.renderBarrier()
       var previous = CGSize.zero
       var stablePasses = 0
       let settled = await observe {
@@ -486,6 +489,65 @@ import Testing
         .font: NSFont.systemFont(ofSize: NSFont.systemFontSize)
       ])
       #expect(frame.width >= label.width)
+    }
+
+    @Test func oldMenuResumeCannotActOnTheNextReadyQueue() async {
+      let f = await Fixture()
+      defer { f.close() }
+      let m = f.manager
+      let batch = UUID()
+      m.progressState.queue.id = batch
+      m.recovery.hold(.offline)
+      m.recovery.show(.ready)
+      var count = 0
+      let command = QueueActions(
+        pauseTitle: "Resume", pause: { count += 1 }, details: nil, stop: nil)
+      let saved = command.boundToRecovery(m, batch: batch)
+      saved.pause?()
+      #expect(count == 1)
+      m.recovery.release()
+      m.progressState.queue.id = UUID()
+      m.recovery.hold(.offline)
+      m.recovery.show(.ready)
+      saved.pause?()
+      #expect(count == 1)
+      m.progressState.queue.id = batch
+      saved.pause?()
+      #expect(count == 1)
+    }
+
+    @Test func recoveryIdentifiesTheFolderAndKeepsEarlierFailuresVisible() async throws {
+      let f = await Fixture()
+      defer { f.close() }
+      f.seedFailure()
+      let p = f.manager.progressState
+      let request = try #require(p.requests.first)
+      request.admit(jobs: 2, alreadyComplete: 0, deferred: 0)
+      p.queue.id = request.batchID
+      p.queue.destination = URL(fileURLWithPath: "/Backup")
+      p.queue.held = true
+      p.flushPresentation()
+      f.manager.recovery.original = RecoveryFolder(
+        volume: "A", file: 14, bytes: 0,
+        device: .init(
+          root: URL(fileURLWithPath: "/"), local: true, internalDisk: true,
+          removable: false, ejectable: false))
+      f.show(initialSize: CGSize(width: 800, height: 160))
+      try await f.renderBarrier()
+      f.manager.recovery.hold(.offline)
+      f.manager.recovery.show(.offline)
+      try await f.renderBarrier()
+      let window = try #require(f.window)
+      for title in ["Check Again", "Details", "Locate Folder…", "Stop Queue…"] {
+        let button = try #require(NativeViewAccess.button(title, in: window))
+        #expect(button.isAccessibilityEnabled?() == true)
+      }
+      let details = try #require(NativeViewAccess.button("Details", in: window))
+      let frame = try #require(details.accessibilityFrame?())
+      #expect(frame.height >= 30)
+      #expect(contains("Backup · Folder unavailable · 2 items remain · 1 failed", in: f))
+      #expect(f.announcements.filter { $0.contains("Folder unavailable") }.count == 1)
+      #expect(NativeViewAccess.button("Resume", in: window) == nil)
     }
 
     @Test func terminalActionsHaveFullSizeTargets() async throws {

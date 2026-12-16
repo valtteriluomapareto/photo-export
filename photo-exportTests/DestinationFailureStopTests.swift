@@ -8,6 +8,16 @@ import Testing
 @MainActor
 @Suite(.timeLimit(.minutes(2)))
 struct DestinationFailureStopTests {
+  @Test func readOnlyMediaHasADistinctRemedy() async {
+    let f = await Fixture()
+    f.writer.writeError = NSError(domain: NSPOSIXErrorDomain, code: Int(EROFS))
+    f.start()
+    await f.manager.waitForQueueDrained()
+    #expect(f.manager.progressState.manualSummary?.failureMessage?.contains("read-only") == true)
+    #expect(f.writer.writeCalls.count == 1)
+    await f.close()
+  }
+
   enum Route: CaseIterable { case render, conversion, copy, move, fallback, directory }
 
   private final class FailingLogIO: JSONLRecordLogIO, @unchecked Sendable {
@@ -31,7 +41,7 @@ struct DestinationFailureStopTests {
     await gate.waitForEnter(count: 1)
   }
   @MainActor
-  private final class Fixture {
+  final class Fixture {
     let root = TestScratch.directory("DestinationFailureStop")
     let suite = TestScratch.suiteName("DestinationStop")
     let photos = FakePhotoLibraryService()
@@ -441,7 +451,11 @@ struct DestinationFailureStopTests {
     #expect(summary.failures.map(\.category) == [category])
     #expect(summary.failures.map(\.errorSignature) == [signature])
     #expect(summary.enqueuedCount == 5 && summary.completedCount == 1)
-    #expect(f.manager.progressState.manualSummary?.failureMessage == Self.message(for: category))
+    if signature == "\(NSPOSIXErrorDomain):\(EROFS)" {
+      #expect(f.manager.progressState.manualSummary?.failureMessage?.contains("read-only") == true)
+    } else {
+      #expect(f.manager.progressState.manualSummary?.failureMessage == Self.message(for: category))
+    }
     #expect(f.manager.progressState.manualSummary?.completedCount == 1)
     #expect(f.manager.progressState.manualSummary?.failedCount == 1)
     for id in f.ids.dropFirst() { #expect(f.variants(id).isEmpty) }

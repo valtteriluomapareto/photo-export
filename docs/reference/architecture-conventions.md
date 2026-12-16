@@ -334,7 +334,7 @@ publication cannot restart pending work. Stopping automatic work explicitly disa
 **Which methods bump generation** (and so cancel anything running under the old gen):
 
 - `cancelAndClear()` (on `ExportManager`, via `queueCoordinator.bumpGeneration()`)
-- `interruptForDestinationUnavailable()` (same path)
+- `interruptForDestinationUnavailable()` parks eligible interactive requests via `queueCoordinator.park()`. Awaitable runs still tear down. Parking invalidates the generation and preserves the dispatched head before waiting for producers, physical commits and history acknowledgements. Only explicit Resume can rebind requests after folder, history and file checks. Recovery lives in memory for the session.
 - `supersedeForManualRun()` (same path)
 - `cancelAutoSyncRun()` (same path; only while an AutoSync-sourced run is active). `AutoSyncManager.setEnabled(false)` calls it after the reducer is disabled, so turning Auto Export off stops the automatic run in progress; manual exports keep running.
 - `cancelImport()` (on `ImportCoordinator`, via the injected `queueCoordinator` reference)
@@ -645,9 +645,11 @@ var exportRunStatePublisher: AnyPublisher<ExportRunState, Never> {
     activeRunContextBridge.publisher, isRunningBridge.publisher,
     queueCountBridge.publisher, isPreparingExportBridge.publisher
   )
-  .map { context, isRunning, queueCount, isPreparingExport in
+  .combineLatest(recovery.held)
+  .map { state, holding in
+    let (context, isRunning, queueCount, isPreparingExport) = state
     let manualFireAndForget =
-      context == nil && (isRunning || queueCount > 0 || isPreparingExport)
+      context == nil && (holding || isRunning || queueCount > 0 || isPreparingExport)
     return ExportRunState(
       activeContext: context,
       isManualActive: context?.source == .manual || manualFireAndForget,
@@ -659,7 +661,7 @@ var exportRunStatePublisher: AnyPublisher<ExportRunState, Never> {
 }
 ```
 
-The `CombineLatest4` over `(activeRunContext, isRunning, queueCount, isPreparingExport)` is the AutoSync contract. Each is held in an `ObservableCombineBridge`, which delivers exactly as `@Published` does while views track the properties through Observation ([`observation-migration-recipe.md`](observation-migration-recipe.md) §The bridge). The `manualFireAndForget` branch makes toolbar exports (which never set `activeRunContext`) register as `isManualActive` — without it, AutoSync would attempt to start a background run while the toolbar queue was busy. `isPreparingExport` is true while any export scan, single-scope or bulk, has not finished queueing, so a start reads as busy from the click, before its first job lands in `pendingJobs` (issues #67 and #507). The same flag is part of `hasActiveExportWork`, which Import Existing Backup and `dispatchFullScopeRun` check. Adding new state to the quadruple is a deliberate, audited change — re-record the [`AutoSyncSeamCharacterizationTests`](../../photo-exportTests/AutoSyncSeamCharacterizationTests.swift) snapshots only after verifying the new emission sequence is correct.
+The `CombineLatest4` over `(activeRunContext, isRunning, queueCount, isPreparingExport)` combines with the synchronous recovery hold. Publish the hold before parking, so even a queue with only a dispatched job blocks automatic work. An offline Stop uses the original destination ID for the subsequent Auto Export hold. Each of the four inputs is held in an `ObservableCombineBridge`, which delivers exactly as `@Published` does while views track the properties through Observation ([`observation-migration-recipe.md`](observation-migration-recipe.md) §The bridge). The `manualFireAndForget` branch makes toolbar exports (which never set `activeRunContext`) register as `isManualActive` — without it, AutoSync would attempt to start a background run while the toolbar queue was busy. `isPreparingExport` is true while any export scan, single-scope or bulk, has not finished queueing, so a start reads as busy from the click, before its first job lands in `pendingJobs` (issues #67 and #507). The same flag is part of `hasActiveExportWork`, which Import Existing Backup and `dispatchFullScopeRun` check. Adding new state to the quadruple is a deliberate, audited change — re-record the [`AutoSyncSeamCharacterizationTests`](../../photo-exportTests/AutoSyncSeamCharacterizationTests.swift) snapshots only after verifying the new emission sequence is correct.
 
 **Mirror pattern** (contextual excerpts when a coordinator owns state that AutoSync observes through the manager):
 

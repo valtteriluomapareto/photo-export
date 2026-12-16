@@ -29,6 +29,8 @@ final class ExportManager {
     let placement: ExportPlacement
     let request: ExportRequest
     let profile: ExportAssetProfile
+    var requirements: Set<ExportVariant> = []
+    var recovered = false
     var outputs: Set<ExportVariant>
     var sharedOutputs: Set<ExportVariant> = []
     var retry: RetryTarget?
@@ -245,9 +247,11 @@ final class ExportManager {
       activeRunContextBridge.publisher, isRunningBridge.publisher,
       queueCountBridge.publisher, isPreparingExportBridge.publisher
     )
-    .map { context, isRunning, queueCount, isPreparingExport in
+    .combineLatest(recovery.held)
+    .map { state, holding in
+      let (context, isRunning, queueCount, isPreparingExport) = state
       let manualFireAndForget =
-        context == nil && (isRunning || queueCount > 0 || isPreparingExport)
+        context == nil && (holding || isRunning || queueCount > 0 || isPreparingExport)
       return ExportRunState(
         activeContext: context,
         isManualActive: context?.source == .manual || manualFireAndForget,
@@ -369,8 +373,10 @@ final class ExportManager {
   @ObservationIgnored private var manualRunFeedback: ManualRunFeedback?
 
   /// Whether the export queue is active (has pending/in-flight work).
+  let recovery = DriveRecovery()
+
   var hasActiveExportWork: Bool {
-    isRunning || queueCount > 0 || isPreparingExport
+    recovery.isHolding || isRunning || queueCount > 0 || isPreparingExport
   }
 
   /// Whether the pause/resume toolbar control should accept clicks. Pausing is meaningful
@@ -380,7 +386,7 @@ final class ExportManager {
   /// Without this, the pause button shows up during the second case but `pause()` no-ops,
   /// leaving the user unable to park a partially-enqueued batch.
   var canTogglePause: Bool {
-    isRunning || queueCount > 0 || (isPaused && isPreparingExport)
+    !recovery.isHolding && (isRunning || queueCount > 0 || (isPaused && isPreparingExport))
   }
 
   /// `true` when a manual export action (Export Year, Export Month, Export Folder,
@@ -842,7 +848,9 @@ final class ExportManager {
   }
 
   private func ownsDestination(_ request: ExportRequest) -> Bool {
-    request.root == exportDestination.selectedFolderURL
+    (recovery.original?.verifiable != true
+      || recovery.original?.matches(exportDestination.recoveryFolder) == true)
+      && request.root == exportDestination.selectedFolderURL
       && request.destinationID == destinationID(for: request.store)
   }
 
@@ -862,6 +870,7 @@ final class ExportManager {
   }
 
   private func canStartExport(in scope: ExportRequest.Store, logTag: String) -> Bool {
+    guard !recovery.isHolding else { return false }
     guard activeRunContext?.source != .autoSync || !hasActiveExportWork else { return false }
     guard !isImporting else {
       logger.warning("\(logTag, privacy: .public) ignored: import in progress")
@@ -895,6 +904,7 @@ final class ExportManager {
       captureReceipt()
       if retryFeedback != .running { retryFeedback = nil }
       exportRequests.removeAll()
+      recovery.original = exportDestination.recoveryFolder
       clearQueueWarningMessage()
     }
     let request = ExportRequest(
@@ -1513,6 +1523,10 @@ final class ExportManager {
   }
 
   func cancelAndClear(destinationChanged: Bool = true) {
+    if !destinationChanged && recovery.reason == .settling {
+      recovery.stopRequested = true
+      return
+    }
     progressState.beginSourceUpdates()
     defer { progressState.endSourceUpdates() }
     logger.info("Cancelling current export and clearing queue due to destination change")
@@ -1569,6 +1583,14 @@ final class ExportManager {
     progressState.beginSourceUpdates()
     defer { progressState.endSourceUpdates() }
     logger.info("Interrupting current export — destination unavailable")
+    if recovery.isHolding {
+      if recovery.reason != .settling && recovery.reason != .ejecting && recovery.reason != .ejected
+      {
+        recovery.show(.offline)
+      }
+      return
+    }
+    if parkManualQueue(.offline) { return }
     let isIdle = activeRunContext == nil && !hasActiveExportWork && manualRunFeedback == nil
     let keptSummary = isIdle ? progressState.manualSummary : nil
     let notice =
@@ -1579,9 +1601,132 @@ final class ExportManager {
     finalizeActiveRun(result: .interrupted, cancelReason: .destinationUnavailable)
   }
 
+  private var canParkManualQueue: Bool {
+    activeRunContext == nil && recovery.original != nil && !recovery.isHolding
+      && exportRequests.first?.destinationID != nil && hasActiveExportWork
+  }
+
+  @discardableResult
+  func parkManualQueue(_ reason: DriveRecovery.Reason) -> Bool {
+    guard canParkManualQueue else { return false }
+    progressState.beginSourceUpdates()
+    defer { progressState.endSourceUpdates() }
+    recovery.hold(reason)
+    let ticket = recovery.ticket
+    var tasks = preparationTasks.values.map(\.task)
+    if let currentTask = queueCoordinator.currentTask { tasks.append(currentTask) }
+    for task in tasks { task.cancel() }
+    queueCoordinator.park()
+    if let id = currentJobAssetId, let placement = currentJobPlacement,
+      let variant = currentJobVariant
+    {
+      recordStoreRouter.removeInProgressVariant(assetId: id, placement: placement, variant: variant)
+    }
+    clearCurrentJobIdentifiers()
+    clearRenderActivity()
+    for request in exportRequests where request.scanning { request.finishScan(failed: true) }
+    preparationTasks.removeAll()
+    preparationTail = nil
+    isPreparingExport = false
+    progressState.queue.preparing = false
+    progressState.queue.held = true
+    reservations.finishScanning()
+    endRunActivity()
+    recovery.settlement = Task { [weak self] in
+      for task in tasks { await task.value }
+      guard let self else { return }
+      await self.variantExporter.waitForFinalCommit(onWait: nil)
+      await self.recordStoreRouter.waitForCancellationCleanup()
+      if self.exportRecordStore.state == .ready && self.collectionExportRecordStore.state == .ready
+      {
+        do {
+          try await self.flushRecoveryHistory()
+        } catch {
+          guard self.recovery.ticket == ticket else { return }
+          self.finishParking(.history)
+          return
+        }
+      }
+      guard self.recovery.ticket == ticket else { return }
+      self.finishParking(reason)
+    }
+    return true
+  }
+
+  private func finishParking(_ reason: DriveRecovery.Reason) {
+    progressState.beginSourceUpdates()
+    defer { progressState.endSourceUpdates() }
+    if reason != .history, let job = pendingJobs.first, !job.outputs.isEmpty,
+      job.outputs.isSubset(of: job.request.committedOutputs)
+    {
+      let effects = ExportJobEffects()
+      effects.wrote = job.request.committedAsset == job.assetLocalIdentifier
+      effects.adopted = !effects.wrote
+      job.request.settle(effects)
+      reservations.settle(job, failures: [], through: nil)
+      queueCoordinator.completeParkedHead()
+      job.retry?.acknowledge()
+    }
+    recovery.show(reason)
+    if recovery.stopRequested || pendingJobs.isEmpty {
+      let incomplete = exportRequests.contains(where: \.incompleteScan)
+      let message =
+        incomplete ? "Scan incomplete. Select the items again to finish." : "Queue stopped"
+      if !recovery.stopRequested && !incomplete && pendingJobs.isEmpty {
+        resumeSettledQueue()
+        return
+      }
+      retryScheduler?.holdAfterManualStop(destination: exportRequests.first?.destinationID)
+      let notice = incomplete ? ExportProgressState.Notice(message: message) : stopNotice(message)
+      cancelAndClear(destinationChanged: false)
+      progressState.requests = exportRequests
+      progressState.notice = notice
+    }
+  }
+
+  func restoreParkedJobs(root: URL) {
+    progressState.beginSourceUpdates()
+    defer { progressState.endSourceUpdates() }
+    let jobs = pendingJobs.map { job in
+      var copy = job
+      copy.recovered = true
+      let variants = recordStoreRouter.variants(
+        forAssetId: job.assetLocalIdentifier, placement: job.placement)
+      copy.outputs = ExportCompletionPolicy.missingVariants(
+        required: job.requirements, variants: variants
+      )
+      .subtracting(job.sharedOutputs)
+      if let target = job.retry {
+        copy.retry = target.refreshed(for: self) ?? target
+      }
+      return copy
+    }
+    if let previous = exportRequests.first?.root, previous != root {
+      reservations.remount(from: previous, to: root)
+    }
+    for request in exportRequests { request.rebind(generation: generation, root: root) }
+    for job in jobs { reservations.reserve(job) }
+    queueCoordinator.restore(jobs)
+    progressState.queue.destination = root
+    resumeSettledQueue()
+  }
+
+  private func resumeSettledQueue() {
+    progressState.queue.held = false
+    manualRunFeedback = ManualRunFeedback(
+      generation: generation,
+      failureMessage: manualRunFeedback?.failureMessage
+        ?? (exportRequests.contains(where: \.incompleteScan)
+          ? "Scan incomplete. Select the unscanned items again to finish." : nil))
+    beginRunActivityIfNeeded()
+    recovery.release()
+    queueCoordinator.resume()
+  }
+
   private func stopNotice(_ message: String) -> ExportProgressState.Notice {
     let count = progressState.currentReceipt?.remaining ?? queueCount
-    let detail = isPreparingExport ? "Scan incomplete" : "\(count) unfinished"
+    let incomplete = isPreparingExport || exportRequests.contains(where: \.incompleteScan)
+    let detail = incomplete ? "Scan incomplete" : "\(count) unfinished"
     return .init(message: "\(message) · \(detail)")
   }
 
@@ -1639,6 +1784,7 @@ final class ExportManager {
     preparationTail = nil
     reservations.clear()
     queueCoordinator.teardownQueue()
+    recovery.release()
     queueCoordinator.resetProgressCounters()
     isPreparingExport = false
     setCurrentAssetFilename(nil)
@@ -1704,6 +1850,7 @@ final class ExportManager {
   }
 
   func resume() {
+    guard !recovery.isHolding else { return }
     queueCoordinator.resume()
   }
 
@@ -1813,6 +1960,7 @@ final class ExportManager {
         forAssetId: job.assetLocalIdentifier, placement: job.placement)
       let missing = ExportCompletionPolicy.missingVariants(
         required: job.outputs, variants: variants)
+      job.requirements = job.outputs
       job.sharedOutputs = prior.intersection(missing)
       job.outputs = missing.subtracting(prior)
       if job.outputs.isEmpty { continue }
@@ -1872,6 +2020,11 @@ final class ExportManager {
   /// `cancelAutoSyncRun()` resolves the run. Callers that pause mid-run are responsible
   /// for unblocking the awaiter.
   func runExport(context: ExportRunContext) async -> ExportRunSummary {
+    if recovery.isHolding {
+      return ExportRunSummary(
+        context: context, endedAt: Date(), enqueuedCount: 0,
+        completedCount: 0, failedCount: 0, skippedCount: 0, cancelReason: nil, result: .failed)
+    }
     if let active = activeRunContext {
       // The AutoSync reducer never starts a run while one is active. If that breaks, leave
       // the active run alone; AutoSync records this as a failed run but keeps pending work.
@@ -2150,6 +2303,13 @@ final class ExportManager {
       }
       guard let metadata else {
         try throwIfCancelledOrStale(gen)
+        if job.recovered {
+          effects.deferred = true
+          noteManualPreparationFailure(
+            "A queued item is no longer available in Photos. Check the library before exporting it again."
+          )
+          return nil
+        }
         effects.failures.insert(.original)
         await recordVariantFailed(
           assetId: job.assetLocalIdentifier, placement: job.placement, variant: .original,
@@ -2159,11 +2319,21 @@ final class ExportManager {
         return nil
       }
       let descriptor = metadata.descriptor
-      let required = requiredVariants(
-        for: descriptor, selection: job.selection,
-        policy: job.placement.kind.variantPolicy,
-        convertHEICToJPEG: job.settings.convertHEICToJPEG,
-        livePhotosPaired: job.livePhotosPaired)
+      if job.recovered && ExportAssetProfile(descriptor) != job.profile {
+        effects.deferred = true
+        noteManualPreparationFailure(
+          "A photo changed while the queue was paused. Select it again to export the current version."
+        )
+        return nil
+      }
+      let required =
+        job.recovered && job.retry == nil
+        ? job.requirements
+        : requiredVariants(
+          for: descriptor, selection: job.selection,
+          policy: job.placement.kind.variantPolicy,
+          convertHEICToJPEG: job.settings.convertHEICToJPEG,
+          livePhotosPaired: job.livePhotosPaired)
       // Look up the existing record for the *current placement* (not cross-placement).
       // Timeline jobs read from the timeline store; collection jobs read from the
       // collection store; the router selects the right one. The reuse-source copy path
@@ -2203,11 +2373,7 @@ final class ExportManager {
       )
 
       guard let scopedURL = exportDestination.beginScopedAccess() else {
-        throw NSError(
-          domain: "Export", code: ExportErrorCode.exportFolderAccessDenied.rawValue,
-          userInfo: [
-            NSLocalizedDescriptionKey: "Failed to access export folder (security scope)"
-          ])
+        throw ExportDestinationManager.ExportDestinationError.scopeAccessDenied
       }
       logger.debug("Begin scoped access for: \(scopedURL.path, privacy: .public)")
       defer { exportDestination.endScopedAccess(for: scopedURL) }
@@ -2231,9 +2397,10 @@ final class ExportManager {
       let effectiveRelPath = ExportMediaPathPolicy.relativePath(
         placement: job.placement, subfolder: subfolder)
       let destinationContext = try variantExporter.captureDestinationContext(
-        placement: job.placement, generation: gen)
+        placement: job.placement, generation: gen, recovered: job.recovered)
       let destDir = try await destinationContext.io.run {
-        try destinationContext.directories.urlForRelativeDirectory(
+        try destinationContext.physicalFolder?.verifyPhysicalIdentity(at: destinationContext.root)
+        return try destinationContext.directories.urlForRelativeDirectory(
           effectiveRelPath, createIfNeeded: true)
       }
       try variantExporter.checkOwnership(destinationContext, placement: job.placement)
@@ -2411,6 +2578,8 @@ final class ExportManager {
           )
           try throwIfCancelledOrStale(gen)
           if let nextGroupStem { groupStem = nextGroupStem }
+        } catch is RecoveryScope.ChangedFolder {
+          throw CancellationError()
         } catch {
           // Photos can cancel one resource while the task and destination are still
           // valid. Only an actual loss of ownership should interrupt the queue.
@@ -2455,7 +2624,7 @@ final class ExportManager {
       guard isCurrent(gen) else { return nil }
       effects.deferred = true
       skipRetry()
-    } catch is CancellationError {
+    } catch let error where error is CancellationError || error is RecoveryScope.ChangedFolder {
       effects.cancelled = true
       logger.info(
         "Export cancelled for id: \(job.assetLocalIdentifier, privacy: .public)")
@@ -2575,7 +2744,9 @@ final class ExportManager {
         "Edited fallback wrote original for id: \(descriptor.id, privacy: .public) stem: \(stem, privacy: .public)"
       )
     } catch {
-      guard isCurrent(gen), !Task.isCancelled, ownsDestination(job.request) else {
+      guard !(error is RecoveryScope.ChangedFolder), isCurrent(gen), !Task.isCancelled,
+        ownsDestination(job.request)
+      else {
         effects.cancelled = true
         return nil
       }
@@ -2643,6 +2814,7 @@ final class ExportManager {
   func performExport(job: ExportJob, generation gen: Int) async {
     let effects = ExportJobEffects()
     let request = job.request
+    effects.wrote = request.committedAsset == job.assetLocalIdentifier
     guard gen == request.generation, ownsRequest(request) else { return }
     do {
       await recordStoreRouter.waitForCancellationCleanup()
@@ -2651,7 +2823,14 @@ final class ExportManager {
       try throwIfCancelledOrStale(gen)
       try await recordStoreRouter.flush(placement: job.placement)
       guard ownsRequest(request) else { return }
-      let stop = await export(job: job, generation: gen, effects: effects)
+      let committedRetry =
+        effects.wrote
+        && job.retry.map {
+          recordStoreRouter.variants(
+            forAssetId: job.assetLocalIdentifier, placement: job.placement)[$0.variant]?.status
+            == .done
+        } == true
+      let stop = committedRetry ? nil : await export(job: job, generation: gen, effects: effects)
       guard ownsRequest(request) else { return }
       try await recordStoreRouter.flush(placement: job.placement)
       // Selection precedes async validation. The old identity can still be active
@@ -2660,6 +2839,15 @@ final class ExportManager {
       if effects.cancelled {
         interruptForDestinationUnavailable()
         return
+      }
+      if let stop {
+        let cause: DriveRecovery.Reason =
+          switch stop.category {
+          case .destinationNoSpace: .full
+          case .destinationPermission: stop.readOnly ? .readOnly : .denied
+          default: .offline
+          }
+        if parkManualQueue(cause) { return }
       }
       request.captureFailures(effects, asset: job.assetLocalIdentifier, placement: job.placement)
       if !effects.failures.isEmpty {
@@ -2675,6 +2863,7 @@ final class ExportManager {
         }
       }
       request.settle(effects)
+      queueCoordinator.markDispatchedSettled()
       if effects.failures.isEmpty && !effects.deferred { job.retry?.acknowledge() }
       guard ownsRequest(request) else { return }
       reservations.settle(
@@ -2711,7 +2900,10 @@ final class ExportManager {
   private func stopForDestinationFailure(_ failure: ExportFailureSignal) {
     progressState.beginSourceUpdates()
     defer { progressState.endSourceUpdates() }
-    let message = Self.destinationStopMessage(for: failure.category)
+    let message =
+      failure.readOnly
+      ? "Export stopped: the destination is read-only. Choose a writable drive or unlock this one."
+      : Self.destinationStopMessage(for: failure.category)
     // This job will not receive the coordinator's normal completion increment.
     let totals = (enqueued: totalJobsEnqueued, completed: totalJobsCompleted + 1)
     let stopped = manualSummary(failureMessage: message)
@@ -2886,6 +3078,11 @@ final class ExportManager {
     error: Error, at date: Date, retry: RetryTarget? = nil
   ) async -> ExportFailureSignal {
     let failure = AutoSyncFailureCategory.classify(error)
+    if failure.category.stopsCurrentExportRun && canParkManualQueue {
+      recordStoreRouter.removeInProgressVariant(
+        assetId: assetId, placement: placement, variant: variant)
+      return failure
+    }
     await recordVariantFailed(
       assetId: assetId, placement: placement, variant: variant, failure: failure,
       reason: error is EditedResourceUnavailableError ? .editedResourceUnavailable : nil, at: date,

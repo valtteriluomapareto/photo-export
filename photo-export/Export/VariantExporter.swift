@@ -71,7 +71,7 @@ final class VariantExporter {
   private let destinationIO: any DestinationIOExecuting
 
   func captureDestinationContext(
-    placement: ExportPlacement, generation: Int
+    placement: ExportPlacement, generation: Int, recovered: Bool = false
   ) throws -> ExportDestinationContext {
     try queueCoordinator?.throwIfCancelledOrStale(generation)
     guard let root = exportDestination.selectedFolderURL else { throw CancellationError() }
@@ -80,14 +80,19 @@ final class VariantExporter {
     try queueCoordinator?.throwIfCancelledOrStale(generation)
     let context = ExportDestinationContext(
       root: root, destinationId: id, generation: generation, io: destinationIO,
-      directories: directories)
+      directories: directories, folder: exportDestination.recoveryFolder,
+      physicalFolder: recovered && exportDestination.verifiesPhysicalFolder
+        ? exportDestination.recoveryFolder : nil)
     try checkOwnership(context, placement: placement)
     return context
   }
 
   func checkOwnership(_ context: ExportDestinationContext, placement: ExportPlacement) throws {
     try queueCoordinator?.throwIfCancelledOrStale(context.generation)
-    guard exportDestination.selectedFolderURL == context.root,
+    guard
+      context.folder?.verifiable != true
+        || context.folder?.matches(exportDestination.recoveryFolder) == true,
+      exportDestination.selectedFolderURL == context.root,
       recordStoreRouter.destinationId(for: placement) == context.destinationId
     else { throw CancellationError() }
   }
@@ -362,6 +367,7 @@ final class VariantExporter {
               try checkOwnership(context, placement: job.placement)
             }
             try await destinationIO.run { [fileSystem] in
+              try context.physicalFolder?.verifyPhysicalIdentity(at: context.root)
               if fileSystem.fileExists(atPath: tempURL.path) {
                 try fileSystem.removeItem(at: tempURL)
               }
@@ -489,7 +495,8 @@ final class VariantExporter {
     }
     // Physical cleanup finishes while the caller still owns destination access, even
     // when cancellation or an obsolete generation ended the producer.
-    await destinationIO.run { [fileSystem] in
+    try await destinationIO.run { [fileSystem] in
+      try context.physicalFolder?.verifyPhysicalIdentity(at: context.root)
       if fileSystem.fileExists(atPath: tempURL.path) {
         try? fileSystem.removeItem(at: tempURL)
       }
@@ -640,6 +647,9 @@ final class VariantExporter {
     var markedName = markedName
     var collision: Error = FileIOService.destinationExistsError()
     for attempt in 1...Self.maxCommitAttempts {
+      if let folder = context.physicalFolder {
+        try await destinationIO.run { try folder.verifyPhysicalIdentity(at: context.root) }
+      }
       let commit = try await planCommit(
         stagedURL, slot: slot, descriptor: descriptor, job: job, variant: variant,
         subfolder: subfolder, mayAdopt: mayAdoptExisting, generation: gen,
@@ -769,24 +779,29 @@ final class VariantExporter {
         }
         let acknowledge = try recordStoreRouter.captureFinalCommit(
           assetId: descriptor.id, placement: job.placement, variant: variant,
-          relPath: relPath, subfolder: subfolder, acceptsEditedFallback: acceptsEditedFallback)
+          relPath: relPath, subfolder: subfolder, acceptsEditedFallback: acceptsEditedFallback,
+          onDurable: { job.request.committedOutputs.insert(variant) })
         let task = Task { [fileSystem] () -> Result<CommitOutcome, Error> in
           defer { finalCommitTask = nil }
           do {
             switch commit {
             case .move(let stage, let url):
               try await destinationIO.run {
+                try context.physicalFolder?.verifyPhysicalIdentity(at: context.root)
                 try fileSystem.moveItemAtomically(from: stage, to: url)
               }
             case .adopt(let url, _, let identity):
               // A lookup error counts as a change: the variant plans again, and the planning
               // walk's own lookup then reports the real error.
-              let current: FileItemIdentity? = await destinationIO.run {
-                try? fileSystem.itemIdentity(at: url)
+              let current: FileItemIdentity? = try await destinationIO.run {
+                try context.physicalFolder?.verifyPhysicalIdentity(at: context.root)
+                return try? fileSystem.itemIdentity(at: url)
               }
               guard current == identity else { throw FileIOService.destinationExistsError() }
             case .interrupted:
-              break
+              if let folder = context.physicalFolder {
+                try await destinationIO.run { try folder.verifyPhysicalIdentity(at: context.root) }
+              }
             }
           } catch let error where FileIOService.isDestinationExists(error) {
             await acknowledge(nil)
@@ -808,6 +823,7 @@ final class VariantExporter {
             break
           }
           await acknowledge(commit.recordedName)
+          if case .move = commit { job.request.committedAsset = descriptor.id }
           return .success(.committed(filename: commit.recordedName))
         }
         finalCommitTask = task

@@ -8,6 +8,16 @@ import Testing
 /// run would stop the same way, every 30 seconds. Its dirty work waits for the next real
 /// trigger. Production publishes the idle run state before the completion summary.
 struct AutoSyncStopResumeTests {
+  @Test func offlineStopSurvivesReconnectWithoutLosingDirtyWork() {
+    var offline = idle(dirty: true)
+    offline.destination = .none
+    let stopped = reduce(.manualQueueStopped(destinationId), offline).0
+    let returned = reduce(.destinationChanged(destination()), stopped, at: later).0
+    #expect(returned.heldAfterManualStop)
+    #expect(returned.enabled)
+    #expect(returned.dirtyStateByDestination[destinationId] != nil)
+  }
+
   private let now = Date(timeIntervalSince1970: 1_700_000_000)
   private var later: Date { now.addingTimeInterval(5) }
 

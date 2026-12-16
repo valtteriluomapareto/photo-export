@@ -6,7 +6,8 @@ import SwiftUI
 import os
 
 @MainActor
-final class ExportDestinationManager: ObservableObject, ExportDestination {
+final class ExportDestinationManager: ObservableObject, EjectDestination {
+  let driveAccess = DriveAccess()
   // MARK: - Published State
   @Published private(set) var selectedFolderURL: URL? {
     didSet { if selectedFolderURL != oldValue { clearDirectoryResolutions() } }
@@ -109,6 +110,12 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   private let validationScopeReleaser: ((URL) -> Void)?
 
   private let validationProbe: any DestinationValidationProbing
+  var onValidatedFolder: ((RecoveryFolder?) -> Void)?
+  private(set) var recoveryFolder: RecoveryFolder?
+  let verifiesPhysicalFolder = true
+  var recoveryRevision: Int { validationGeneration }
+  func refreshRecoveryFolder() { revalidate() }
+
   private(set) var validationGeneration = 0
   private var validationTask: Task<Void, Never>?
   private(set) var isValidating = false {
@@ -411,6 +418,25 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
         available: true, writable: true, status: .ready, identity: identity))
   }
 
+  /// A recovery pick must prove physical identity before replacing the bookmark.
+  func restoreAccess(to original: RecoveryFolder, stillCurrent: () -> Bool) async -> Bool? {
+    let revision = validationGeneration
+    guard let url = runFolderPanel() else { return nil }
+    guard stillCurrent(), revision == validationGeneration, !needsHistoryCheck,
+      driveAccess.enter()
+    else { return false }
+    defer { driveAccess.leave() }
+    guard url.startAccessingSecurityScopedResource()
+    else { return false }
+    defer { url.stopAccessingSecurityScopedResource() }
+    let probe = validationProbe
+    let evidence = await runDetached { probe.inspect(url) }
+    guard stillCurrent(), revision == validationGeneration, original.matches(evidence.folder),
+      evidence.isWritable, !Task.isCancelled
+    else { return false }
+    return applyFolderSelection(url, decision: .sameDestination)
+  }
+
   func selectFolder() {
     if let url = runFolderPanel() {
       processSelectedFolder(url)
@@ -545,14 +571,23 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   /// Returns the URL that was scoped, or nil if access could not be acquired.
   /// The caller MUST pass the returned URL to `endScopedAccess(for:)` when done.
   func beginScopedAccess() -> URL? {
-    guard let url = selectedFolderURL else { return nil }
+    guard let url = selectedFolderURL, driveAccess.enter() else { return nil }
     #if DEBUG
-      if let fixtureAccess { return fixtureAccess(url) ? url : nil }
+      if let fixtureAccess {
+        if fixtureAccess(url) { return url }
+        driveAccess.leave()
+        return nil
+      }
     #endif
-    return url.startAccessingSecurityScopedResource() ? url : nil
+    guard url.startAccessingSecurityScopedResource() else {
+      driveAccess.leave()
+      return nil
+    }
+    return url
   }
 
   func endScopedAccess(for url: URL) {
+    defer { driveAccess.leave() }
     #if DEBUG
       if fixtureAccess != nil { return }
     #endif
@@ -600,7 +635,8 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
     #if DEBUG
       if fixtureAccess?(url) == false { return false }
     #endif
-    guard saveSelection(url, decision: decision, checkHistory: checkHistory) else { return false }
+    guard !driveAccess.closed, saveSelection(url, decision: decision, checkHistory: checkHistory)
+    else { return false }
     // Use as New keeps the hold until its caller handles the resulting identity.
     if decision == .newDestination, !resolvingMismatch { onHistoryCheckSuperseded?() }
     validate(url: url)
@@ -820,6 +856,15 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
     }
   }
 
+  func didEject() {
+    invalidateValidation()
+    isValidating = false
+    recoveryFolder = nil
+    publishValidation(
+      ValidationPresentation(
+        available: false, writable: false, status: .unreachable, identity: .unavailable))
+  }
+
   func revalidate() {
     guard let url = selectedFolderURL else { return }
     validate(url: url)
@@ -834,15 +879,19 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   }
 
   private func validate(url: URL, onValidated: @escaping @MainActor () -> Void = {}) {
+    guard driveAccess.enter() else { return }
     invalidateValidation()
     let generation = validationGeneration
     isValidating = true
     let started = validationScopeAcquirer?(url) ?? url.startAccessingSecurityScopedResource()
     guard generation == validationGeneration, selectedFolderURL == url else {
       if started { releaseValidationScope(url) }
+      driveAccess.leave()
       return
     }
     guard started else {
+      driveAccess.leave()
+      recoveryFolder = nil
       verificationDelivered = false
       isValidating = false
       publishValidation(
@@ -855,13 +904,14 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
     let fingerprint = fingerprintProvider.map { $0(url) }
     let probe = validationProbe
     let release = validationScopeReleaser
-    validationTask = Task { [weak self] in
+    validationTask = Task { [weak self, driveAccess] in
       let result = await withCheckedContinuation { continuation in
         DispatchQueue.global(qos: .utility).async {
           continuation.resume(returning: probe.inspect(url))
         }
       }
       if let release { release(url) } else { url.stopAccessingSecurityScopedResource() }
+      driveAccess.leave()
       guard let self else { return }
       self.finishValidation(
         result, url: url, generation: generation, fingerprint: fingerprint,
@@ -882,6 +932,9 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
     _ result: DestinationValidationResult, url: URL, generation: Int,
     fingerprint: DestinationFingerprint??, onValidated: @MainActor () -> Void
   ) {
+    guard generation == validationGeneration, selectedFolderURL == url else { return }
+    recoveryFolder = result.folder
+    onValidatedFolder?(result.folder)
     guard generation == validationGeneration, selectedFolderURL == url else { return }
     var nextIdentity = DestinationIdentity.unavailable
     if result.isAvailable, let fingerprint = fingerprint ?? result.fingerprint {

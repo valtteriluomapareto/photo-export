@@ -1128,14 +1128,14 @@ final class ExportRecordStore {
   /// `!hasActiveExportWork`). Reconfiguration, concurrent mutations, replacement
   /// reconciliation, Task cancellation or loss of caller ownership discard the batch.
   func reconcileAgainstFilesystem(
-    at root: URL, isCurrent: @MainActor () -> Bool = { true }
+    at root: URL, recovery: RecoveryScope? = nil, isCurrent: @MainActor () -> Bool = { true }
   ) async throws -> ReconcileSummary {
     guard isCurrent(), !Task.isCancelled, state == .ready else { return .zero }
     reconciliationRevision &+= 1
     let revision = reconciliationRevision
 
     // Snapshot on main: capture every .done variant's expected on-disk path.
-    let probes = try completedVariantProbes(root: root)
+    let probes = try completedVariantProbes(root: root, recovery: recovery)
 
     // Probe off-main: preserve errors until ownership has been checked.
     let probesCopy = probes
@@ -1152,6 +1152,7 @@ final class ExportRecordStore {
         }
         try Task.checkCancellation()
         try await fileChecker.validateRoot(atPath: root.path)
+        try recovery?.verify(root)
         return .success(keys)
       } catch { return .failure(error) }
     }
@@ -1189,7 +1190,9 @@ final class ExportRecordStore {
     let path: String
   }
 
-  private func completedVariantProbes(root: URL) throws -> [CompletedVariantProbe] {
+  private func completedVariantProbes(root: URL, recovery: RecoveryScope? = nil) throws
+    -> [CompletedVariantProbe]
+  {
     var probes: [CompletedVariantProbe] = []
     for (assetId, record) in recordsById {
       for (variant, vr) in record.variants where vr.status == .done {
@@ -1200,6 +1203,11 @@ final class ExportRecordStore {
         // can live in different subfolders — using a shared `record.relPath` here
         // would mis-probe whichever variant didn't match the last write.
         let placement = ExportPlacement.timeline(year: record.year, month: record.month)
+        if let recovery,
+          recovery.placements[placement.id]?[assetId]?.contains(variant.rawValue) != true
+        {
+          continue
+        }
         let path = try ReconciliationFileChecker.filePath(
           root: root, placement: placement, filename: vr.filename, subfolder: vr.subfolder)
         probes.append(CompletedVariantProbe(assetId: assetId, variant: variant, path: path))
@@ -1287,7 +1295,7 @@ final class ExportRecordStore {
   /// when nothing was committed.
   func captureFinalCommit(
     assetId: String, variant: ExportVariant, year: Int, month: Int, relPath: String,
-    subfolder: String?, acceptsEditedFallback: Bool
+    subfolder: String?, acceptsEditedFallback: Bool, onDurable: (() -> Void)? = nil
   ) throws -> (_ finalFilename: String?) async -> Void {
     guard state == .ready, let destinationId = configuredDestinationId, let file = jsonl else {
       throw RecordPersistenceUnavailable()
@@ -1348,6 +1356,7 @@ final class ExportRecordStore {
       guard landing != .held else { return }
       do {
         try await context.file.flush()
+        onDurable?()
       } catch {
         retainFinalCommitFailure(error, context: context)
       }

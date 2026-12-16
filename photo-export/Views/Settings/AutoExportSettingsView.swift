@@ -218,7 +218,7 @@ private struct StatusSummaryRow: View {
   private var iconName: String {
     switch state {
     case .disabled: return "circle.slash"
-    case .idle: return "checkmark.circle"
+    case .idle: return "clock"
     case .scheduled: return "clock"
     case .running: return "arrow.triangle.2.circlepath"
     case .waiting: return "pause.circle"
@@ -232,7 +232,7 @@ private struct StatusSummaryRow: View {
     case .running: return .blue
     case .scheduled: return .blue
     case .waiting: return .secondary
-    case .idle: return .green
+    case .idle: return .secondary
     case .disabled: return .secondary
     }
   }

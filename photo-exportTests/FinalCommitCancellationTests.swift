@@ -53,6 +53,7 @@ struct FinalCommitCancellationTests {
     var selectedFolderURL: URL?
     var canExportNow: Bool { true }
     var canImportNow: Bool { true }
+    var recoveryFolder: RecoveryFolder?
     var closed: [URL] = []
 
     init() { selectedFolderURL = root.appendingPathComponent("A") }
@@ -182,6 +183,94 @@ struct FinalCommitCancellationTests {
       try? FileManager.default.removeItem(at: destination.root)
       try? FileManager.default.removeItem(at: root)
       defaults.removePersistentDomain(forName: defaultsName)
+    }
+  }
+
+  private final class FailingSync: JSONLRecordLogIO, @unchecked Sendable {
+    private let real = ProductionJSONLRecordLogIO()
+    let fail = LockedBox(false)
+    func readIfPresent(at url: URL) throws -> Data? { try real.readIfPresent(at: url) }
+    func openForAppending(at url: URL) throws -> FileHandle { try real.openForAppending(at: url) }
+    func write(_ data: Data, to handle: FileHandle) throws { try real.write(data, to: handle) }
+    func synchronize(_ handle: FileHandle) throws {
+      if fail.value { throw CocoaError(.fileWriteOutOfSpace) }
+      try real.synchronize(handle)
+    }
+  }
+
+  @Test(.timeLimit(.minutes(2)), arguments: [false, true])
+  func failedLateAcknowledgementCannotFinishTheQueue(collection: Bool) async throws {
+    let io = FailingSync()
+    let f = try await Fixture(collection: collection, phase: .move, logIO: io)
+    f.destination.recoveryFolder = RecoveryFolder(volume: "test", file: 42, bytes: nil)
+    try await withCleanup {
+      f.start()
+      try #require(await f.gate.entered.waitForEnter(count: 1))
+      io.fail.mutate { $0 = true }
+      f.manager.interruptForDestinationUnavailable()
+      f.gate.release()
+      await f.manager.recovery.settlement?.value
+      #expect(f.manager.recovery.isHolding)
+      #expect(f.manager.progressState.manualSummary == nil)
+      #expect(f.manager.queueCount == 1)
+      #expect(f.manager.exportRequests.first?.writtenCount == 0)
+      #expect(try f.filesInA() == ["FILE.JPG"])
+      io.fail.mutate { $0 = false }
+    } cleanup: {
+      await f.cleanup()
+    }
+  }
+
+  @Test(.timeLimit(.minutes(2)), arguments: Phase.allCases, [false, true])
+  func recoveryWaitsForFinalMoveAndKeepsTheCommittedFile(phase: Phase, collection: Bool)
+    async throws
+  {
+    let f = try await Fixture(collection: collection, phase: phase)
+    f.destination.recoveryFolder = RecoveryFolder(volume: "test", file: 42, bytes: nil)
+    try await withCleanup {
+      f.start()
+      try #require(await f.gate.entered.waitForEnter(count: 1))
+      f.manager.interruptForDestinationUnavailable()
+      await f.manager.checkRecovery(resume: false)
+      #expect(f.manager.recovery.reason == .settling)
+      #expect(f.manager.queueCount == 1)
+      f.gate.release()
+      await f.manager.recovery.settlement?.value
+      try #require(f.variants()[.original]?.status == .done)
+      #expect(f.manager.queueCount == 0)
+      try #require(!f.manager.recovery.isHolding)
+      await f.manager.waitForQueueDrained()
+      #expect(f.writer.writeCalls.count == 1)
+      #expect(try f.filesInA() == ["FILE.JPG"])
+      #expect(f.manager.exportRequests.first?.writtenCount == 1)
+    } cleanup: {
+      await f.cleanup()
+    }
+  }
+
+  @Test(.timeLimit(.minutes(2)), arguments: [false, true])
+  func offlineStopAccountsForLateWrite(beforeSettlement: Bool) async throws {
+    let f = try await Fixture(collection: false, phase: .move)
+    f.destination.recoveryFolder = RecoveryFolder(volume: "test", file: 42, bytes: nil)
+    try await withCleanup {
+      f.start()
+      try #require(await f.gate.entered.waitForEnter(count: 1))
+      f.manager.interruptForDestinationUnavailable()
+      if beforeSettlement {
+        f.manager.stopQueue { f.manager.cancelAndClear(destinationChanged: false) }
+        #expect(f.manager.hasActiveExportWork)
+        #expect(f.manager.lastExport.current("A") == nil)
+      }
+      f.gate.release()
+      await f.manager.recovery.settlement?.value
+      if f.manager.hasActiveExportWork {
+        f.manager.stopQueue { f.manager.cancelAndClear(destinationChanged: false) }
+      }
+      #expect(f.manager.lastExport.current("A")?.written == 1)
+      #expect(f.manager.lastExport.current("A")?.unfinished == 0)
+      #expect(try f.filesInA() == ["FILE.JPG"])
+    } cleanup: {
+      await f.cleanup()
     }
   }
 

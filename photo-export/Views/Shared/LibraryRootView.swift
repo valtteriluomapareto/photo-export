@@ -152,6 +152,12 @@ struct LibraryRootView: View {
     )
     // An import the app started itself (checking the history after "Same Folder") shows the
     // same sheet, so its progress, result or refusal is visible.
+    .onChange(of: exportDestinationManager.destinationId) { previous, current in
+      guard previous == nil, current != nil, let reason = exportManager.recovery.reason,
+        reason == .offline || reason == .ejected, !exportManager.recovery.idleEject
+      else { return }
+      Task { await exportManager.checkRecovery(resume: false) }
+    }
     .onChange(of: exportManager.importSheetRequest) { _, request in
       if request != nil { isShowingImportSheet = true }
     }

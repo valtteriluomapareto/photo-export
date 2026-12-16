@@ -66,7 +66,10 @@ The archived plan also proposed:
 
 That is not the production disconnect behavior: `ExportDestinationManager` publishes no
 active stable id while unavailable, so new change events have no destination to update and
-are ignored. Existing dirty work survives; reconnect schedules full-scope reconciliation.
+are ignored. Existing dirty work survives. Reconnect schedules full-scope reconciliation.
+An interrupted manual queue keeps Auto Export waiting through validation. Only explicit Resume
+can restart the manual work. Stop applies the usual hold to the original destination even
+if it is currently offline.
 A reducer snapshot that still has an id can accumulate while unavailable, which is a
 separate case from the production snapshot. See [destination identity](architecture-conventions.md#destination-identity).
 

@@ -339,11 +339,11 @@ final class AutoSyncManager: ObservableObject {
   }
 
   /// Install the hold before the queue emits idle, including the first half of a pause.
-  func holdAfterManualStop() {
+  func holdAfterManualStop(destination: String? = nil) {
     guard isEnabled else { return }
     cancelActiveFanOut()
     retryTimerDeferredDestinationId = nil
-    dispatch(.manualQueueStopped)
+    dispatch(.manualQueueStopped(destination))
   }
 
   /// User toggles Auto Export. Persists the flag and dispatches the event.
