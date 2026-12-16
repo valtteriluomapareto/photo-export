@@ -313,7 +313,7 @@ final class VariantExporter {
     // Any producer can finish after cancellation. Its stage belongs to this attempt,
     // including fallback and HEIC materialization, never a same-path replacement.
     let producerDirectory =
-      context.physicalFolder == nil ? destDir : FileManager.default.temporaryDirectory
+      context.physicalFolder == nil ? destDir : fileSystem.recoveryTemporaryDirectory
     let tempURL = producerDirectory.appendingPathComponent(".photo-export-\(UUID().uuidString).tmp")
     var delivered: RecoveryStage?
     var producing = true

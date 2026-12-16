@@ -95,11 +95,15 @@ struct ReuseCopyLifecycleTests {
     fixture.files.copyHook = { _, output in
       privateCopy.record(!output.path.hasPrefix(root.path + "/"))
     }
+    let directory = root.appendingPathComponent(ExportPlacement.favorites().relativePath)
     fixture.files.identityHook = { stage in
-      guard stage.lastPathComponent.hasPrefix(".photo-export-"),
+      let fm = FileManager.default
+      guard
+        stage.deletingLastPathComponent().standardizedFileURL.path
+          == directory.standardizedFileURL.path,
+        stage.lastPathComponent.hasPrefix(".photo-export-"),
         !fm.fileExists(atPath: moved.path)
       else { return }
-      let directory = stage.deletingLastPathComponent()
       try fm.moveItem(at: directory, to: moved)
       try fm.createDirectory(at: directory, withIntermediateDirectories: true)
       try Data("keep".utf8).write(to: stage)
@@ -115,7 +119,6 @@ struct ReuseCopyLifecycleTests {
       fixture.collections.exportInfo(assetId: fixture.asset.id, placement: .favorites())?
         .variants[.original]?.status != .done)
     #expect(try fm.contentsOfDirectory(atPath: moved.path).isEmpty)
-    let directory = root.appendingPathComponent(ExportPlacement.favorites().relativePath)
     let entries = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
     #expect(entries.count == 1)
     let sentinel = try #require(entries.first)

@@ -423,6 +423,8 @@ struct RecoveryStage: Sendable {
 }
 
 extension FileSystemService {
+  var recoveryTemporaryDirectory: URL { FileManager.default.temporaryDirectory }
+
   func stageForRecovery(
     source: URL, directory: URL, root: URL, folder: RecoveryFolder
   ) throws -> RecoveryStage {
