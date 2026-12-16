@@ -243,16 +243,25 @@ final class VariantExporter {
       return nil
     }
 
+    // Each pair owns its exact saved stem. A saved original may already end in _orig.
+    let pinned =
+      job.recovered || job.retry != nil
+      ? try RetryTarget.savedStem(
+        for: variant,
+        in: recordStoreRouter.variants(
+          forAssetId: descriptor.id, placement: job.placement)) : nil
+    let effectiveStem = pinned ?? groupStem
     let interruptedFilename = try await verifiedInterruptedFilename(
       variant: variant, descriptor: descriptor, producer: producer, destDir: destDir,
-      relPath: relPath, job: job, groupStem: groupStem, subfolder: subfolder, generation: gen,
+      relPath: relPath, job: job, groupStem: effectiveStem, subfolder: subfolder, generation: gen,
       destinationIO: destinationIO)
     try checkOwnership(context, placement: job.placement)
 
     let prepared = try await prepareVariant(
       variant: variant, descriptor: descriptor, originalFilename: originalFilename,
-      resources: resources, destDir: destDir, groupStem: groupStem,
-      pairOriginalWithSuffix: pairOriginalWithSuffix, interruptedFilename: interruptedFilename,
+      resources: resources, destDir: destDir, groupStem: effectiveStem, pinned: pinned,
+      pairOriginalWithSuffix: pinned == nil && pairOriginalWithSuffix,
+      interruptedFilename: interruptedFilename,
       job: job, subfolder: subfolder, context: context)
     try checkOwnership(context, placement: job.placement)
     let slot = prepared.slot
@@ -267,7 +276,7 @@ final class VariantExporter {
       case .committed:
         effects?.adopted = true
         measurement?.committed()
-        return slot.chosenStem(forFilename: finalURL.lastPathComponent)
+        return pinned == nil ? slot.chosenStem(forFilename: finalURL.lastPathComponent) : groupStem
       case .collision(let error):
         throw error
       }
@@ -296,14 +305,18 @@ final class VariantExporter {
     // The legacy sweep also finishes within the caller's scoped access. It probes the
     // network volume on utility, leaving the main thread's bounded path checks alone.
     await destinationIO.run { [fileSystem] in
-      if fileSystem.fileExists(atPath: legacyTempURL.path) {
+      if context.physicalFolder == nil, fileSystem.fileExists(atPath: legacyTempURL.path) {
         try? fileSystem.removeItem(at: legacyTempURL)
       }
     }
     try checkOwnership(context, placement: job.placement)
     // Any producer can finish after cancellation. Its stage belongs to this attempt,
     // including fallback and HEIC materialization, never a same-path replacement.
-    let tempURL = destDir.appendingPathComponent(".photo-export-\(UUID().uuidString).tmp")
+    let producerDirectory =
+      context.physicalFolder == nil ? destDir : fileSystem.recoveryTemporaryDirectory
+    let tempURL = producerDirectory.appendingPathComponent(".photo-export-\(UUID().uuidString).tmp")
+    var delivered: RecoveryStage?
+    var producing = true
     @MainActor func writeAndCommit() async throws -> String? {
       try checkOwnership(context, placement: job.placement)
       host?.setCurrentAssetFilename(finalURL.lastPathComponent)
@@ -367,7 +380,6 @@ final class VariantExporter {
               try checkOwnership(context, placement: job.placement)
             }
             try await destinationIO.run { [fileSystem] in
-              try context.physicalFolder?.verifyPhysicalIdentity(at: context.root)
               if fileSystem.fileExists(atPath: tempURL.path) {
                 try fileSystem.removeItem(at: tempURL)
               }
@@ -475,31 +487,48 @@ final class VariantExporter {
       // can prevent a partial final file only when cancellation is checked before the move.
       try checkOwnership(context, placement: job.placement)
 
+      producing = false
+      if let folder = context.physicalFolder {
+        delivered = try await destinationIO.run { [fileSystem] in
+          try fileSystem.stageForRecovery(
+            source: tempURL, directory: destDir, root: context.root, folder: folder)
+        }
+        try checkOwnership(context, placement: job.placement)
+      }
+      var commitContext = context
+      commitContext.recoveryStage = delivered
       let committedName = try await commitStaged(
-        tempURL, slot: slot, markedName: finalURL.lastPathComponent, descriptor: descriptor,
+        delivered?.url ?? tempURL, slot: slot, markedName: finalURL.lastPathComponent,
+        descriptor: descriptor,
         job: job, variant: variant, relPath: relPath, subfolder: subfolder,
         acceptsEditedFallback: acceptsEditedFallback, mayAdoptExisting: mayAdoptExisting,
-        effects: effects, context: context)
+        effects: effects, context: commitContext)
       inFlight = nil
       measurement?.committed()
       logger.info(
         "Exported \(committedName, privacy: .public) variant: \(variant.rawValue, privacy: .public) -> \(destDir.path, privacy: .public) asset: \(descriptor.id, privacy: .public)"
       )
-      return slot.chosenStem(forFilename: committedName)
+      return pinned == nil ? slot.chosenStem(forFilename: committedName) : groupStem
     }
     let result: Result<String?, Error>
     do {
       result = .success(try await writeAndCommit())
     } catch {
+      if producing, context.physicalFolder != nil,
+        AutoSyncFailureCategory.classify(error).category == .destinationNoSpace
+      {
+        effects?.localSpaceExhausted = true
+      }
       result = .failure(error)
     }
     // Physical cleanup finishes while the caller still owns destination access, even
     // when cancellation or an obsolete generation ended the producer.
-    try await destinationIO.run { [fileSystem] in
-      try context.physicalFolder?.verifyPhysicalIdentity(at: context.root)
+    try await destinationIO.run { [fileSystem, delivered] in
+      delivered?.remove()
       if fileSystem.fileExists(atPath: tempURL.path) {
         try? fileSystem.removeItem(at: tempURL)
       }
+      try context.physicalFolder?.verifyPhysicalIdentity(at: context.root)
     }
     try checkOwnership(context, placement: job.placement)
     return try result.get()
@@ -548,15 +577,14 @@ final class VariantExporter {
   private func prepareVariant(
     variant: ExportVariant, descriptor: AssetDescriptor, originalFilename: String,
     resources: [ResourceDescriptor], destDir: URL, groupStem: String?,
-    pairOriginalWithSuffix: Bool, interruptedFilename: String?, job: ExportManager.ExportJob,
+    pinned: String?, pairOriginalWithSuffix: Bool, interruptedFilename: String?,
+    job: ExportManager.ExportJob,
     subfolder: String?, context: ExportDestinationContext
   ) async throws -> PreparedVariant {
     let claims = recordStoreRouter.filenameClaimSnapshot(
       placement: job.placement, subfolder: subfolder, exceptVariant: variant, of: descriptor.id)
     let resolver = destinationResolver
     let files = fileSystem
-    let pinned = try job.retry?.savedStem(
-      in: recordStoreRouter.variants(forAssetId: descriptor.id, placement: job.placement))
     return try await context.io.run {
       var slot = try resolver.resolveSlot(
         variant: variant, descriptor: descriptor, originalFilename: originalFilename,
@@ -608,7 +636,7 @@ final class VariantExporter {
       try checkOwnership(context, placement: placement)
     } catch {
       try checkOwnership(context, placement: placement)
-      guard Self.isMissingDirectoryError(error) else { throw error }
+      guard context.physicalFolder == nil, Self.isMissingDirectoryError(error) else { throw error }
       try await context.io.run { try context.directories.revalidateDirectory(relativePath) }
       try checkOwnership(context, placement: placement)
       try await operation()
@@ -647,8 +675,8 @@ final class VariantExporter {
     var markedName = markedName
     var collision: Error = FileIOService.destinationExistsError()
     for attempt in 1...Self.maxCommitAttempts {
-      if let folder = context.physicalFolder {
-        try await destinationIO.run { try folder.verifyPhysicalIdentity(at: context.root) }
+      if context.physicalFolder != nil {
+        try await destinationIO.run { try context.verifyRecoveryTarget() }
       }
       let commit = try await planCommit(
         stagedURL, slot: slot, descriptor: descriptor, job: job, variant: variant,
@@ -780,21 +808,21 @@ final class VariantExporter {
         let acknowledge = try recordStoreRouter.captureFinalCommit(
           assetId: descriptor.id, placement: job.placement, variant: variant,
           relPath: relPath, subfolder: subfolder, acceptsEditedFallback: acceptsEditedFallback,
-          onDurable: { job.request.committedOutputs.insert(variant) })
+          onDurable: { job.request.outstandingOutputs?.remove(variant) })
         let task = Task { [fileSystem] () -> Result<CommitOutcome, Error> in
           defer { finalCommitTask = nil }
           do {
             switch commit {
             case .move(let stage, let url):
               try await destinationIO.run {
-                try context.physicalFolder?.verifyPhysicalIdentity(at: context.root)
+                try context.verifyRecoveryTarget()
                 try fileSystem.moveItemAtomically(from: stage, to: url)
               }
             case .adopt(let url, _, let identity):
               // A lookup error counts as a change: the variant plans again, and the planning
               // walk's own lookup then reports the real error.
               let current: FileItemIdentity? = try await destinationIO.run {
-                try context.physicalFolder?.verifyPhysicalIdentity(at: context.root)
+                try context.verifyRecoveryTarget()
                 return try? fileSystem.itemIdentity(at: url)
               }
               guard current == identity else { throw FileIOService.destinationExistsError() }
@@ -816,6 +844,11 @@ final class VariantExporter {
           case .move(_, let url), .interrupted(let url):
             if let createdAt = descriptor.creationDate {
               await destinationIO.run {
+                if let folder = context.physicalFolder,
+                  !folder.matches(RecoveryFolder.inspect(context.root))
+                {
+                  return
+                }
                 fileSystem.applyTimestamps(creationDate: createdAt, to: url)
               }
             }

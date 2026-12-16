@@ -129,7 +129,9 @@ final class RetryTarget: Equatable {
 
   /// Either half of a saved Live Photo pins the exact name of the other half,
   /// including any suffix assigned by a previous export.
-  func savedStem(in variants: [ExportVariant: ExportVariantRecord]) throws -> String? {
+  static func savedStem(
+    for variant: ExportVariant, in variants: [ExportVariant: ExportVariantRecord]
+  ) throws -> String? {
     let companion: ExportVariant
     switch variant {
     case .original: companion = .originalPairedVideo

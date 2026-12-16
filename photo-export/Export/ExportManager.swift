@@ -1675,8 +1675,8 @@ final class ExportManager {
   private func finishParking(_ reason: DriveRecovery.Reason) {
     progressState.beginSourceUpdates()
     defer { progressState.endSourceUpdates() }
-    if reason != .history, let job = pendingJobs.first, !job.outputs.isEmpty,
-      job.outputs.isSubset(of: job.request.committedOutputs)
+    if reason != .history, let job = pendingJobs.first,
+      job.request.outstandingOutputs?.isEmpty == true
     {
       let effects = ExportJobEffects()
       effects.wrote = job.request.committedAsset == job.assetLocalIdentifier
@@ -1696,7 +1696,7 @@ final class ExportManager {
         resumeSettledQueue()
         return
       }
-      retryScheduler?.holdAfterManualStop(destination: exportRequests.first?.destinationID)
+      // ExportCommands installs a hold at the moment of confirmed Stop only.
       let notice = incomplete ? ExportProgressState.Notice(message: message) : stopNotice(message)
       cancelAndClear(destinationChanged: false)
       progressState.requests = exportRequests
@@ -1710,6 +1710,7 @@ final class ExportManager {
     let jobs = pendingJobs.map { job in
       var copy = job
       copy.recovered = true
+      copy.request.outstandingOutputs = nil
       let variants = recordStoreRouter.variants(
         forAssetId: job.assetLocalIdentifier, placement: job.placement)
       copy.outputs = ExportCompletionPolicy.missingVariants(
@@ -2368,6 +2369,7 @@ final class ExportManager {
         return nil
       }
 
+      job.request.outstandingOutputs = missing
       guard
         let firstEligibleVariant =
           [.original, .originalPairedVideo, .edited, .editedPairedVideo]
@@ -2458,16 +2460,13 @@ final class ExportManager {
       // `.originalPairedVideo` (if present) at `<stem>_orig.mov`; otherwise both land at the
       // bare stem. The image-side `.edited` flag is sufficient: a Live Photo whose still side
       // is edited always has its motion side considered edited too.
-      let pinnedStem = try job.retry?.savedStem(in: existingVariants)
-      let pairOriginalWithSuffix = pinnedStem == nil && required.contains(.edited)
+      let pairOriginalWithSuffix = required.contains(.edited)
       // A stem chosen for the whole group skips names another asset's records hold, so no
       // member is later written at a name another record claims, or pushed alone onto
       // another stem.
 
-      var groupStem =
-        pinnedStem
-        ?? ExportDestinationResolver.inheritedGroupStem(
-          from: existingRecord, descriptor: descriptor, resources: resources)
+      var groupStem = ExportDestinationResolver.inheritedGroupStem(
+        from: existingRecord, descriptor: descriptor, resources: resources)
 
       // Pre-allocate a paired stem when we will write multiple files at the same stem in
       // this run with no inherited stem to anchor them. This guarantees every member of
@@ -2857,7 +2856,7 @@ final class ExportManager {
       if let stop {
         let cause: DriveRecovery.Reason =
           switch stop.category {
-          case .destinationNoSpace: .full
+          case .destinationNoSpace: effects.localSpaceExhausted ? .localFull : .full
           case .destinationPermission: stop.readOnly ? .readOnly : .denied
           default: .offline
           }

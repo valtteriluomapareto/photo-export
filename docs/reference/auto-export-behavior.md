@@ -69,7 +69,8 @@ active stable id while unavailable, so new change events have no destination to 
 are ignored. Existing dirty work survives. Reconnect schedules full-scope reconciliation.
 An interrupted manual queue keeps Auto Export waiting through validation. Only explicit Resume
 can restart the manual work. Stop applies the usual hold to the original destination even
-if it is currently offline.
+if it is currently offline. Losing a drive before any manual work is admitted leaves no
+manual queue to resume. That interruption alone does not suspend Auto Export on reconnect.
 A reducer snapshot that still has an id can accumulate while unavailable, which is a
 separate case from the production snapshot. See [destination identity](architecture-conventions.md#destination-identity).
 

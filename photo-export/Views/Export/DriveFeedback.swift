@@ -15,6 +15,7 @@ extension DriveRecovery.Reason {
     switch self {
     case .settling: "Finishing file operations…"
     case .full: "Drive full"
+    case .localFull: "Mac storage full"
     case .readOnly: "Read-only drive"
     case .denied: "Write access denied"
     case .offline: "Folder unavailable"
@@ -33,6 +34,7 @@ extension DriveRecovery.Reason {
     switch self {
     case .settling: "Waiting for writes and export history to finish."
     case .full: "Free up space on the drive, then check again."
+    case .localFull: "Free up space on your Mac for a temporary copy, then check again."
     case .readOnly: "Unlock the drive or restore write access, then check again."
     case .denied: "Choose the original backup folder to restore access."
     case .offline: "Reconnect the drive or network share, then check again."

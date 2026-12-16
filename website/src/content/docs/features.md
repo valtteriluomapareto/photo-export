@@ -251,7 +251,9 @@ A **Low space** warning is an estimate. You can still export. If the drive fills
 
 Keep Photo Export open. During a manual export, the bottom bar shows how many items remain. The File menu also offers the available recovery actions. Use **Check Again** or **Locate Folder…** if the drive returned under a different path. Photo Export checks the original folder, write access and export history. Reconnecting alone won’t start writing. Auto Export waits while you decide.
 
-Choose **Resume** to check for missing files and continue with the same queued items and settings. New photos aren’t added to that queue. If the scan was interrupted, select the unscanned items again after this queue ends.
+Choose **Resume** to check for missing files and continue with the same queued items and settings. New photos aren’t added to that queue. During recovery, Photo Export prepares one file at a time in temporary storage on your Mac before transferring it to the verified folder. Converting a HEIC photo can require room for both versions. If Mac storage fills up, free space on the Mac and check again. If the scan was interrupted, select the unscanned items again after this queue ends. An interrupted scan alone won’t turn off Auto Export.
+
+If one half of a Live Photo was already saved, Photo Export uses the same base filename for the missing half. If another file occupies that name, check Export Issues. Photo Export leaves the existing file in place.
 
 If the folder can’t be verified, including on some network shares, choose **Stop Queue…** and start a new export after choosing the correct folder. You can stop while offline. Stopping or quitting clears the pending queue. Files already saved and their recorded history stay in place. Wait for writes to finish and eject a removable drive in Finder before disconnecting it.
 

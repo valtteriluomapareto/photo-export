@@ -385,8 +385,12 @@ still refuses synchronously.
 
 ### Final file commit boundary
 
-Every byte-producing attempt (PhotoKit resource, render, HEIC conversion or reuse)
-owns a short hidden UUID stage adjacent to its final destination. HEIC source bytes
+Ordinary byte-producing attempts (PhotoKit resource, render, HEIC conversion or reuse)
+own a short hidden UUID stage adjacent to the final destination. During verified recovery,
+the producer instead uses a local temporary URL so a delayed path lookup cannot target
+a replacement folder. The IO worker copies the finished bytes to an exclusive adjacent
+stage through a retained directory descriptor. It removes that stage through the same
+descriptor after checking its identity. The normal final-move and history checks still apply. HEIC source bytes
 use a side-file derived from that attempt's stage. Physical producers may outlive
 Task cancellation: cleanup removes only their own stages, producer errors recheck
 generation before reaching outcome recording, and HEIC materialization rechecks before
