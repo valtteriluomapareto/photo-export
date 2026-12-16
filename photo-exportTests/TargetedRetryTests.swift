@@ -64,6 +64,86 @@ struct TargetedRetryTests {
     return pair.sorted { $0.variant == .original && $1.variant != .original }
   }
 
+  @Test(arguments: ["appendFails", "appendStopped", "retryFails"])
+  func retryFeedbackBelongsOnlyToSelectedFiles(_ outcome: String) async throws {
+    let h = await fixture()
+    let gate = AsyncCheckpoint()
+    try await withCleanup {
+      let manager = h.manager
+      let writer = h.writer
+      let retryFails = outcome == "retryFails"
+      let expected: ExportManager.RetryFeedback = retryFails ? .failed : .complete
+      let choice = try target(h)
+      manager.queueCoordinator.pause()
+      try #require(manager.retryFailures([choice]))
+      for task in manager.currentPreparationTasks { await task.value }
+      h.photoLib.favoritesAssets.append(TestAssetFactory.makeAsset(id: "other", isLivePhoto: true))
+      h.photoLib.resourcesByAssetId["other"] = h.photoLib.resourcesByAssetId["live"]
+      writer.checkpoint = gate
+      writer.writeHook = { [weak writer] _ in
+        if let id = writer?.writeCalls.last?.assetId, id == (retryFails ? "live" : "other") {
+          throw CocoaError(.fileWriteUnknown)
+        }
+      }
+      manager.startExportFavorites()
+      for task in manager.currentPreparationTasks { await task.value }
+      manager.resume()
+      try #require(await gate.waitForEnter(count: 1))
+      #expect(writer.writeCalls.first?.assetId == "live")
+      #expect(manager.retryFeedback == .running)
+      await gate.release()
+      try #require(await gate.waitForEnter(count: 2))
+      #expect(writer.writeCalls.last?.assetId == "other")
+      #expect(manager.retryFeedback(for: "A") == expected)
+      #expect(manager.retryFeedback(for: "B") == nil)
+      let task = manager.currentTask
+      if outcome == "appendStopped" {
+        manager.stopQueue { manager.cancelAndClear(destinationChanged: false) }
+      }
+      await gate.releaseAll()
+      await task?.value
+      try #require(await eventually("append settled") { !manager.hasActiveExportWork })
+      #expect(manager.retryFeedback == expected)
+      let last = try #require(manager.lastExport.current("A"))
+      if outcome == "appendStopped" {
+        #expect(last.stopped)
+      } else {
+        #expect(last.failed == 1)
+        #expect(manager.progressState.manualSummary?.failedCount == 1)
+      }
+    } cleanup: {
+      await gate.releaseAll()
+      await h.manager.currentTask?.value
+      close(h)
+    }
+  }
+
+  @Test func skippedTargetWaitsForOutstandingRetry() async throws {
+    let h = await fixture()
+    let gate = AsyncCheckpoint()
+    try await withCleanup {
+      let rows = ExportIssuesProjection.snapshot(
+        destinationId: "A", timeline: h.store, collections: h.collectionStore,
+        retryState: .empty, retryDestinationId: nil
+      ).rows
+      let missing = try #require(rows.first { $0.assetId == "other" })
+      let skipped = try #require(RetryTarget(missing, manager: h.manager))
+      let live = try target(h)
+      h.photoLib.missingAssetIds.insert("other")
+      h.writer.checkpoint = gate
+      try #require(h.manager.retryFailures([skipped, live]))
+      try #require(await gate.waitForEnter(count: 1))
+      #expect(h.manager.retryFeedback == .running)
+      await gate.releaseAll()
+      try #require(await eventually("skip and retry settled") { !h.manager.hasActiveExportWork })
+      #expect(h.manager.retryFeedback == .skipped)
+    } cleanup: {
+      await gate.releaseAll()
+      await h.manager.currentTask?.value
+      close(h)
+    }
+  }
+
   @Test func unavailableRetryPairSkipsOneItemWithoutProcessingIt() async throws {
     let h = await fixture()
     defer { close(h) }
@@ -177,6 +257,7 @@ struct TargetedRetryTests {
       #expect(display.receipt?.current?.id == first)
       #expect(display.receipt?.remaining == 1)
       #expect(display.receipt?.processed == 0)
+      #expect(manager.retryFeedback == .running)
       let task = manager.currentTask
       manager.stopQueue { manager.cancelAndClear(destinationChanged: false) }
       await gate.releaseAll()
@@ -185,6 +266,7 @@ struct TargetedRetryTests {
       #expect(last.isValid(for: "A"))
       #expect(last.stopped)
       #expect(last.unfinished == 1)
+      #expect(manager.retryFeedback == .stopped)
       #expect(last.written == 0)
     } cleanup: {
       await gate.releaseAll()

@@ -39,7 +39,7 @@ If a drive fills up or disconnects during a manual export, keep Photo Export ope
 
 Choose **Last Export** from the destination menu to revisit the latest manual or automatic result for that backup, even when the drive is offline. The summary describes what happened during that export. Dismissing it leaves unresolved issues in **Export Issues**.
 
-Use **Retry** in **Settings → Export Issues** to retry just the failed file. You can also retry failed files from a photo or an export summary. This works with Auto Export off and keeps successful copies in place. Retrying both parts of a Live Photo together counts as one item per location.
+Use **Retry** in **Settings → Export Issues** to retry just the failed file. You can also retry failed files from a photo or an export summary. This works with Auto Export off and keeps successful copies in place. Retrying both parts of a Live Photo together counts as one item per location. Settings shows the result of the retry even if you add other exports to the queue.
 
 A sidebar checkmark means the current photos meet your export settings in the history for this destination. **Pending** shows how many still need work. **Queued** shows how many are waiting to export. The app checks files on disk separately.
 
