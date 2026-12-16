@@ -5,7 +5,30 @@ struct QueueActions: FocusedValueKey {
   let pauseTitle: String
   let pause: (() -> Void)?
   let details: (() -> Void)?
-  let stop: () -> Void
+  let stop: (() -> Void)?
+  struct Command {
+    let title: String
+    let perform: () -> Void
+  }
+  var other: [Command] = []
+
+  /// A menu may outlive the queue or a single folder verification.
+  @MainActor
+  func boundToRecovery(_ manager: ExportManager, batch: UUID?) -> Self {
+    let ticket = manager.recovery.ticket
+    func bind(_ action: @escaping () -> Void) -> () -> Void {
+      { [weak manager] in
+        guard let manager, manager.recovery.ticket == ticket,
+          manager.progressState.queue.id == batch, manager.recovery.isHolding
+        else { return }
+        action()
+      }
+    }
+    return Self(
+      pauseTitle: pauseTitle, pause: pause.map(bind), details: details.map(bind),
+      stop: stop.map(bind), other: other.map { Command(title: $0.title, perform: bind($0.perform)) }
+    )
+  }
 }
 
 extension FocusedValues {
@@ -21,7 +44,10 @@ struct QueueMenuCommands: View {
   var body: some View {
     Button("Export Queue Details") { actions?.details?() }.disabled(actions?.details == nil)
     Button(actions?.pauseTitle ?? "Pause") { actions?.pause?() }.disabled(actions?.pause == nil)
-    Button("Stop Queue…") { actions?.stop() }.disabled(actions == nil)
+    ForEach(actions?.other ?? [], id: \.title) { command in
+      Button(command.title, action: command.perform)
+    }
+    Button("Stop Queue…") { actions?.stop?() }.disabled(actions?.stop == nil)
   }
 }
 

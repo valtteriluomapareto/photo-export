@@ -247,7 +247,7 @@ Photo Export saves the latest result for each destination on this Mac. You can r
 
 A **Low space** warning is an estimate. You can still export. If the drive fills up, free space on the destination. If it disconnects, reconnect the original drive or share. For a read-only drive, restore write access. For a permission problem, choose **Restore Access…** and select the original folder.
 
-Keep Photo Export open. During a manual export, the bottom bar shows how many items remain. Use **Check Again** or **Locate Folder…** if the drive returned under a different path. Photo Export checks the original folder, write access and export history. Reconnecting alone won’t start writing. Auto Export waits while you decide.
+Keep Photo Export open. During a manual export, the bottom bar shows how many items remain. The File menu also offers the available recovery actions. Use **Check Again** or **Locate Folder…** if the drive returned under a different path. Photo Export checks the original folder, write access and export history. Reconnecting alone won’t start writing. Auto Export waits while you decide.
 
 Choose **Resume** to check for missing files and continue with the same queued items and settings. New photos aren’t added to that queue. If the scan was interrupted, select the unscanned items again after this queue ends.
 

@@ -4,6 +4,8 @@ struct DriveRecoveryRow: View {
   @Environment(ExportManager.self) private var manager
   @State private var stop: ExportCommands.Stop?
   @FocusState private var detailsFocused: Bool
+  @FocusState private var primaryFocused: Bool
+  @State private var restorePrimaryFocus = false
   let reason: DriveRecovery.Reason
   let snapshot: ExportProgressState.Presentation
   @Binding var detailsID: UUID?
@@ -71,6 +73,11 @@ struct DriveRecoveryRow: View {
     perform(.denied)
   }
 
+  private func invokePrimary(_ action: DriveRecovery.Reason) {
+    restorePrimaryFocus = primaryFocused
+    perform(action)
+  }
+
   private func perform(_ action: DriveRecovery.Reason) {
     let ticket = recovery.ticket
     Task {
@@ -104,33 +111,76 @@ struct DriveRecoveryRow: View {
     }
   }
 
-  @ViewBuilder private var controls: some View {
-    if !recovery.idleEject {
-      Button("Details", action: showDetails).focused($detailsFocused)
-    }
+  private var primary: DriveRecovery.Reason? {
     if (reason == .ready && !canResume)
       || (reason == .busy && !manager.canEject && !recovery.idleEject)
     {
-      Button("Check Again") { perform(.offline) }.buttonStyle(.borderedProminent)
-    } else if let action = reason.action {
-      Button(action) { perform(reason) }
-        .buttonStyle(.borderedProminent)
-        .disabled((reason == .ready && !canResume) || (reason == .busy && !manager.canEject))
+      return .offline
     }
+    return reason.action == nil ? nil : reason
+  }
+
+  private var otherCommands: [QueueActions.Command] {
+    var commands: [QueueActions.Command] = []
     if reason == .offline || reason == .wrongFolder {
-      Button("Locate Folder…") { locateFolder() }
+      commands.append(.init(title: "Locate Folder…", perform: locateFolder))
     }
     if reason == .full, let drive, drive.canRevealFiles {
-      Button("Open Drive") { drive.openRecoveryDrive(recovery.original) }
+      commands.append(
+        .init(title: "Open Drive") {
+          guard ownsBatch else { return }
+          drive.openRecoveryDrive(recovery.original)
+        })
     }
-    if reason == .busy && canResume { Button("Resume", action: resume) }
+    if reason == .busy && canResume {
+      commands.append(.init(title: "Resume", perform: resume))
+    }
+    return commands
+  }
+
+  private var commands: QueueActions? {
+    guard !recovery.idleEject else { return nil }
+    let action: (() -> Void)?
+    if let primary {
+      action = { invokePrimary(primary) }
+    } else {
+      action = nil
+    }
+    let stopAction: (() -> Void)? = reason == .ejecting ? nil : { showStop() }
+    return QueueActions(
+      pauseTitle: primary?.action ?? "Resume", pause: action,
+      details: { showDetails() }, stop: stopAction, other: otherCommands
+    )
+    .boundToRecovery(manager, batch: snapshot.queue.id)
+  }
+
+  @ViewBuilder private var controls: some View {
+    if !recovery.idleEject {
+      Button(action: showDetails) {
+        Text("Details").frame(minHeight: 30).contentShape(Rectangle())
+      }
+      .buttonStyle(.borderless)
+      .focused($detailsFocused)
+    }
+    if let primary, let title = primary.action {
+      Button(title) { invokePrimary(primary) }
+        .buttonStyle(.borderedProminent)
+        .focused($primaryFocused)
+        .disabled(primary == .busy && !manager.canEject)
+    }
+    ForEach(otherCommands, id: \.title) { command in
+      Button(command.title, action: command.perform)
+    }
     if !recovery.idleEject {
       Button("Stop Queue…", action: showStop).disabled(reason == .ejecting)
     } else if reason != .ejecting && reason != .settling {
-      Button("Dismiss") {
+      Button {
         manager.retryScheduler?.holdAfterManualStop()
         recovery.release()
+      } label: {
+        Text("Dismiss").frame(minHeight: 30).contentShape(Rectangle())
       }
+      .buttonStyle(.borderless)
     }
   }
 
@@ -154,13 +204,12 @@ struct DriveRecoveryRow: View {
     .onChange(of: detailsID) { old, new in
       if new == nil && old == snapshot.receipt?.id { detailsFocused = true }
     }
-    .focusedSceneValue(
-      \.queueActions,
-      recovery.idleEject
-        ? nil
-        : QueueActions(
-          pauseTitle: "Resume", pause: canResume ? { resume() } : nil,
-          details: { showDetails() }, stop: { showStop() }))
+    .onChange(of: reason) { _, next in
+      guard restorePrimaryFocus, next.action != nil else { return }
+      restorePrimaryFocus = false
+      if stop == nil, detailsID == nil, !detailsFocused { primaryFocused = true }
+    }
+    .focusedSceneValue(\.queueActions, commands)
   }
 }
 
