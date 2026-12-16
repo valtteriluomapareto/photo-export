@@ -22,15 +22,14 @@ struct AssetGridSummary: View, Equatable {
     let appending =
       !automatic && (manager.isRunning || manager.isPaused || manager.isPreparingExport)
     let checking = !hasCompleteSnapshot || (!automatic && manager.isPreparingExport)
-    let loadingHistory =
+    let history =
       placement?.kind == .timeline
-      ? manager.exportRecordStore.state == .loading
-      : manager.collectionExportRecordStore.state == .loading
-    let counts = hasCompleteSnapshot && !loadingHistory ? summary(appending: appending) : nil
+      ? manager.exportRecordStore.state : manager.collectionExportRecordStore.state
+    let counts = hasCompleteSnapshot && history == .ready ? summary(appending: appending) : nil
     let pending = counts?.pending ?? 0
     let reason: String? = {
       if !availability.canStart { return help }
-      if !hasCompleteSnapshot || loadingHistory { return "Checking photos and export history…" }
+      if !hasCompleteSnapshot || history != .ready { return "Checking photos and export history…" }
       guard pending == 0 else { return nil }
       if assets.isEmpty { return "No photos to export." }
       return counts?.queued == 0
@@ -38,9 +37,11 @@ struct AssetGridSummary: View, Equatable {
     }()
     let button = appending ? "Add to Queue" : title
     HStack {
-      if loadingHistory {
+      if history == .loading {
         Label(ManualExportAvailability.loadingHistoryText, systemImage: "clock")
           .foregroundStyle(.secondary)
+      } else if history != .ready {
+        Text("Export history unavailable").font(.subheadline).foregroundStyle(.secondary)
       } else if checking && hasCompleteSnapshot {
         Text("Checking queued items…").font(.subheadline).foregroundStyle(.secondary)
       } else if let counts {

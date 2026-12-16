@@ -43,7 +43,7 @@ Use **Retry** in **Settings → Export Issues** to retry just the failed file. T
 
 A sidebar checkmark means the current photos meet your export settings in the history for this destination. **Pending** shows how many still need work. **Queued** shows how many are waiting to export. The app checks files on disk separately.
 
-Select a thumbnail to see which files were saved for that month or album, which are queued, and what still needs exporting. **Show in Finder** looks for saved copies under their recorded filenames.
+Select a thumbnail to see which files were saved for that month or album, which are queued, and what still needs exporting. **Show in Finder** looks for saved copies under their recorded filenames. If only some files are accessible, Finder opens those files and Photo Export reports how many it found.
 
 VoiceOver announces the current group, progress milestones, pauses and results. Focus the destination menu to hear the full backup path.
 

@@ -88,6 +88,8 @@ Edited videos render on your Mac during export, which is slower than copying —
 iCloud videos to take noticeably longer per file than a plain copy would. Plain copies
 remain fast.
 
+Details and Last Export show the settings you requested. Each Shared Album item has one reduced-quality copy, even with originals or Live Photo videos enabled.
+
 ## Resuming an interrupted export
 
 If the drive disconnects, keep Photo Export open. Reconnect the original drive, choose **Check Again**, then choose **Resume** once the folder is verified. Quitting clears the pending queue. After reopening, start a new export to pick up from saved history.

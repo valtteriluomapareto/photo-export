@@ -44,6 +44,7 @@ struct LastExportSummary: View {
         }
         .frame(height: min(250, CGFloat(result.groups.count) * 80))
         Divider()
+        SharedAlbumOutputNote()
         Text(result.totals).fontWeight(.medium)
       }
       if manager.lastExport.unsaved.contains(result.destination) {

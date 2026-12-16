@@ -1740,7 +1740,8 @@ final class ExportManager {
       generation: generation,
       failureMessage: manualRunFeedback?.failureMessage
         ?? (exportRequests.contains(where: \.incompleteScan)
-          ? "Scan incomplete. Select the unscanned items again to finish." : nil))
+          ? "Scan incomplete. Run the same selection again. Completed items will be skipped." : nil)
+    )
     beginRunActivityIfNeeded()
     recovery.release()
     queueCoordinator.resume()

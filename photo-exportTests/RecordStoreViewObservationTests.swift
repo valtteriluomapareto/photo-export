@@ -289,6 +289,37 @@ import Testing
     }
 
     @Test(arguments: [false, true])
+    func unavailableHistoryIsNotZeroCoverage(collection: Bool) async throws {
+      let f = await Fixture(collection ? .collection : .month)
+      try await withCleanup {
+        try #require(
+          await observe(in: f.window) {
+            NativeViewAccess.containsText("0/2 exported", in: f.window)
+          })
+        f.write("first", collection: collection)
+        if collection {
+          try await f.collections.flush()
+          await f.collections.configureAndWait(for: nil)
+        } else {
+          try await f.timeline.flush()
+          await f.timeline.configureAndWait(for: nil)
+        }
+        try await f.barrier()
+        #expect(NativeViewAccess.containsText("Export history unavailable", in: f.window))
+        #expect(!NativeViewAccess.containsText("0/2 exported", in: f.window))
+        if collection {
+          await f.collections.configureAndWait(for: "A")
+        } else {
+          await f.timeline.configureAndWait(for: "A")
+        }
+        try await f.barrier()
+        #expect(NativeViewAccess.containsText("1/2 exported", in: f.window))
+      } cleanup: {
+        await f.close()
+      }
+    }
+
+    @Test(arguments: [false, true])
     func oneRecordPublicationLeavesGridAndSiblingTileQuiet(collection: Bool) async throws {
       let f = await Fixture(collection ? .collection : .month)
       try await withCleanup {
