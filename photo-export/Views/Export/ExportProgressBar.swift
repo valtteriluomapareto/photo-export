@@ -81,8 +81,10 @@ struct ExportProgressBar: View {
       )
     ) {
       if let receipt = progressState.presentation.receipt, receipt.id == detailsID {
-        Group {
-          if let report = terminalReport {
+        let report = terminalReport
+        let title = report?.title ?? (receipt.source == .autoSync ? "Auto Export" : "Export queue")
+        ExportDetailsPanel(title: title) {
+          if let report {
             LastExportSummary(
               result: report, manager: manager, showIssues: issueAction(for: receipt))
           } else {

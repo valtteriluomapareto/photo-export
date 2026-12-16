@@ -80,6 +80,11 @@ struct DriveRecoveryTests {
         await f.collections.configureAndWait(for: "A")
         try #require(f.collections.state == .failed)
       }
+      let failedStore: ExportRequest.Store = collection ? .timeline : .collection
+      #expect(
+        ExportCommands.unavailableReason(f.manager, store: failedStore)
+          == ManualExportAvailability.historyUnavailable.unavailableHelp(destinationHelp: ""))
+      #expect(ExportCommands.canStart(f.manager, store: collection ? .collection : .timeline))
       f.destination.recoveryFolder = folder
       f.writer.writeError = CocoaError(.fileWriteOutOfSpace)
       f.start()

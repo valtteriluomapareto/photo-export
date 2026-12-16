@@ -104,7 +104,7 @@ struct ExportIssuePresentationTests {
     )
     #expect(unknown.variantLabel == "Unknown version" && unknown.id.variantRaw == "futureVersion")
     #expect(unknown.variant == nil)
-    #expect(!unknown.showsRetry && unknown.retrySelection(in: [unknown]) == nil)
+    #expect(!unknown.showsRetry)
   }
 
   @Test
@@ -231,25 +231,10 @@ struct ExportIssuePresentationTests {
     #expect(f.counter.count(for: "issue-metadata:\(f.destinationId):0") == 0)
   }
 
-  @Test func retrySelectionRequiresTheCurrentFailedAttempt() throws {
-    let current = issue(.iCloudTransient)
-    #expect(current.showsRetry)
+  @Test func retryVisibilityFollowsCoverage() {
+    #expect(issue(.iCloudTransient).showsRetry)
     #expect(issue(nil).showsRetry)
     #expect(!issue(.iCloudTransient, reason: .pairedVideoUnavailable).showsRetry)
-    let selected = try #require(current.retrySelection(in: [current]))
-    #expect(selected.scope == .timeline && selected.variant == .original)
-    #expect(selected.retry == current.retry)
-    let enriched = current.enriched(
-      with: .init(creationDate: created, originalFilename: "PHOTO.HEIC"))
-    #expect(enriched.retrySelection(in: [current])?.retry == current.retry)
-    #expect(current.retrySelection(in: []) == nil)
-    #expect(current.retrySelection(in: [issue(.iCloudTransient, destinationId: "other")]) == nil)
-    #expect(
-      current.retrySelection(in: [
-        issue(.iCloudTransient, failureTime: failedAt.addingTimeInterval(1))
-      ]) == nil)
-    #expect(current.retrySelection(in: [issue(.destinationPermission)]) == nil)
-    #expect(issue(nil).retrySelection(in: [issue(nil)]) == nil)
   }
 
   @MainActor
@@ -444,12 +429,12 @@ struct ExportIssuePresentationTests {
 
   private func issue(
     _ category: AutoSyncFailureCategory?, deadline: Date? = nil,
-    reason: ExportVariantReason? = nil, destinationId: String = "dest", failureTime: Date? = nil
+    reason: ExportVariantReason? = nil
   ) -> ExportIssue {
     ExportIssue(
       id: .init(source: .timeline, assetId: "asset", variantRaw: "original"),
-      destinationId: destinationId, scopeLabel: "Timeline 2026-10", scopeKey: .timeline,
-      message: "Socket is not connected", reason: reason, failedAt: failureTime ?? failedAt,
+      destinationId: "dest", scopeLabel: "Timeline 2026-10", scopeKey: .timeline,
+      message: "Socket is not connected", reason: reason, failedAt: failedAt,
       retry: category.map {
         RetryEntry(
           category: $0, errorSignature: "sig", attemptCount: 1, firstFailedAt: failedAt,

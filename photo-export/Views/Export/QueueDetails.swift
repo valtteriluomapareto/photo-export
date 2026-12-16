@@ -1,20 +1,33 @@
 import SwiftUI
 
-struct QueueDetails: View {
-  let snapshot: ExportProgressState.Presentation
-  let receipt: QueueReceipt
-  let showIssues: (() -> Void)?
+/// Keep the same Close button and keyboard focus when a live queue becomes a report.
+struct ExportDetailsPanel<Content: View>: View {
+  let title: String
+  @ViewBuilder let content: Content
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack {
-        Text(receipt.source == .autoSync ? "Auto Export" : "Export queue").font(.headline)
+        Text(title).font(.headline)
         Spacer()
         Button("Close", systemImage: "xmark", action: { dismiss() })
           .labelStyle(.iconOnly).buttonStyle(.borderless)
           .keyboardShortcut(.cancelAction)
       }
+      content
+    }
+    .fixedSize(horizontal: false, vertical: true)
+    .padding(16).frame(width: 420)
+  }
+}
+
+struct QueueDetails: View {
+  let snapshot: ExportProgressState.Presentation
+  let receipt: QueueReceipt
+  let showIssues: (() -> Void)?
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
       if let root = receipt.root {
         Text(root.path).lineLimit(2).truncationMode(.middle).help(root.path)
           .textSelection(.enabled).foregroundStyle(.secondary)
@@ -44,7 +57,6 @@ struct QueueDetails: View {
       if let showIssues { Button("View Issues", action: showIssues) }
     }
     .fixedSize(horizontal: false, vertical: true)
-    .padding(16).frame(width: 420)
   }
 
   private func groupRow(_ group: QueueReceipt.Group) -> some View {

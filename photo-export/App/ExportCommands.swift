@@ -14,11 +14,12 @@ enum ExportCommands {
       return "Check the existing backup before exporting."
     }
     if !manager.photoLibraryService.isAuthorized { return "Allow access to Photos to export." }
-    if !manager.exportDestination.canExportNow {
-      return "Choose an available, writable export folder."
-    }
-    let ready = store == .timeline ? manager.canExportTimeline : manager.canExportCollection
-    return ready ? nil : ManualExportAvailability.loadingHistoryText
+    let history =
+      store == .timeline
+      ? manager.exportRecordStore.state : manager.collectionExportRecordStore.state
+    return ManualExportAvailability(
+      destinationCanExport: manager.exportDestination.canExportNow, history: history
+    ).unavailableHelp(destinationHelp: "Choose an available, writable export folder.")
   }
 
   @MainActor
