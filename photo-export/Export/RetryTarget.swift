@@ -150,7 +150,10 @@ final class RetryTarget: Equatable {
   }
 
   func acknowledge() {
-    guard let manager, let scope = issue.scopeKey, let expected = issue.retry,
+    // A failed manual retry updates the record without replacing its older
+    // automatic deadline. Acknowledge only the entry captured at submission.
+    guard let manager, let scope = issue.scopeKey, let expected = expectedRetry,
+      let failure = record.failureDate, expected == issue.retry || expected.lastFailedAt < failure,
       manager.destinationID(for: store) == issue.destinationId,
       manager.recordStoreRouter.variants(forAssetId: issue.assetId, placement: placement)[variant]?
         .status == .done

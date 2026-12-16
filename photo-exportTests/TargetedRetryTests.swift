@@ -382,6 +382,76 @@ struct TargetedRetryTests {
     #expect(builder.exportRunner.receivedContexts.isEmpty)
   }
 
+  @Test(arguments: ["success", "reload", "newer", "replaced"])
+  func repeatedManualRetryClearsOnlyAnOlderUnchangedDeadline(_ mode: String) async throws {
+    let h = await fixture()
+    defer { close(h) }
+    let builder = FakeAutoSyncEnvironmentBuilder()
+    let scheduler = AutoSyncManager()
+    let original = Date().addingTimeInterval(-60)
+    var state = AutoSyncRetryState.empty
+    for id in ["live", "other"] {
+      h.collectionStore.markVariantFailed(
+        assetId: id, placement: .favorites(), variant: .originalPairedVideo,
+        error: "Network", at: original)
+      state.recordFailure(
+        scope: .favorites, assetId: id, variant: .originalPairedVideo,
+        category: .iCloudTransient, errorSignature: "network", at: original,
+        nextEligibleAt: original.addingTimeInterval(3600))
+    }
+    try builder.retryStore.save(state, destinationId: "A")
+    builder.userDefaults.set(true, forKey: AutoSyncManager.enabledDefaultsKey)
+    builder.destination.subject.send(
+      .init(stableId: "A", fingerprint: nil, isAvailable: true, safety: .safe))
+    builder.scopes.subject.send(.init(timeline: true, favorites: true))
+    scheduler.attach(to: builder.environment)
+    h.manager.retryScheduler = scheduler
+    let first = try target(h)
+    try #require(first.issue.retry != nil)
+    h.writer.writeError = CocoaError(.fileWriteUnknown)
+    try #require(h.manager.retryFailures([first]))
+    try #require(await eventually("first retry failed") { !h.manager.hasActiveExportWork })
+    #expect(builder.retryStore.load(destinationId: "A") == state)
+    if mode == "reload" {
+      try await h.collectionStore.flush()
+      await h.collectionStore.configureAndWait(for: nil)
+      await h.collectionStore.configureAndWait(for: "A")
+    } else if mode == "newer" {
+      // This failed record predates the scheduler entry already present at selection.
+      h.collectionStore.markVariantFailed(
+        assetId: "live", placement: .favorites(), variant: .originalPairedVideo,
+        error: "Earlier failure", at: original.addingTimeInterval(-10))
+    }
+    h.writer.writeError = nil
+    let second = try target(h)
+    #expect(second.issue.retry == nil)
+    let gate = AsyncCheckpoint()
+    h.writer.checkpoint = gate
+    try await withCleanup {
+      try #require(h.manager.retryFailures([second]))
+      try #require(await gate.waitForEnter(count: 1))
+      #expect(builder.retryStore.load(destinationId: "A") == state)
+      if mode == "replaced" {
+        state.recordFailure(
+          scope: .favorites, assetId: "live", variant: .originalPairedVideo,
+          category: .iCloudTransient, errorSignature: "replacement",
+          at: original.addingTimeInterval(1), nextEligibleAt: nil)
+        try builder.retryStore.save(state, destinationId: "A")
+      }
+    } cleanup: {
+      await gate.releaseAll()
+      await h.manager.currentTask?.value
+    }
+    try #require(await eventually("second retry finished") { !h.manager.hasActiveExportWork })
+    #expect(saved(h)[.originalPairedVideo]?.status == .done)
+    if mode == "success" || mode == "reload" {
+      state.removeEntry(scope: .favorites, assetId: "live", variant: .originalPairedVideo)
+      #expect(scheduler.currentRetryState == state)
+    }
+    #expect(builder.retryStore.load(destinationId: "A") == state)
+    #expect(builder.exportRunner.receivedContexts.isEmpty)
+  }
+
   @Test func normalAppendStillPrunesItsOwnResolvedFailure() async throws {
     let h = await fixture()
     defer { close(h) }
