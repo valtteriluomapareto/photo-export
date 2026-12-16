@@ -12,6 +12,7 @@ struct DestinationMenu: View {
   let manager: ExportManager
   let selection: () -> LibrarySelection?
   let importAction: ImportBackupAction?
+  var compact = false
   @State private var measured: (DestinationMenuToken, DestinationVolume)?
   @State private var lookup: Task<Void, Never>?
   @State private var missing = false
@@ -101,10 +102,13 @@ struct DestinationMenu: View {
           systemName: warning == nil ? "externaldrive.fill" : "externaldrive.badge.exclamationmark"
         )
         .foregroundStyle(warning == nil ? Color.green : .orange)
-        Text(
-          issue == .full
-            ? "\(name) · Full" : (volume?.spaceWarning == nil ? label : "\(name) · Low space")
-        ).lineLimit(1).truncationMode(.middle).frame(maxWidth: 180, alignment: .leading)
+        if !compact || issue == .full || volume?.spaceWarning != nil {
+          Text(
+            issue == .full
+              ? "\(name) · Full" : (volume?.spaceWarning == nil ? label : "\(name) · Low space")
+          ).lineLimit(1).truncationMode(.middle).frame(
+            maxWidth: compact ? 96 : 180, alignment: .leading)
+        }
       }
     }
     .help([name, path, message, space].joined(separator: "\n"))

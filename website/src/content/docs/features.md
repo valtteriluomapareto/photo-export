@@ -262,7 +262,7 @@ If the folder can’t be verified, including on some network shares, choose **St
 - Pause and resume queued work. If the final file finishes while paused and no more files are being prepared, the export ends automatically.
 - Use **Add to Queue** in a month or album to append pending items. Overlapping selections share work in the same location. Selecting the same photo in two albums keeps both copies. Adding work while paused leaves the queue paused until you choose **Resume**.
 - Cancel and restart exports safely: a cancelled scan cannot change the new run’s progress or completion. A file already moved into place finishes its timestamps and history update for the original destination before a replacement export proceeds, avoiding a duplicate on retry. History storage failures retain the completed file for non-destructive Retry; process-crash recovery remains separate. An unfinished download, render or conversion cannot damage a restarted export or add failures to its result.
-- **⌘E** runs the toolbar action. **⌥⌘E** exports the current month, year, collection, folder or selected folder tiles. **⇧⌘E** runs Auto Export Now.
+- Open **File** to check both export scopes. **⌘E** runs the toolbar action. **⌥⌘E** exports the current month, year, collection, folder or selected folder tiles. **⇧⌘E** runs Auto Export Now.
 - **Stop Queue** asks before clearing the whole queue. Stopping a manual export keeps your Auto Export preference. Stopping an automatic export turns it off after confirmation.
 - While **Pausing**, the current item can finish. Choose **Keep Exporting** to reverse the pause or **Resume** once paused. Queue controls are also available in the File menu.
 

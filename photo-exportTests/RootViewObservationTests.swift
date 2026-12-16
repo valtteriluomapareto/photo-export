@@ -152,10 +152,10 @@ import Testing
         }
       }
 
-      func show(_ surface: Surface, screenshotSurfaceKey: String? = nil) {
+      func show(_ surface: Surface, screenshotSurfaceKey: String? = nil, width: CGFloat = 1200) {
         let hosted = NSHostingView(
           rootView: pane(surface, screenshotSurfaceKey: screenshotSurfaceKey).frame(
-            width: 1200, height: 800
+            width: width, height: 800
           )
           .overlay(alignment: .bottomTrailing) {
             ExportManagerRenderProbe(manager: manager, counter: counter)
@@ -173,7 +173,7 @@ import Testing
           .environment(\.accessibilityEnabled, true)
           .environment(\.screenshotSurfaceKey, screenshotSurfaceKey).defaultAppStorage(defaults))
         let owned = HostedViewHarness.makeWindow(
-          contentRect: NSRect(x: -10000, y: -10000, width: 1200, height: 800),
+          contentRect: NSRect(x: -10000, y: -10000, width: width, height: 800),
           styleMask: [.titled, .closable])
         owned.contentView = hosted
         window = owned
@@ -617,6 +617,24 @@ import Testing
           await observe(in: sheet) {
             NativeViewAccess.containsText("Import Stopped", in: sheet)
           })
+      } cleanup: {
+        await f.close()
+      }
+    }
+
+    @Test(arguments: [LibrarySection.timeline, .collections])
+    func compactLibraryKeepsPrimaryVisible(section: LibrarySection) async throws {
+      let f = try await Fixture()
+      try await withCleanup {
+        f.show(
+          .mainWindow, screenshotSurfaceKey: section == .timeline ? nil : "collections-favorites",
+          width: 1000)
+        let window = try #require(f.window)
+        try #require(await observe(in: window) { f.counter.count(for: "main-window-root") > 0 })
+        await f.quiesce()
+        let frame = try #require(exportControl(f)?.accessibilityFrame?())
+        #expect(
+          frame.width > 0 && frame.minX >= window.frame.minX && frame.maxX <= window.frame.maxX)
       } cleanup: {
         await f.close()
       }

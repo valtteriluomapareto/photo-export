@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct ExportToolbarView: ToolbarContent {
+struct ExportToolbarView: ViewModifier {
   @Environment(ExportManager.self) private var exportManager
   @EnvironmentObject private var exportDestinationManager: ExportDestinationManager
   @EnvironmentObject private var autoSyncManager: AutoSyncManager
@@ -28,23 +28,52 @@ struct ExportToolbarView: ToolbarContent {
   /// → Advanced (Format options) without having to remember Cmd+,.
   @Environment(\.openSettings) private var openSettings
 
-  var body: some ToolbarContent {
-    ToolbarItem(placement: .automatic) {
-      destinationIndicator
-    }
+  @State private var compact = true
+  @State private var prompt: ExportCommands.Takeover?
 
-    ToolbarItem(placement: .automatic) {
-      AutoSyncStatusPill(state: autoSyncManager.state)
+  func body(content: Content) -> some View {
+    let presentation = self.presentation
+    let store: ExportRequest.Store = section == .timeline ? .timeline : .collection
+    let reason = ExportCommands.unavailableReason(exportManager, store: store)
+    let command = ManualExportCommand(
+      title: presentation.label, enabled: presentation.isEnabled && reason == nil
+    ) {
+      prompt = ExportCommands.request(exportManager, store: store, label: presentation.label) {
+        startManualExport(presentation.action)
+      }
     }
-
-    ToolbarItem(placement: .automatic) {
-      settingsButton
-    }
-
-    ToolbarItem(placement: .primaryAction) {
-      primaryActions
-        .modifier(LibraryTreeLoading())
-    }
+    #if DEBUG
+      // swiftlint:disable:next redundant_discardable_let
+      let _ = bodyCounter?.record("export-toolbar-actions")
+    #endif
+    return
+      content
+      .onGeometryChange(for: Bool.self) {
+        $0.size.width < 1160
+      } action: {
+        compact = $0
+      }
+      .focusedSceneValue(\.toolbarExport, command)
+      .exportTakeover($prompt, manager: exportManager)
+      .toolbar {
+        ToolbarItem(placement: .automatic) { destinationIndicator }
+        ToolbarItem(placement: .automatic) {
+          AutoSyncStatusPill(state: autoSyncManager.state, compact: compact)
+        }
+        ToolbarItem(placement: .automatic) { settingsButton }
+        ToolbarItem(placement: .primaryAction) {
+          Button(command.title, action: command.perform)
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .tint(.accentColor)
+            .accessibilityIdentifier("manual-export-primary")
+            .disabled(!command.enabled)
+            .help(
+              presentation.availability.canStart ? reason ?? presentation.help : presentation.help
+            )
+            .modifier(LibraryTreeLoading())
+        }
+      }
   }
 
   // MARK: - Settings cog
@@ -72,7 +101,7 @@ struct ExportToolbarView: ToolbarContent {
     {
       DestinationMenu(
         drive: exportDestinationManager, manager: exportManager,
-        selection: destinationSelection, importAction: importAction)
+        selection: destinationSelection, importAction: importAction, compact: compact)
     } else {
       Button(
         exportDestinationManager.status == .permissionRequired
@@ -86,36 +115,6 @@ struct ExportToolbarView: ToolbarContent {
   }
 
   // MARK: - Primary Actions
-
-  @State private var prompt: ExportCommands.Takeover?
-
-  private var primaryActions: some View {
-    let presentation = self.presentation
-    let reason = ExportCommands.unavailableReason(
-      exportManager, store: section == .timeline ? .timeline : .collection)
-    #if DEBUG
-      // swiftlint:disable:next redundant_discardable_let
-      let _ = bodyCounter?.record("export-toolbar-actions")
-    #endif
-    return Button(presentation.label) {
-      let target = presentation.action
-      prompt = ExportCommands.request(
-        exportManager, store: section == .timeline ? .timeline : .collection,
-        label: presentation.label
-      ) {
-        startManualExport(target)
-      }
-    }
-    .buttonStyle(.borderedProminent)
-    .controlSize(.large)
-    .tint(.accentColor)
-    .keyboardShortcut("e", modifiers: .command)
-    .accessibilityIdentifier("manual-export-primary")
-    .disabled(!presentation.isEnabled || reason != nil)
-    .help(presentation.availability.canStart ? reason ?? presentation.help : presentation.help)
-    .exportTakeover($prompt, manager: exportManager)
-
-  }
 
   private var presentation: ManualToolbarPresentation {
     ManualToolbarPresentation(

@@ -202,7 +202,15 @@ struct QueueProgressRow: View {
     let name =
       snapshot.phase == .paused ? snapshot.queue.destination?.lastPathComponent ?? "" : file
     let subtitle = [group, name].filter { !$0.isEmpty }.joined(separator: " · ")
-    if !subtitle.isEmpty || !snapshot.activity.isEmpty {
+    if snapshot.phase == .exporting || snapshot.phase == .pausing,
+      let activity = snapshot.renderActivity
+    {
+      HStack(spacing: 5) {
+        Text(activity == .downloading ? "Downloading" : "Rendering").fixedSize()
+        Text(subtitle).lineLimit(1).truncationMode(.middle)
+      }
+      .foregroundStyle(.secondary)
+    } else if !subtitle.isEmpty || !snapshot.activity.isEmpty {
       ViewThatFits(in: .horizontal) {
         Text(subtitle.isEmpty ? snapshot.activity : subtitle).fixedSize()
         Text(group.isEmpty ? name : group).lineLimit(1).truncationMode(.middle)

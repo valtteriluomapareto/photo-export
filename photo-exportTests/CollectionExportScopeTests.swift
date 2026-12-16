@@ -18,12 +18,11 @@ import Testing
       ]
       var body: some View {
         CollectionsSidebarView(selectionSet: $selection, exportManager: manager)
-          .toolbar {
+          .modifier(
             ExportToolbarView(
               section: .collections,
               selectionSet: action == .all ? [] : selection,
-              focusedSelection: nil, historyState: .ready)
-          }
+              focusedSelection: nil, historyState: .ready))
       }
     }
 
