@@ -58,6 +58,125 @@ struct DriveRecoveryTests {
     await f.close()
   }
 
+  @Test(arguments: [false, true])
+  func resumeIgnoresUnrelatedDamagedHistory(collection: Bool) async throws {
+    let f = await Fixture(collection: collection)
+    try await withCleanup {
+      let snapshot =
+        collection
+        ? ExportRecordStore.Constants.snapshotFileName
+        : CollectionExportRecordStore.Constants.snapshotFileName
+      if collection {
+        await f.timeline.configureAndWait(for: nil)
+      } else {
+        await f.collections.configureAndWait(for: nil)
+      }
+      let file = f.root.appendingPathComponent("A").appendingPathComponent(snapshot)
+      try Data("damaged".utf8).write(to: file)
+      if collection {
+        await f.timeline.configureAndWait(for: "A")
+        try #require(f.timeline.state == .failed)
+      } else {
+        await f.collections.configureAndWait(for: "A")
+        try #require(f.collections.state == .failed)
+      }
+      f.destination.recoveryFolder = folder
+      f.writer.writeError = CocoaError(.fileWriteOutOfSpace)
+      f.start()
+      for task in f.manager.currentPreparationTasks { await task.value }
+      await f.manager.currentTask?.value
+      await f.manager.recovery.settlement?.value
+      try #require(f.manager.recovery.reason == .full)
+      f.writer.writeError = nil
+      await f.manager.checkRecovery(resume: false)
+      try #require(f.manager.recovery.reason == .ready)
+      #expect(f.writer.writeCalls.count == 1)
+      await f.manager.checkRecovery(resume: true)
+      try #require(!f.manager.recovery.isHolding)
+      await f.manager.waitForQueueDrained()
+      let directory = f.destination.rootURL.appendingPathComponent(f.placement.relativePath)
+      let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+      #expect(names.sorted() == f.ids.map { $0 + ".JPG" })
+      if collection {
+        try await f.collections.flush()
+        let fresh = CollectionExportRecordStore(baseDirectoryURL: f.root)
+        await fresh.configureAndWait(for: "A")
+        for id in f.ids {
+          #expect(
+            fresh.exportInfo(assetId: id, placement: f.placement)?.variants[.original]?.status
+              == .done)
+        }
+      } else {
+        try await f.timeline.flush()
+        let fresh = ExportRecordStore(baseDirectoryURL: f.root)
+        await fresh.configureAndWait(for: "A")
+        for id in f.ids {
+          #expect(fresh.exportInfo(assetId: id)?.variants[.original]?.status == .done)
+        }
+      }
+    } cleanup: {
+      await f.close()
+    }
+  }
+
+  @Test(arguments: [false, true])
+  func resumeChecksOnlyUnfinishedPlacements(timelineFinished: Bool) async throws {
+    let f = await Fixture()
+    let gate = AsyncCheckpoint()
+    try await withCleanup {
+      let photos = f.photos.favoritesAssets
+      f.photos.assetsByYearMonth["2026-9"] = [photos[0]]
+      f.photos.favoritesAssets = [photos[1]]
+      f.destination.recoveryFolder = folder
+      let writer = f.writer
+      writer.checkpoint = gate
+      writer.writeHook = { [weak writer] _ in
+        if writer?.writeCalls.count == (timelineFinished ? 2 : 1) {
+          throw CocoaError(.fileWriteOutOfSpace)
+        }
+      }
+      f.start()
+      await gate.waitForEnter(count: 1)
+      f.manager.startExportFavorites()
+      for task in f.manager.currentPreparationTasks { await task.value }
+      writer.checkpoint = nil
+      await gate.releaseAll()
+      _ = await eventually("mixed queue interrupted") {
+        f.manager.recovery.isHolding || !f.manager.hasActiveExportWork
+      }
+      await f.manager.recovery.settlement?.value
+      try #require(f.manager.recovery.reason == .full)
+      let remaining = timelineFinished ? 1 : 2
+      try #require(f.manager.queueCount == remaining)
+      writer.writeHook = nil
+      await f.manager.checkRecovery(resume: false)
+      try #require(f.manager.recovery.reason == .ready)
+      // A different destination's history must never supply the bytes for Favorites.
+      await f.timeline.configureAndWait(for: "B")
+      f.timeline.markVariantExported(
+        assetId: f.ids[1], variant: .original, year: 2026, month: 9,
+        relPath: "2026/09/", filename: "asset-0.JPG", exportedAt: Date())
+      let attempts = writer.writeCalls.count
+      await f.manager.checkRecovery(resume: true)
+      if timelineFinished {
+        try #require(!f.manager.recovery.isHolding)
+        await f.manager.waitForQueueDrained()
+        #expect(f.files.copyCalls.isEmpty)
+        #expect(writer.writeCalls.count == attempts + 1)
+        #expect(
+          f.collections.exportInfo(assetId: f.ids[1], placement: .favorites())?
+            .variants[.original]?.status == .done)
+      } else {
+        #expect(f.manager.recovery.reason == .history)
+        #expect(f.manager.queueCount == remaining)
+        #expect(writer.writeCalls.count == attempts)
+      }
+    } cleanup: {
+      await gate.releaseAll()
+      await f.close()
+    }
+  }
+
   @Test func recoveryActionsDescribeWhatHappensNext() {
     #expect(DriveRecovery.Reason.full.action == "Check Again")
     #expect(DriveRecovery.Reason.ready.action == "Resume")

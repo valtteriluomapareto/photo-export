@@ -1656,15 +1656,17 @@ final class ExportManager {
       guard let self else { return }
       await self.variantExporter.waitForFinalCommit(onWait: nil)
       await self.recordStoreRouter.waitForCancellationCleanup()
-      if self.exportRecordStore.state == .ready && self.collectionExportRecordStore.state == .ready
-      {
-        do {
-          try await self.flushRecoveryHistory()
-        } catch {
-          guard self.recovery.ticket == ticket else { return }
-          self.finishParking(.history)
-          return
-        }
+      guard self.recovery.ticket == ticket else { return }
+      // Include completed requests here. Their writes must settle before parking.
+      let stores = Set(self.exportRequests.map(\.store)).filter {
+        $0 == .timeline ? self.canExportTimeline : self.canExportCollection
+      }
+      do {
+        try await self.flushRecoveryHistory(stores)
+      } catch {
+        guard self.recovery.ticket == ticket else { return }
+        self.finishParking(.history)
+        return
       }
       guard self.recovery.ticket == ticket else { return }
       self.finishParking(reason)
