@@ -41,6 +41,7 @@ struct QueueDetails: View {
         "A photo or video counts once per location, even when it produces several files. Processed items include failures."
       )
       .font(.caption).foregroundStyle(.secondary)
+      SharedAlbumOutputNote()
       if let showIssues { Button("View Issues", action: showIssues) }
     }
     .fixedSize(horizontal: false, vertical: true)
@@ -90,6 +91,13 @@ extension QueueReceipt.Group {
     if settings.livePhotosPaired { parts.append("Live Photo videos") }
     if settings.convertHEICToJPEG { parts.append("HEIC to JPEG") }
     if settings.videoLayout == .subfolder { parts.append("Videos subfolder") }
-    return parts.joined(separator: " · ")
+    return "Requested settings · " + parts.joined(separator: " · ")
+  }
+}
+
+struct SharedAlbumOutputNote: View {
+  var body: some View {
+    Text("Shared Albums provide one reduced-quality copy per item, regardless of these settings.")
+      .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
   }
 }

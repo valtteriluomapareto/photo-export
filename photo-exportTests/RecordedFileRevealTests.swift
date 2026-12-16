@@ -5,6 +5,34 @@ import Testing
 
 @MainActor @Suite(.timeLimit(.minutes(2)))
 struct RecordedFileRevealTests {
+  @Test(arguments: [false, true])
+  func reportsOnlyVerifiedCompanions(linked: Bool) async throws {
+    let h = await ExportManagerHarness(label: "PartialFinder")
+    defer { close(h) }
+    let folder = h.dest.rootURL.appending(path: "2025/06")
+    let fm = FileManager.default
+    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    for (variant, name) in [
+      (ExportVariant.original, "photo.jpg"), (.originalPairedVideo, "movie.mov"),
+    ] {
+      h.store.markVariantExported(
+        assetId: "id", variant: variant, year: 2025, month: 6, relPath: "2025/06/",
+        filename: name, exportedAt: Date())
+    }
+    let photo = folder.appending(path: "photo.jpg")
+    try Data([1]).write(to: photo)
+    if linked {
+      try fm.createSymbolicLink(at: folder.appending(path: "movie.mov"), withDestinationURL: photo)
+    }
+    var opened = [URL]()
+    let result = await RecordedFileReveal.show(
+      assetId: "id", placement: .timeline(year: 2025, month: 6), manager: h.manager,
+      open: { opened = $0 })
+    #expect(opened.map(\.path) == [photo.path])
+    #expect(h.dest.openedScopeURLs == h.dest.closedScopeURLs)
+    #expect(result == .partial(found: 1, recorded: 2))
+  }
+
   @Test func revealsRecordedMonthAndSubfolderRejectsMissingOrLinkedFiles() async throws {
     let h = await ExportManagerHarness(label: "Finder")
     defer { close(h) }
@@ -20,14 +48,14 @@ struct RecordedFileRevealTests {
         relPath: "2024/03/videos/", filename: name, exportedAt: Date(), subfolder: "videos")
     }
     var opened: [URL] = []
-    func reveal() async -> Bool {
+    func reveal() async -> RecordedFileReveal.Result {
       await RecordedFileReveal.show(
         assetId: "id", placement: placement, manager: h.manager, open: { opened += $0 })
     }
     mark("actual.mov")
-    #expect(await !reveal())
+    #expect(await reveal() == .unavailable)
     try Data([1]).write(to: target)
-    #expect(await reveal())
+    #expect(await reveal() == .complete)
     let history = h.store.tileHistory(assetId: "id")
     #expect(history.savedMonth == "March 2024")
     let partial = AssetExportStatus(
@@ -37,17 +65,17 @@ struct RecordedFileRevealTests {
       partial.headline("July 2026", savedMonth: history.savedMonth)
         == "Partially exported to March 2024")
     mark("../actual.mov")
-    #expect(await !reveal())
+    #expect(await reveal() == .unavailable)
     mark("actual.mov")
     let outside = h.storeRoot.appending(path: "other.mov")
     try Data([2]).write(to: outside)
     try fm.removeItem(at: target)
     try fm.createSymbolicLink(at: target, withDestinationURL: outside)
-    #expect(await !reveal())
+    #expect(await reveal() == .unavailable)
     try fm.removeItem(at: folder)
     try fm.createSymbolicLink(at: folder, withDestinationURL: h.storeRoot)
     mark("other.mov")
-    #expect(await !reveal())
+    #expect(await reveal() == .unavailable)
     #expect(opened.map(\.path) == [target.path])
     #expect(h.dest.openedScopeURLs == h.dest.closedScopeURLs)
   }
@@ -84,7 +112,7 @@ struct RecordedFileRevealTests {
     }
     await gate.releaseAll()
     let success = await lookup.value
-    #expect(!success)
+    #expect(success == .unavailable)
     #expect(!opened)
     #expect(h.dest.openedScopeURLs == h.dest.closedScopeURLs)
   }
@@ -112,7 +140,7 @@ struct RecordedFileRevealTests {
     h.dest.canImportNow = true
     await gate.releaseAll()
     let shown = await task.value
-    #expect(!shown && !opened)
+    #expect(shown == .unavailable && !opened)
     #expect(h.dest.openedScopeURLs == h.dest.closedScopeURLs)
   }
 

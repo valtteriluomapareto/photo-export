@@ -51,7 +51,9 @@ struct DriveRecoveryRow: View {
       }
       if !recovery.idleEject {
         if snapshot.receipt?.groups.contains(where: \.scanIncomplete) == true {
-          Text("Scan incomplete. Select unscanned items again after this queue ends.")
+          Text(
+            "Scan incomplete. Run the same selection again after this queue ends. Completed items will be skipped."
+          )
         }
         Text("Quitting clears this queue. Saved files stay on disk.")
           .font(.caption).foregroundStyle(.secondary)

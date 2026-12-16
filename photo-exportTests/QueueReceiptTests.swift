@@ -5,6 +5,20 @@ import Testing
 
 @MainActor
 struct QueueReceiptTests {
+  @Test func settingsAreNotACertificateOfSharedAlbumOutput() throws {
+    let request = ExportRequest(
+      batchID: UUID(), source: .manual, generation: 1, store: .collection,
+      destinationID: "A", root: nil,
+      settings: .init(selection: .editedWithOriginals, livePhotosPaired: true))
+    request.admit(jobs: 2, alreadyComplete: 0, deferred: 0, shared: 0)
+    let receipt = try #require(QueueReceipt(requests: [request], active: request.id))
+    let group = try #require(receipt.groups.first)
+    #expect(group.options.hasPrefix("Requested"))
+    #expect(group.options.contains("Live Photo videos"))
+    let saved = try JSONDecoder().decode(QueueReceipt.Group.self, from: JSONEncoder().encode(group))
+    #expect(saved.options == group.options)
+  }
+
   @Test func processedAndUnfinishedReconcileEvenWithHistoryAndOverlap() throws {
     let request = ExportRequest(
       batchID: UUID(), source: .manual, generation: 1,

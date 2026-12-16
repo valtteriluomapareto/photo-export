@@ -13,18 +13,24 @@ enum RecordedFileReveal {
     let generation: Int?
   }
 
+  enum Result: Equatable {
+    case unavailable
+    case partial(found: Int, recorded: Int)
+    case complete
+  }
+
   static func show(
     assetId: String, placement: ExportPlacement, manager: ExportManager,
     validate: ((URL, Saved) async -> [URL])? = nil,
     open: ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }
-  ) async -> Bool {
+  ) async -> Result {
     let destination = manager.exportDestination
     guard !Task.isCancelled,
       let snapshot = capture(assetId: assetId, placement: placement, manager: manager),
       let root = destination.beginScopedAccess()
-    else { return false }
+    else { return .unavailable }
     defer { destination.endScopedAccess(for: root) }
-    guard root == destination.selectedFolderURL else { return false }
+    guard root == destination.selectedFolderURL else { return .unavailable }
     let files: [URL]
     if let validate {
       files = await validate(root, snapshot)
@@ -33,9 +39,10 @@ enum RecordedFileReveal {
     }
     guard !Task.isCancelled, !files.isEmpty, root == destination.selectedFolderURL,
       snapshot == capture(assetId: assetId, placement: placement, manager: manager)
-    else { return false }
+    else { return .unavailable }
     open(files)
-    return true
+    return files.count == snapshot.records.count
+      ? .complete : .partial(found: files.count, recorded: snapshot.records.count)
   }
 
   private static func capture(assetId: String, placement: ExportPlacement, manager: ExportManager)
@@ -113,7 +120,7 @@ struct RecordedFileButton: View {
   let assetId: String
   let placement: ExportPlacement
   @State private var request: Task<Void, Never>?
-  @State private var missing = false
+  @State private var notice: String?
 
   var body: some View {
     if !manager.isImporting && !manager.previousBackupMissing
@@ -125,7 +132,12 @@ struct RecordedFileButton: View {
             assetId: assetId, placement: placement, manager: manager)
           guard !Task.isCancelled else { return }
           request = nil
-          missing = !shown
+          switch shown {
+          case .complete: notice = nil
+          case .unavailable: notice = "Couldn’t locate the exported files"
+          case .partial(let found, let recorded):
+            notice = "Found \(found) of \(recorded) recorded files"
+          }
         }
       }
       .disabled(request != nil)
@@ -133,10 +145,14 @@ struct RecordedFileButton: View {
         request?.cancel()
         request = nil
       }
-      .alert("Couldn’t locate the exported files", isPresented: $missing) {
+      .alert(
+        notice ?? "",
+        isPresented: Binding(
+          get: { notice != nil }, set: { if !$0 { notice = nil } })
+      ) {
         Button("OK") {}
       } message: {
-        Text("Check the selected export folder and make sure the files are still there.")
+        Text("Check the backup folder. Some files may be missing or inaccessible.")
       }
     }
   }
