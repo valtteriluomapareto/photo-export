@@ -585,7 +585,8 @@ import Testing
       }
     }
 
-    @Test func openDetailsKeepsResultVisibleAcrossCompletion() async throws {
+    @Test(arguments: [false, true])
+    func openDetailsKeepsResultVisibleAcrossCompletion(failed: Bool) async throws {
       let f = await Fixture()
       defer { f.close() }
       let progress = f.manager.progressState
@@ -605,13 +606,27 @@ import Testing
       #expect(frame.height >= 30, "Details height: \(frame.height)")
       #expect(button.accessibilityPerformPress?() == true)
       try #require(await observe(in: window) { f.counter.count(for: "details-open") > 0 })
+      let panel = try #require(
+        NSApp.windows.first {
+          NativeViewAccess.containsText("Export queue", in: $0)
+            && NativeViewAccess.button("Close", in: $0) != nil
+        })
+      let close = try #require(NativeViewAccess.button("Close", in: panel))
       let effects = ExportJobEffects()
-      effects.wrote = true
+      if failed { effects.failures.insert(.original) } else { effects.wrote = true }
       job.request.settle(effects)
-      job.request.finishScan(failed: false)
+      f.manager.lastExport.finish([job.request])
       progress.totalJobsCompleted = progress.totalJobsEnqueued
-      progress.manualSummary = .init(completedCount: 1, failedCount: 0, failureMessage: nil)
+      progress.manualSummary = .init(
+        completedCount: 1, failedCount: failed ? 1 : 0, failureMessage: nil)
+      progress.flushPresentation()
       try await f.renderBarrier()
+      let result = try #require(f.manager.lastExport.current("A"))
+      try #require(
+        await observe(in: panel) {
+          NativeViewAccess.containsText(result.title, in: panel)
+        })
+      #expect(NativeViewAccess.button("Close", in: panel) === close)
       #expect(progress.manualSummary?.isDismissed == false)
       #expect(f.counter.count(for: "details-closed") == 0)
       progress.requests = []

@@ -169,12 +169,15 @@ struct RecordStoreObservationTests {
     let f = await Fixture()
     await withCleanup {
       @MainActor func isExported() -> Bool {
-        if collection {
-          return f.collections.isExportedForTile(
-            asset: f.asset, placement: f.placement, selection: .edited, livePhotosPaired: false)
-        }
-        return f.timeline.isExportedForTile(
-          asset: f.asset, selection: .edited, livePhotosPaired: false)
+        let history =
+          collection
+          ? f.collections.tileHistory(assetId: f.asset.id, placement: f.placement)
+          : f.timeline.tileHistory(assetId: f.asset.id)
+        return history.status(
+          for: f.asset, placement: collection ? f.placement : .timeline(year: 2026, month: 9),
+          kind: collection ? f.placement.kind : .timeline, settings: .init(selection: .edited),
+          manager: nil
+        ).state == .complete
       }
       #expect(isExported())
       let tile = ObservationProbe { _ = isExported() }

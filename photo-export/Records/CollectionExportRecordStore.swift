@@ -1417,17 +1417,6 @@ final class CollectionExportRecordStore {
       destination: configuredDestinationId, ready: state == .ready)
   }
 
-  func isExportedForTile(
-    asset: AssetDescriptor, placement: ExportPlacement,
-    selection: ExportVersionSelection, livePhotosPaired: Bool
-  ) -> Bool {
-    _ = tileHistoryRevision
-    access(keyPath: \.recordBodies[placement.id]?[asset.id])
-    return isExportedUntracked(
-      asset: asset, placement: placement, selection: selection,
-      livePhotosPaired: livePhotosPaired, convertHEIC: convertHEICToJPEG)
-  }
-
   let coverageIndex = CoverageIndex()
 
   func matchesCoverage(

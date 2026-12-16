@@ -4,17 +4,8 @@ struct LastExportSummary: View {
   let result: LastExport
   let manager: ExportManager
   var showIssues: (() -> Void)?
-  @Environment(\.dismiss) private var dismiss
-
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      HStack {
-        Text(result.title).font(.headline)
-        Spacer()
-        Button("Close", systemImage: "xmark", action: { dismiss() })
-          .labelStyle(.iconOnly).buttonStyle(.borderless)
-          .keyboardShortcut(.cancelAction)
-      }
       Text(result.caption)
       if let root = result.root {
         Text(root.path).lineLimit(2).truncationMode(.middle).help(root.path)
@@ -61,7 +52,6 @@ struct LastExportSummary: View {
       }
     }
     .monospacedDigit().fixedSize(horizontal: false, vertical: true)
-    .padding(16).frame(width: 420)
   }
 }
 

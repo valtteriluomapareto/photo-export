@@ -137,8 +137,10 @@ struct DestinationMenu: View {
     }
     .onChange(of: historyID) { _, _ in presented = nil }
     .popover(item: $presented) { result in
-      LastExportSummary(result: result, manager: manager)
-        .environment(\.revealDestination, drive.canRevealFiles ? drive.destinationId : nil)
+      ExportDetailsPanel(title: result.title) {
+        LastExportSummary(result: result, manager: manager)
+      }
+      .environment(\.revealDestination, drive.canRevealFiles ? drive.destinationId : nil)
     }
     .onDisappear { lookup?.cancel() }
     .alert("Couldn’t open the folder", isPresented: $missing) {

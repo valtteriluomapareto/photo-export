@@ -871,16 +871,6 @@ final class ExportRecordStore {
       recordedYear: record?.year, recordedMonth: record?.month)
   }
 
-  func isExportedForTile(
-    asset: AssetDescriptor, selection: ExportVersionSelection, livePhotosPaired: Bool
-  ) -> Bool {
-    _ = tileHistoryRevision
-    access(keyPath: \.recordsById[asset.id])
-    return isExportedUntracked(
-      asset: asset, selection: selection, livePhotosPaired: livePhotosPaired,
-      convertHEIC: convertHEICToJPEG)
-  }
-
   let coverageIndex = CoverageIndex()
 
   /// Photos dates can change. Timeline records follow the asset even across months.

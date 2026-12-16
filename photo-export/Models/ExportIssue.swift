@@ -55,13 +55,6 @@ struct ExportIssue: Identifiable, Equatable {
     return result
   }
 
-  /// Presentation refreshes do not replace the authoritative failed attempt.
-  func matchesFailure(_ other: Self) -> Bool {
-    id == other.id && destinationId == other.destinationId && scopeLabel == other.scopeLabel
-      && scopeKey == other.scopeKey && message == other.message && reason == other.reason
-      && failedAt == other.failedAt && retry == other.retry
-  }
-
   func primaryLine(locale: Locale) -> String {
     let date =
       creationDate.map {
@@ -72,16 +65,6 @@ struct ExportIssue: Identifiable, Equatable {
 
   var showsRetry: Bool {
     scopeKey != nil && variant != nil && !isCovered
-  }
-
-  /// A displayed retry must still refer to the authoritative failed attempt.
-  func retrySelection(in currentRows: [Self]) -> (
-    scope: AutoSyncRetryScopeKey, variant: ExportVariant, retry: RetryEntry
-  )? {
-    guard currentRows.contains(where: { $0.matchesFailure(self) }),
-      let scopeKey, let variant, let retry
-    else { return nil }
-    return (scopeKey, variant, retry)
   }
 
   var category: AutoSyncFailureCategory { retry?.category ?? .unknown }

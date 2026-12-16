@@ -45,6 +45,25 @@ struct TargetedRetryTests {
     return try #require(RetryTarget(row, manager: h.manager))
   }
 
+  @Test func metadataRefreshPreservesTargetUntilAttemptOrDestinationChanges() async throws {
+    let h = await fixture()
+    defer { close(h) }
+    let initial = try target(h)
+    let enriched = initial.issue.enriched(
+      with: .init(creationDate: Date(), originalFilename: "IMG.JPG"))
+    let current = try #require(RetryTarget(enriched, manager: h.manager))
+    #expect(current.isCurrent())
+    h.collectionStore.markVariantFailed(
+      assetId: "live", placement: .favorites(), variant: .originalPairedVideo,
+      error: "Different failure", at: Date().addingTimeInterval(10))
+    #expect(!current.isCurrent())
+    #expect(RetryTarget(enriched, manager: h.manager) == nil)
+    let newer = try target(h)
+    #expect(newer.isCurrent())
+    await h.collectionStore.configureAndWait(for: "B")
+    #expect(!newer.isCurrent())
+  }
+
   private func saved(_ h: ExportManagerHarness, _ id: String = "live") -> [ExportVariant:
     ExportVariantRecord]
   {
