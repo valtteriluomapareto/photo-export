@@ -35,7 +35,7 @@ Photo Export remembers progress for each destination and skips completed files o
 
 Open the destination menu in the toolbar to check the full backup path and available space, open the folder in Finder or import an existing backup. For months and albums with saved files, you can also reveal their folder in Finder.
 
-If a drive fills up or disconnects during a manual export, keep Photo Export open. Free up space or reconnect the original drive, then choose **Check Again**. When Photo Export verifies the folder, choose **Resume** to continue. Resuming an interrupted export may require temporary space on your Mac for the current file. The File menu also offers the available recovery actions. **Stop Queue** and quitting both clear pending work. Files already saved stay on disk.
+If a drive fills up or disconnects during a manual export, keep Photo Export open. Free up space or reconnect the original drive, then choose **Check Again**. When Photo Export verifies the folder, choose **Resume** to continue. Resuming an interrupted export may require temporary space on your Mac for the current file. If only half of a Live Photo was saved, Resume keeps the matching filename for the other half. The File menu also offers the available recovery actions. **Stop Queue** and quitting both clear pending work. Files already saved stay on disk.
 
 Choose **Last Export** from the destination menu to revisit the latest manual or automatic result for that backup, even when the drive is offline. The summary describes what happened during that export. Dismissing it leaves unresolved issues in **Export Issues**.
 

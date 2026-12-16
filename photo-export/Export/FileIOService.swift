@@ -418,6 +418,7 @@ private final class OpenDirectoryHandle: FileDirectoryHandle, @unchecked Sendabl
 /// Deliver the completed file through a retained directory, even if its path moves.
 struct RecoveryStage: Sendable {
   let url: URL
+  let validate: @Sendable () throws -> Void
   let remove: @Sendable () -> Void
 }
 
@@ -435,17 +436,32 @@ extension FileSystemService {
       try directoryIdentity(at: directory) == parent.identity
     else { throw RecoveryScope.ChangedFolder() }
     try folder.verifyPhysicalIdentity(at: root)
-    return try parent.copyStage(source, into: directory)
+    let stage = try parent.copyStage(source, into: directory, expectedPath: dest)
+    do {
+      try stage.validate()
+      return stage
+    } catch {
+      stage.remove()
+      throw error
+    }
   }
 }
 
 extension OpenDirectoryHandle {
-  fileprivate func copyStage(_ source: URL, into directory: URL) throws -> RecoveryStage {
+  fileprivate func copyStage(_ source: URL, into directory: URL, expectedPath: String) throws
+    -> RecoveryStage
+  {
     let input = open(source.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
     guard input >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
     defer { close(input) }
     let name = ".photo-export-\(UUID().uuidString).tmp"
-    let output = openat(descriptor, name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+    var sourceInfo = stat()
+    guard fstat(input, &sourceInfo) == 0 else {
+      throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+    }
+    let output = openat(
+      descriptor, name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC,
+      mode_t(sourceInfo.st_mode & 0o666))
     guard output >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
     var info = stat()
     guard fstat(output, &info) == 0 else {
@@ -455,7 +471,17 @@ extension OpenDirectoryHandle {
       throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
     }
     let inode = info.st_ino
-    let stage = RecoveryStage(url: directory.appendingPathComponent(name)) { [self] in
+    let device = info.st_dev
+    let url = directory.appendingPathComponent(name)
+    let stage = RecoveryStage(url: url) { [self] in
+      var pathInfo = stat()
+      var fileInfo = stat()
+      guard try physicalPath().path == expectedPath,
+        stat(directory.path, &pathInfo) == 0,
+        Int64(pathInfo.st_dev) == identity.device, UInt64(pathInfo.st_ino) == identity.inode,
+        lstat(url.path, &fileInfo) == 0, fileInfo.st_dev == device, fileInfo.st_ino == inode
+      else { throw RecoveryScope.ChangedFolder() }
+    } remove: { [self] in
       var current = stat()
       if fstatat(descriptor, name, &current, AT_SYMLINK_NOFOLLOW) == 0, current.st_ino == inode {
         unlinkat(descriptor, name, 0)

@@ -495,12 +495,14 @@ final class VariantExporter {
         }
         try checkOwnership(context, placement: job.placement)
       }
+      var commitContext = context
+      commitContext.recoveryStage = delivered
       let committedName = try await commitStaged(
         delivered?.url ?? tempURL, slot: slot, markedName: finalURL.lastPathComponent,
         descriptor: descriptor,
         job: job, variant: variant, relPath: relPath, subfolder: subfolder,
         acceptsEditedFallback: acceptsEditedFallback, mayAdoptExisting: mayAdoptExisting,
-        effects: effects, context: context)
+        effects: effects, context: commitContext)
       inFlight = nil
       measurement?.committed()
       logger.info(
@@ -673,8 +675,8 @@ final class VariantExporter {
     var markedName = markedName
     var collision: Error = FileIOService.destinationExistsError()
     for attempt in 1...Self.maxCommitAttempts {
-      if let folder = context.physicalFolder {
-        try await destinationIO.run { try folder.verifyPhysicalIdentity(at: context.root) }
+      if context.physicalFolder != nil {
+        try await destinationIO.run { try context.verifyRecoveryTarget() }
       }
       let commit = try await planCommit(
         stagedURL, slot: slot, descriptor: descriptor, job: job, variant: variant,
@@ -813,14 +815,14 @@ final class VariantExporter {
             switch commit {
             case .move(let stage, let url):
               try await destinationIO.run {
-                try context.physicalFolder?.verifyPhysicalIdentity(at: context.root)
+                try context.verifyRecoveryTarget()
                 try fileSystem.moveItemAtomically(from: stage, to: url)
               }
             case .adopt(let url, _, let identity):
               // A lookup error counts as a change: the variant plans again, and the planning
               // walk's own lookup then reports the real error.
               let current: FileItemIdentity? = try await destinationIO.run {
-                try context.physicalFolder?.verifyPhysicalIdentity(at: context.root)
+                try context.verifyRecoveryTarget()
                 return try? fileSystem.itemIdentity(at: url)
               }
               guard current == identity else { throw FileIOService.destinationExistsError() }

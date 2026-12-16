@@ -300,14 +300,17 @@ struct DriveRecoveryTests {
     try #require(!f.manager.recovery.isHolding)
     await gate.waitForEnter(count: 1)
     let moved = root.appendingPathComponent("Moved")
-    try FileManager.default.moveItem(at: original, to: moved)
     let replacement = original.appendingPathComponent(f.placement.relativePath)
-    try FileManager.default.createDirectory(at: replacement, withIntermediateDirectories: true)
     let sentinel = replacement.appendingPathComponent("unrelated.JPG")
-    try Data("keep".utf8).write(to: sentinel)
-    await gate.releaseAll()
-    await f.manager.currentTask?.value
-    await f.manager.recovery.settlement?.value
+    try await withCleanup {
+      try FileManager.default.moveItem(at: original, to: moved)
+      try FileManager.default.createDirectory(at: replacement, withIntermediateDirectories: true)
+      try Data("keep".utf8).write(to: sentinel)
+    } cleanup: {
+      await gate.releaseAll()
+      await f.manager.currentTask?.value
+      await f.manager.recovery.settlement?.value
+    }
     #expect(f.manager.recovery.isHolding)
     #expect(f.manager.queueCount == 5)
     #expect(f.manager.exportRequests.first?.failedCount == 0)
@@ -391,13 +394,16 @@ struct DriveRecoveryTests {
     await f.manager.checkRecovery(resume: true)
     await gate.waitForEnter(count: 1)
     let moved = f.destination.rootURL.appendingPathComponent("Moved")
-    try fm.moveItem(at: original, to: moved)
-    try fm.createDirectory(
-      at: original.appendingPathComponent(f.placement.relativePath),
-      withIntermediateDirectories: true)
-    await gate.releaseAll()
-    await f.manager.currentTask?.value
-    await f.manager.recovery.settlement?.value
+    try await withCleanup {
+      try fm.moveItem(at: original, to: moved)
+      try fm.createDirectory(
+        at: original.appendingPathComponent(f.placement.relativePath),
+        withIntermediateDirectories: true)
+    } cleanup: {
+      await gate.releaseAll()
+      await f.manager.currentTask?.value
+      await f.manager.recovery.settlement?.value
+    }
     #expect(f.manager.recovery.isHolding)
     let urls =
       render

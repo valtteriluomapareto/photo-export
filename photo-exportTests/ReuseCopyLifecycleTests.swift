@@ -74,6 +74,55 @@ struct ReuseCopyLifecycleTests {
     }
   }
 
+  @Test func resumedReuseRejectsAReplacedFavoritesFolderBeforeCommit() async throws {
+    let fixture = try await Fixture()
+    defer { fixture.cleanup() }
+    let root = fixture.destination.rootURL
+    fixture.destination.verifiesPhysicalFolder = true
+    fixture.destination.recoveryFolder = RecoveryFolder.inspect(root)
+    let manager = fixture.manager
+    fixture.files.moveError = CocoaError(.fileWriteOutOfSpace)
+    manager.startExportFavorites()
+    for task in manager.currentPreparationTasks { await task.value }
+    await manager.currentTask?.value
+    await manager.recovery.settlement?.value
+    try #require(manager.recovery.reason == .full)
+    fixture.files.moveError = nil
+
+    let moved = root.appendingPathComponent("Moved")
+    let fm = FileManager.default
+    let privateCopy = Observation()
+    fixture.files.copyHook = { _, output in
+      privateCopy.record(!output.path.hasPrefix(root.path + "/"))
+    }
+    fixture.files.identityHook = { stage in
+      guard stage.lastPathComponent.hasPrefix(".photo-export-"),
+        !fm.fileExists(atPath: moved.path)
+      else { return }
+      let directory = stage.deletingLastPathComponent()
+      try fm.moveItem(at: directory, to: moved)
+      try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+      try Data("keep".utf8).write(to: stage)
+    }
+    await manager.checkRecovery(resume: false)
+    await manager.checkRecovery(resume: true)
+    await manager.currentTask?.value
+    await manager.recovery.settlement?.value
+    #expect(privateCopy.observed)
+    #expect(fixture.writer.writeCalls.isEmpty)
+    #expect(manager.recovery.isHolding)
+    #expect(
+      fixture.collections.exportInfo(assetId: fixture.asset.id, placement: .favorites())?
+        .variants[.original]?.status != .done)
+    #expect(try fm.contentsOfDirectory(atPath: moved.path).isEmpty)
+    let directory = root.appendingPathComponent(ExportPlacement.favorites().relativePath)
+    let entries = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+    #expect(entries.count == 1)
+    let sentinel = try #require(entries.first)
+    #expect(sentinel.lastPathComponent.hasPrefix(".photo-export-"))
+    #expect(try Data(contentsOf: sentinel) == Data("keep".utf8))
+  }
+
   @Test
   func mainActorRespondsBeforeBlockedReuseCopyFinishes() async throws {
     let fixture = try await Fixture()
