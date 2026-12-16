@@ -71,8 +71,27 @@ final class RetryTarget: Equatable {
     return RetryTarget(fresh.issue, manager: manager, recoveredSettings: settings)
   }
 
+  /// Explain only exclusions known before looking up the current Photos asset.
+  var unavailableReason: String? {
+    Self.unavailableReason(for: variant, at: placement, settings: settings)
+  }
+
+  static func unavailableReason(
+    for variant: ExportVariant, at placement: ExportPlacement, settings: ExportSettingsSnapshot
+  ) -> String? {
+    if placement.kind.variantPolicy == .singleResource && variant != .original {
+      return "Shared Albums provide only one copy. This version can’t be retried."
+    }
+    if variant.isPairedVideo && !settings.livePhotosPaired {
+      return
+        "To retry the video, turn on “Export Live Photos as paired image + video” in Settings → Advanced."
+    }
+    return nil
+  }
+
   func isCurrent() -> Bool {
-    guard let manager, root == manager.exportDestination.selectedFolderURL,
+    guard unavailableReason == nil, let manager,
+      root == manager.exportDestination.selectedFolderURL,
       manager.destinationID(for: store) == issue.destinationId,
       ExportCommands.canStart(manager, store: store),
       manager.retryScheduler?.entry(for: issue) == expectedRetry,
@@ -137,7 +156,10 @@ final class RetryTarget: Equatable {
   }
 
   func acknowledge() {
-    guard let manager, let scope = issue.scopeKey, let expected = issue.retry,
+    // A failed manual retry updates the record without replacing its older
+    // automatic deadline. Acknowledge only the entry captured at submission.
+    guard let manager, let scope = issue.scopeKey, let expected = expectedRetry,
+      let failure = record.failureDate, expected == issue.retry || expected.lastFailedAt < failure,
       manager.destinationID(for: store) == issue.destinationId,
       manager.recordStoreRouter.variants(forAssetId: issue.assetId, placement: placement)[variant]?
         .status == .done

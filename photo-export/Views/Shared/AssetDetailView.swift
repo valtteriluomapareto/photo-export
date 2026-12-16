@@ -232,10 +232,19 @@ private struct AssetDetailStatusView: View {
           }
           return placement
         }()
-        let attempts = history.variants.compactMap { variant, record in
-          record.status == .failed && status.outstanding.contains(variant)
-            ? FailedAttempt(
-              assetID: asset.id, placement: retryPlacement, variant: variant, record: record) : nil
+        let attempts = history.variants.compactMap { variant, record -> FailedAttempt? in
+          guard record.status == .failed, record.reason != .editedUnavailableOriginalBackedUp,
+            record.reason != .pairedVideoUnavailable
+          else { return nil }
+          // The current output policy omits disabled versions from outstanding
+          // work. Keep those failures visible so Retry can explain the setting.
+          guard
+            status.outstanding.contains(variant)
+              || RetryTarget.unavailableReason(for: variant, at: retryPlacement, settings: settings)
+                != nil
+          else { return nil }
+          return FailedAttempt(
+            assetID: asset.id, placement: retryPlacement, variant: variant, record: record)
         }
         RetryFilesButton(
           manager: manager, destination: destination, attempts: attempts, inspector: true

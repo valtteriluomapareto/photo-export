@@ -206,7 +206,8 @@ struct ExportIssueRow: View {
             !canRetry || manager.hasActiveExportWork || manager.activeRunContext != nil
               || target?.isCurrent() != true
           )
-          .help("Retry only this file with the current export settings.")
+          .help(
+            target?.unavailableReason ?? "Retry only this file with the current export settings.")
         }
       }
       if !entry.isCovered && !entry.showsRetry {
@@ -219,6 +220,9 @@ struct ExportIssueRow: View {
       {
         Text("Wait for the export queue to finish before retrying.").font(.caption).foregroundStyle(
           .secondary)
+      } else if let reason = target?.unavailableReason {
+        Text(reason).font(.caption).foregroundStyle(.secondary).fixedSize(
+          horizontal: false, vertical: true)
       } else if entry.showsRetry && target?.isCurrent() != true {
         Text("Check your backup folder, then export the month or collection again.").font(.caption)
           .foregroundStyle(.secondary)

@@ -134,6 +134,7 @@ struct RetryFilesButton: View {
     if !attempts.isEmpty {
       let targets = attempts.compactMap { $0.target(for: manager, destination: destination) }
       if !targets.isEmpty {
+        let unavailable = targets.lazy.compactMap { $0.unavailableReason }.first
         let ready =
           !manager.hasActiveExportWork && manager.activeRunContext == nil
           && targets.allSatisfy { $0.isCurrent() }
@@ -145,9 +146,14 @@ struct RetryFilesButton: View {
         }
         .disabled(!ready)
         .help(
-          ready
-            ? "Retry only the failed files."
-            : "Wait for the current export or restore access to the backup.")
+          unavailable
+            ?? (ready
+              ? "Retry only the failed files."
+              : "Wait for the current export or restore access to the backup."))
+        if let unavailable {
+          Text(unavailable).font(.caption).foregroundStyle(.secondary).fixedSize(
+            horizontal: false, vertical: true)
+        }
       }
     }
   }

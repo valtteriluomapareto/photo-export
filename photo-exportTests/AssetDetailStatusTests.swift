@@ -145,6 +145,50 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(2)))
+    func inspectorExplainsDisabledMotionAndUpdatesWithSettings() async {
+      let h = await ExportManagerHarness(label: "InspectorMotion", destinationId: "A")
+      let window = HostedViewHarness.makeWindow(
+        contentRect: NSRect(x: -10_000, y: -10_000, width: 540, height: 640),
+        styleMask: [.borderless])
+      defer {
+        window.orderOut(nil)
+        window.contentView = nil
+        window.close()
+        h.manager.cancelAndClear()
+        h.store.drainSynchronously()
+        h.collectionStore.drainSynchronously()
+        h.dest.cleanup()
+        try? FileManager.default.removeItem(at: h.storeRoot)
+      }
+      let asset = TestAssetFactory.makeAsset(id: "live", isLivePhoto: true)
+      let place = ExportPlacement.favorites()
+      h.collectionStore.upsertPlacement(place)
+      for variant in [ExportVariant.original, .originalPairedVideo] {
+        h.collectionStore.markVariantFailed(
+          assetId: asset.id, placement: place, variant: variant, error: "Network", at: Date())
+      }
+      h.manager.livePhotosPairedExport = false
+      let library = PhotoLibraryManager(overrideService: h.photoLib)
+      window.contentView = NSHostingView(
+        rootView: AssetDetailView(asset: asset, placement: place)
+          .environment(library).environment(h.store).environment(h.collectionStore)
+          .environment(h.manager).environment(\.revealDestination, "A")
+          .environment(\.accessibilityEnabled, true))
+      window.orderFront(nil)
+      func rows() -> [String] { NativeViewAccess.texts(in: window) }
+      #expect(await observe(in: window) { rows().contains { $0.contains("Original failed") } })
+      let disabled = rows()
+      #expect(disabled.contains { $0.contains("Settings → Advanced") }, "\(disabled)")
+      #expect(disabled.contains { $0.contains("Retry 2 Failed Files") }, "\(disabled)")
+      h.manager.livePhotosPairedExport = true
+      #expect(
+        await observe(in: window) { rows().contains { $0.contains("Live Photo video failed") } })
+      let enabled = rows()
+      #expect(!enabled.contains { $0.contains("Settings → Advanced") }, "\(enabled)")
+      #expect(enabled.contains { $0.contains("Retry 2 Failed Files") }, "\(enabled)")
+    }
+
+    @Test(.timeLimit(.minutes(2)))
     func actualRowsFollowCurrentScopeWhileOneImageRequestRemainsHeld() async {
       let f = await Fixture()
       await withCleanup {
