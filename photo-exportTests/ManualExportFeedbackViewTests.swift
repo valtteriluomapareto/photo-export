@@ -178,6 +178,23 @@ import Testing
       return window.contentLayoutRect.size
     }
 
+    @Test(arguments: [RenderActivity.downloading, .rendering])
+    func visiblePhaseSurvivesLongFilename(activity: RenderActivity) async throws {
+      let f = await Fixture()
+      defer { f.close() }
+      let clock = TestClock()
+      let progress = ExportProgressState(clock: clock)
+      progress.totalJobsEnqueued = 2
+      progress.currentAssetFilename = String(repeating: "trip-", count: 40) + ".MOV"
+      progress.renderActivity = activity
+      clock.advance(by: 0.2)
+      f.show(progress: progress)
+      let window = try #require(f.window)
+      let phase = activity == .downloading ? "Downloading" : "Rendering"
+      try await f.renderBarrier()
+      #expect(NativeViewAccess.texts(in: window).contains(phase))
+    }
+
     @Test
     func progressContentWaitsForClockTicksAndShowsLatestValues() async throws {
       let f = await Fixture()
@@ -210,7 +227,7 @@ import Testing
       try #require(
         await observe(in: f.window) {
           contains("Export queue · 2 of 5 items", in: f)
-            && contains("Rendering edited latest.JPG", in: f)
+            && contains("Rendering", in: f) && contains("latest.JPG", in: f)
         })
       #expect(f.counter.count(for: "export-progress-body") > bodies)
     }

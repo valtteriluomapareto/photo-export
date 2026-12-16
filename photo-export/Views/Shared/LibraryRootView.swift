@@ -125,11 +125,13 @@ struct LibraryRootView: View {
       ToolbarItem(placement: .navigation) {
         sectionPicker
       }
+    }
+    .modifier(
       LibraryExportToolbar(
         section: section, selectionSet: selectionSet, focusedSelection: focusedSelection,
         timelineHistoryState: timelineHistoryState, destinationSelection: { focusedSelection },
         importAction: importAction)
-    }
+    )
     .sheet(
       isPresented: $isShowingImportSheet,
       onDismiss: {
@@ -579,7 +581,7 @@ private struct SelectedAssetDetailPane: View {
 }
 
 /// Collection readiness is owned beside the controls that consume it.
-private struct LibraryExportToolbar: ToolbarContent {
+private struct LibraryExportToolbar: ViewModifier {
   @Environment(CollectionExportRecordStore.self) private var collectionExportRecordStore
   let section: LibrarySection
   let selectionSet: Set<LibrarySelection>
@@ -587,11 +589,13 @@ private struct LibraryExportToolbar: ToolbarContent {
   let timelineHistoryState: RecordStoreState
   let destinationSelection: () -> LibrarySelection?
   let importAction: ImportBackupAction?
-  var body: some ToolbarContent {
-    ExportToolbarView(
-      section: section, selectionSet: selectionSet, focusedSelection: focusedSelection,
-      historyState: section == .timeline ? timelineHistoryState : collectionExportRecordStore.state,
-      destinationSelection: destinationSelection, importAction: importAction)
+  func body(content: Content) -> some View {
+    content.modifier(
+      ExportToolbarView(
+        section: section, selectionSet: selectionSet, focusedSelection: focusedSelection,
+        historyState: section == .timeline
+          ? timelineHistoryState : collectionExportRecordStore.state,
+        destinationSelection: destinationSelection, importAction: importAction))
   }
 }
 

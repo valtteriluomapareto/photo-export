@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct AutoSyncAwareExportButton: View {
+  @Environment(\.isEnabled) private var enabled
   @Environment(ExportManager.self) private var manager
   @State private var prompt: ExportCommands.Takeover?
   let title: String
@@ -16,14 +17,16 @@ struct AutoSyncAwareExportButton: View {
   }
 
   var body: some View {
-    Button(title) {
+    let reason = ExportCommands.unavailableReason(manager, store: store)
+    let command = ManualExportCommand(title: title, enabled: enabled && reason == nil) {
       prompt = ExportCommands.request(
         manager, store: store, label: title, scope: scope, perform: action)
     }
-    .disabled(!ExportCommands.canStart(manager, store: store))
-    .modifier(ExportActionHelp(reason: ExportCommands.unavailableReason(manager, store: store)))
-    .keyboardShortcut("e", modifiers: [.command, .option])
-    .exportTakeover($prompt, manager: manager)
+    Button(title, action: command.perform)
+      .disabled(!command.enabled)
+      .modifier(ExportActionHelp(reason: reason))
+      .focusedSceneValue(\.paneExport, command)
+      .exportTakeover($prompt, manager: manager)
   }
 }
 
@@ -112,5 +115,38 @@ struct QueueStopConfirmation: View {
     }
     .fixedSize(horizontal: false, vertical: true)
     .padding(22).frame(width: 440)
+  }
+}
+
+struct ManualExportCommand {
+  let title: String
+  let enabled: Bool
+  let action: () -> Void
+
+  func perform() {
+    if enabled { action() }
+  }
+}
+
+extension FocusedValues {
+  @Entry var toolbarExport: ManualExportCommand?
+  @Entry var paneExport: ManualExportCommand?
+}
+
+struct ManualExportMenu: View {
+  @FocusedValue(\.toolbarExport) private var toolbar
+  @FocusedValue(\.paneExport) private var pane
+
+  var body: some View {
+    if let toolbar {
+      Button(toolbar.title, action: toolbar.perform)
+        .disabled(!toolbar.enabled)
+        .keyboardShortcut("e", modifiers: .command)
+    }
+    if let pane {
+      Button(pane.title, action: pane.perform)
+        .disabled(!pane.enabled)
+        .keyboardShortcut("e", modifiers: [.command, .option])
+    }
   }
 }

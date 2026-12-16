@@ -9,6 +9,7 @@ import SwiftUI
 /// as the neighboring controls when macOS groups it with Settings.
 struct AutoSyncStatusPill: View {
   let state: AutoSyncState
+  var compact = false
 
   @Environment(\.openSettings) private var openSettings
 
@@ -20,10 +21,12 @@ struct AutoSyncStatusPill: View {
         Image(systemName: iconName)
           .foregroundStyle(iconTint)
           .font(.caption)
-        Text(label)
-          .font(.caption)
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
+        if !compact || !isDisabled {
+          Text(label)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+        }
       }
       .opacity(isDisabled ? 0.7 : 1.0)
     }
