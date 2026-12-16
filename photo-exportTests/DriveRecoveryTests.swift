@@ -138,6 +138,49 @@ struct DriveRecoveryTests {
     await f.close()
   }
 
+  @Test(arguments: [false, true])
+  func onlyAnExplicitStopHoldsAutoExportAfterInterruptedScan(stop: Bool) async throws {
+    let f = await Fixture()
+    let builder = FakeAutoSyncEnvironmentBuilder()
+    var auto = AutoSyncManager()
+    builder.userDefaults.set(true, forKey: AutoSyncManager.enabledDefaultsKey)
+    builder.destination.subject.send(
+      .init(stableId: "A", fingerprint: nil, isAvailable: true, safety: .safe))
+    builder.scopes.subject.send(.init(timeline: true))
+    auto.attach(to: builder.environment)
+    f.manager.retryScheduler = auto
+    let scan = AsyncCheckpoint()
+    f.photos.progressiveCheckpointByScopeKey["timeline:2026-9"] = scan
+    f.destination.recoveryFolder = folder
+    f.start()
+    await scan.waitForEnter(count: 1)
+    builder.exportRunner.subject.send(
+      .init(activeContext: nil, isManualActive: true, isAutoSyncActive: false))
+    builder.destination.subject.send(.none)
+    f.manager.interruptForDestinationUnavailable()
+    let stoppedAt = builder.clock.now()
+    if stop {
+      ExportCommands.Stop(f.manager)?.confirm(f.manager, autoSync: auto)
+      builder.clock.advance(by: 5)
+    }
+    await scan.releaseAll()
+    await f.manager.recovery.settlement?.value
+    #expect(!f.manager.hasActiveExportWork)
+    #expect(f.manager.progressState.notice?.message.contains("Scan incomplete") == true)
+    let held = builder.userDefaults.dictionary(forKey: "AutoSync.manualStops")?["A"] as? Date
+    #expect(held == (stop ? stoppedAt : nil))
+    builder.exportRunner.subject.send(.idle)
+    auto = AutoSyncManager()
+    auto.attach(to: builder.environment)
+    builder.destination.subject.send(
+      .init(stableId: "A", fingerprint: nil, isAvailable: true, safety: .safe))
+    builder.clock.advance(by: 120)
+    await auto.activeRunFanOutTask?.value
+    #expect(builder.exportRunner.receivedContexts.count == (stop ? 0 : 1))
+    #expect(f.writer.writeCalls.isEmpty)
+    await f.close()
+  }
+
   @Test func firstScanLostBeforeAdmissionExplainsHowToRestart() async {
     let f = await Fixture()
     let scan = AsyncCheckpoint()

@@ -175,7 +175,6 @@ struct DriveRecoveryRow: View {
       Button("Stop Queue…", action: showStop).disabled(reason == .ejecting)
     } else if reason != .ejecting && reason != .settling {
       Button {
-        manager.retryScheduler?.holdAfterManualStop()
         recovery.release()
       } label: {
         Text("Dismiss").frame(minHeight: 30).contentShape(Rectangle())

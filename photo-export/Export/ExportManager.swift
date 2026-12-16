@@ -1676,7 +1676,7 @@ final class ExportManager {
         resumeSettledQueue()
         return
       }
-      retryScheduler?.holdAfterManualStop(destination: exportRequests.first?.destinationID)
+      // ExportCommands installs a hold at the moment of confirmed Stop only.
       let notice = incomplete ? ExportProgressState.Notice(message: message) : stopNotice(message)
       cancelAndClear(destinationChanged: false)
       progressState.requests = exportRequests
