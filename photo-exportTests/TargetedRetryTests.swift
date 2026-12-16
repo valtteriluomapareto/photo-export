@@ -258,6 +258,65 @@ struct TargetedRetryTests {
     #expect(h.writer.writeCalls.count == (change == "same" ? 1 : 0))
   }
 
+  @Test(arguments: [ExportVariant.originalPairedVideo, .editedPairedVideo])
+  func disabledPairingRejectsWholeSelectionBeforeScanning(_ variant: ExportVariant) async throws {
+    let h = await fixture()
+    defer { close(h) }
+    h.manager.livePhotosPairedExport = false
+    h.manager.versionSelection = .edited
+    for version in [ExportVariant.original, variant] {
+      h.collectionStore.markVariantFailed(
+        assetId: "live", placement: .favorites(), variant: version, error: "Network", at: Date())
+    }
+    let prior = saved(h)
+    func attempt(_ version: ExportVariant) throws -> FailedAttempt {
+      FailedAttempt(
+        assetID: "live", placement: .favorites(), variant: version,
+        record: try #require(prior[version]))
+    }
+    let still = try #require(try attempt(.original).target(for: h.manager, destination: "A"))
+    let motion = try attempt(variant)
+    let blocked = try #require(motion.target(for: h.manager, destination: "A"))
+    #expect(still.isCurrent())
+    #expect(!blocked.isCurrent())
+    #expect(blocked.unavailableReason?.contains("Settings → Advanced") == true)
+    #expect(!h.manager.retryFailures([still, blocked]))
+    #expect(!h.manager.retryFailures([blocked, still]))
+    if h.manager.hasActiveExportWork { await h.manager.waitForQueueDrained() }
+    #expect(h.manager.exportRequests.isEmpty)
+    #expect(h.writer.writeCalls.isEmpty)
+    #expect(saved(h) == prior)
+    h.manager.livePhotosPairedExport = true
+    let enabled = try #require(motion.target(for: h.manager, destination: "A"))
+    #expect(enabled.isCurrent())
+    h.manager.livePhotosPairedExport = false
+    let restored = try #require(enabled.refreshed(for: h.manager))
+    #expect(restored.isCurrent())
+  }
+
+  @Test func sharedAlbumsCannotRetryAnotherVersion() async throws {
+    let h = await fixture()
+    defer { close(h) }
+    let place = ExportPlacement(
+      kind: .sharedAlbum, id: "shared", displayName: "Shared",
+      collectionLocalIdentifier: "shared", relativePath: "Collections/Shared Albums/Shared/",
+      createdAt: Date())
+    h.collectionStore.upsertPlacement(place)
+    for variant in ExportVariant.allCases {
+      h.collectionStore.markVariantFailed(
+        assetId: "live", placement: place, variant: variant, error: "Network", at: Date())
+      let record = try #require(
+        h.collectionStore.exportInfo(assetId: "live", placement: place)?.variants[variant])
+      let attempt = FailedAttempt(
+        assetID: "live", placement: place, variant: variant, record: record)
+      let choice = try #require(attempt.target(for: h.manager, destination: "A"))
+      #expect(choice.isCurrent() == (variant == .original))
+      if variant != .original {
+        #expect(choice.unavailableReason?.contains("Shared Albums") == true)
+      }
+    }
+  }
+
   @Test func firstTimelineFailureKeepsTheMonthBeforeWriting() async throws {
     let h = await fixture()
     defer { close(h) }
