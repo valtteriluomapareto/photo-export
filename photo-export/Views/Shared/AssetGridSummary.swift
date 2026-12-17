@@ -36,30 +36,36 @@ struct AssetGridSummary: View, Equatable {
         ? "All items are already exported." : "All remaining items are queued."
     }()
     let button = appending ? "Add to Queue" : title
-    HStack {
-      if history == .loading {
-        Label(ManualExportAvailability.loadingHistoryText, systemImage: "clock")
-          .foregroundStyle(.secondary)
-      } else if history != .ready {
-        Text("Export history unavailable").font(.subheadline).foregroundStyle(.secondary)
-      } else if checking && hasCompleteSnapshot {
-        Text("Checking queued items…").font(.subheadline).foregroundStyle(.secondary)
-      } else if let counts {
-        ViewThatFits(in: .horizontal) {
-          HStack(spacing: 8) { labels(counts, appending: appending) }
-          VStack(alignment: .leading, spacing: 2) { labels(counts, appending: appending) }
+    let covered = !checking && !assets.isEmpty && counts?.pending == 0 && availability.canStart
+    HStack(spacing: 12) {
+      VStack(alignment: .leading, spacing: 5) {
+        Text(scope).font(.system(size: 20, weight: .semibold)).lineLimit(1).help(scope)
+        if history == .loading {
+          Label(ManualExportAvailability.loadingHistoryText, systemImage: "clock")
+            .foregroundStyle(.secondary)
+        } else if history != .ready {
+          Text("Export history unavailable").font(.subheadline).foregroundStyle(.secondary)
+        } else if checking && hasCompleteSnapshot {
+          Text("Checking queued items…").font(.subheadline).foregroundStyle(.secondary)
+        } else if let counts {
+          labels(counts)
+        } else {
+          Text("\(assets.count, format: .number) items").foregroundStyle(.secondary)
         }
-        .font(.subheadline)
-      } else {
-        Text(hasCompleteSnapshot ? "Checking queue…" : "\(assets.count) photos")
-          .font(.subheadline).foregroundStyle(.secondary)
       }
-      Spacer()
+      Spacer(minLength: 0)
       AutoSyncAwareExportButton(
         button, store: placement?.kind == .timeline ? .timeline : .collection,
         scope: "\(scope) · \(pending) pending", action: action
       )
-      .buttonStyle(.bordered)
+      .buttonStyle(.borderedProminent)
+      .controlSize(.large)
+      .buttonBorderShape(.roundedRectangle(radius: 8))
+      .fixedSize()
+      // Keep the command and any takeover sheet mounted as the last item settles.
+      .opacity(covered ? 0 : 1)
+      .accessibilityHidden(covered)
+      .allowsHitTesting(!covered)
       .accessibilityIdentifier(
         placement?.kind == .timeline ? "month-export-primary" : "collection-export-primary"
       )
@@ -72,21 +78,36 @@ struct AssetGridSummary: View, Equatable {
       )
       .accessibilityHint(reason ?? help)
     }
+    .frame(minHeight: 86)
+    .padding(.horizontal, 6)
   }
 
-  @ViewBuilder private func labels(_ counts: Counts, appending: Bool) -> some View {
-    let all = counts.exported == assets.count && !assets.isEmpty
-    let symbol =
-      all ? "checkmark.circle.fill" : (counts.exported == 0 ? "circle" : "circle.lefthalf.filled")
-    Label("\(counts.exported)/\(assets.count) exported", systemImage: symbol)
-      .foregroundColor(all ? .green : (counts.exported == 0 ? .secondary : .orange))
-    if counts.queued > 0 { Text("\(counts.queued) queued").foregroundStyle(.secondary) }
-    if appending && counts.pending > 0 {
-      Text("\(counts.pending) pending").foregroundStyle(.secondary)
+  private func labels(_ counts: Counts) -> some View {
+    let total = assets.count
+    let singular = total == 1
+    let noun =
+      counts.videos == 0
+      ? (singular ? "photo" : "photos")
+      : counts.videos == total ? (singular ? "video" : "videos") : "items"
+    return HStack(spacing: 6) {
+      if counts.pending > 0 {
+        Circle().fill(Color.blue).frame(width: 8, height: 8).accessibilityHidden(true)
+      } else if total > 0 && counts.queued == 0 {
+        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityHidden(true)
+      }
+      Text("\(counts.exported, format: .number) of \(total, format: .number) \(noun) exported")
+      if counts.queued > 0 {
+        Text("·").accessibilityHidden(true)
+        Text("\(counts.queued) queued")
+      }
     }
+    .font(.system(size: 13))
+    .foregroundStyle(.secondary)
+    .monospacedDigit()
   }
 
   private struct Counts {
+    var videos = 0
     var exported = 0
     var queued = 0
     var pending = 0
@@ -96,7 +117,9 @@ struct AssetGridSummary: View, Equatable {
     #if DEBUG
       counter?.record("summaryScan")
     #endif
-    guard let placement else { return Counts(pending: assets.count) }
+    guard let placement else {
+      return Counts(videos: assets.count { $0.mediaType == .video }, pending: assets.count)
+    }
     let settings = ExportSettingsSnapshot(
       selection: versionSelection, livePhotosPaired: livePhotosPaired,
       convertHEICToJPEG: manager.convertHEICToJPEG)
@@ -105,6 +128,7 @@ struct AssetGridSummary: View, Equatable {
     if appending { manager.reservations.observe(placement) }
     var counts = Counts()
     for asset in assets {
+      if asset.mediaType == .video { counts.videos += 1 }
       let exported =
         placement.kind == .timeline
         ? manager.exportRecordStore.isExported(asset: asset, settings: settings)

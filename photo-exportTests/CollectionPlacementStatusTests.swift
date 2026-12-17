@@ -461,7 +461,7 @@ import Testing
       try #require(
         await observe(in: f.window) {
           f.counter.count(for: "asset-tile-body:changed-asset") > 0
-            && (summary("0/1", in: f) || summary("1/1", in: f))
+            && (summary("0 of 1 photo", in: f) || summary("1 of 1 photo", in: f))
         }, "Wait for the actual asset tile and native summary before checking status")
     }
 
@@ -475,7 +475,7 @@ import Testing
           sourceLocation: sourceLocation)
       }
       #expect(
-        await observe(in: f.window) { summary(exported ? "1/1" : "0/1", in: f) },
+        await observe(in: f.window) { summary(exported ? "1 of 1 photo" : "0 of 1 photo", in: f) },
         sourceLocation: sourceLocation)
       if let id = f.sidebarFolderId {
         #expect(
@@ -603,7 +603,7 @@ import Testing
       let mutations = f.records.mutationCounter
       f.show()
       try await loaded(f)
-      let initial = await observe { summary("1/1", in: f) }
+      let initial = await observe { summary("1 of 1 photo", in: f) }
       try #require(initial)
       f.service.collectionTree = f.currentTree
       f.library.invalidateCache(changedThumbnailAssetIDs: [])
@@ -621,7 +621,7 @@ import Testing
         f.library.invalidateCache(changedThumbnailAssetIDs: [])
         f.library.libraryRefresh.flush()
         let missing = await observe {
-          summary("0/1", in: f)
+          summary("0 of 1 photo", in: f)
         }
         #expect(missing)
         #expect(f.records.mutationCounter == currentMutations)
@@ -647,21 +647,21 @@ import Testing
       f.records.flushPendingNotifications()
       f.show(selectionOverride: .favorites)
       let original = await observe {
-        summary("1/1", in: f)
+        summary("1 of 1 photo", in: f)
           && badge("1 of 1 photo exported", id: "favorites", in: f)
       }
       try #require(original)
       try await f.records.flush()
       await f.records.configureAndWait(for: "B")
       let other = await observe {
-        summary("0/1", in: f)
+        summary("0 of 1 photo", in: f)
           && badge("1", id: "favorites", in: f)
       }
       #expect(other)
       #expect(f.records.placements.isEmpty)
       await f.records.configureAndWait(for: "A")
       let restored = await observe {
-        summary("1/1", in: f)
+        summary("1 of 1 photo", in: f)
           && badge("1 of 1 photo exported", id: "favorites", in: f)
       }
       #expect(restored)

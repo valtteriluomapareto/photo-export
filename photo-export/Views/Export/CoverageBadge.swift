@@ -91,9 +91,13 @@ struct CoverageBadge: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(description(result))
       } else if let exported = result.exported, exported > 0 {
-        Text("\(total - exported) pending")
-          .foregroundStyle(.secondary)
-          .accessibilityLabel(description(result))
+        HStack(spacing: 5) {
+          Circle().fill(.blue).frame(width: 7, height: 7)
+            .overlay(Circle().stroke(.white, lineWidth: 1))
+          Text("\(total)").foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(description(result))
       } else if result.unavailable {
         Text("\(total)").foregroundStyle(.secondary).accessibilityLabel(description(result))
       } else {

@@ -10,7 +10,7 @@ struct ExportToolbarView: ViewModifier {
 
   /// Drives the primary action button's label and target. Timeline shows
   /// "Export All"; Collections shows "Export All Albums" by default and flips to
-  /// "Export Folder" or "Export N Items" depending on the multi-selection shape.
+  /// "Export Folder" or "Export N Selections" depending on the multi-selection shape.
   let section: LibrarySection
   /// Current sidebar multi-selection. The toolbar normalizes this into per-section
   /// dispatch buckets at action time. Empty set → the section's "Export All" path.
@@ -63,9 +63,8 @@ struct ExportToolbarView: ViewModifier {
         ToolbarItem(placement: .automatic) { settingsButton }
         ToolbarItem(placement: .primaryAction) {
           Button(command.title, action: command.perform)
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.bordered)
             .controlSize(.large)
-            .tint(.accentColor)
             .accessibilityIdentifier("manual-export-primary")
             .disabled(!command.enabled)
             .help(

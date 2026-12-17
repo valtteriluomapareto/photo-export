@@ -299,7 +299,7 @@ import Testing
         } else if layout == .grid || layout == .fullWindow {
           try #require(
             await observe(in: window) {
-              NativeViewAccess.containsText("0/60 exported", in: hostedWindow)
+              NativeViewAccess.containsText("0 of 60 photos exported", in: hostedWindow)
                 && !service.startCachingCalls.isEmpty
             })
         }

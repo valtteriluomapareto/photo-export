@@ -228,7 +228,7 @@ struct CollectionsSidebarView: View {
 
   /// Number of collection-shaped items in the current selection. Drives the context-menu
   /// label: when ≥2, a right-clicked row that is part of the selection should advertise
-  /// "Export N Items" instead of the row's own per-kind action so the toolbar and menu
+  /// "Export N Selections" instead of the row's own per-kind action so the toolbar and menu
   /// don't contradict each other (HIG: predictability).
   fileprivate var multiSelectionCount: Int {
     selectionSet.filter(\.isCollection).count
@@ -466,7 +466,7 @@ private struct FolderRow: View {
         // Finder-style: right-click on a row in the multi-selection acts on the
         // whole selection. The toolbar already advertises this action; the menu
         // matches so the two surfaces never contradict.
-        let label = "Export \(multiSelectionCount) Items"
+        let label = "Export \(multiSelectionCount) Selections"
         Button(label) {
           prompt = ExportCommands.request(
             exportManager, store: .collection, label: label, perform: runMultiExport)

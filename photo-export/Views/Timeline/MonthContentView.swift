@@ -72,14 +72,7 @@ struct MonthContentView: View, Equatable {
       // swiftlint:disable:next redundant_discardable_let
       let _ = bodyCounter?.record("month-grid-body")
     #endif
-    VStack(alignment: .leading, spacing: 12) {
-      // Header with Month and Year
-      Text("\(MonthFormatting.name(for: month)) \(String(year))")
-        .font(.title2)
-        .fontWeight(.semibold)
-        .padding(.top, 8)
-
-      // Export summary with action
+    VStack(alignment: .leading, spacing: 0) {
       AssetGridSummary(
         assets: viewModel.assets,
         hasCompleteSnapshot: viewModel.hasCompleteSnapshot(
@@ -92,10 +85,7 @@ struct MonthContentView: View, Equatable {
 
       // Grid of thumbnails
       ScrollView {
-        let columns = [
-          GridItem(.adaptive(minimum: 100, maximum: 160), spacing: 10, alignment: .top)
-        ]
-        LazyVGrid(columns: columns, spacing: 10) {
+        LazyVGrid(columns: ThumbnailView.columns, spacing: ThumbnailView.spacing) {
           ForEach(viewModel.assets) { asset in
             TimelineAssetTile(
               asset: asset, placement: .timeline(year: year, month: month),
@@ -104,14 +94,14 @@ struct MonthContentView: View, Equatable {
           }
         }
         .scrollTargetLayout()
-        .padding(.top, 4)
+        .padding(6)
       }
       .environment(\.gridThumbnailAssets, viewModel.thumbnailAssets)
       .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.01) { ids in
         Task { await viewModel.updateVisibleAssetIDs(ids) }
       }
     }
-    .padding(.horizontal)
+    .padding(.horizontal, 14)
     .overlay(overlayViews)
     .task(id: "\(year)-\(month)") {
       let query = PhotoLibraryQuery(scope: .timeline(year: year, month: month))

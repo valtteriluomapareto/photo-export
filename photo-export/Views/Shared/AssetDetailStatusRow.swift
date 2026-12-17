@@ -16,6 +16,12 @@ struct AssetDetailStatusRow: Equatable {
       supplied
       ?? AssetExportStatus(asset: asset, kind: kind, variants: variants, settings: settings)
     guard status.state != .unavailable else { return [] }
+    // The headline already describes a missing plain original.
+    if status.state == .missing, kind != .sharedAlbum, variants.isEmpty,
+      status.required == [.original]
+    {
+      return []
+    }
     let fallback =
       kind != .sharedAlbum
       && ExportCompletionPolicy.satisfiesEditedFallback(

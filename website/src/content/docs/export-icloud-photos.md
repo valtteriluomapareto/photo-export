@@ -34,7 +34,7 @@ Click **Choose Folder** and select your external hard drive or any local folder.
 
 Browse your library two ways via the **Timeline / Collections** segmented control above the sidebar:
 
-- **Timeline** — your library by year and month. Click a month to preview its thumbnails and full-size photos. During a Photos refresh, the sidebar keeps the previous pending count for unchanged months and years.
+- **Timeline** — your library by year and month. Click a month to preview its thumbnails and full-size photos. During a Photos refresh, the sidebar keeps the partial indicator for unchanged months and years. A blue dot beside the total means some items have been exported. Hover to see how many.
 - **Collections** — your **Favorites**, every album and folder you've created in Photos, and any **iCloud shared albums** you participate in. Click an album to preview its contents. Shared albums sit in their own sidebar section because they export at reduced quality — see [Shared albums (reduced fidelity)](/photo-export/features/#shared-albums-reduced-fidelity). (Smart albums other than Favorites aren't included.)
 
 The selected full-size preview follows edits and reverts in Photos without needing to select another asset. It keeps the current image visible while the revised version loads.
@@ -55,7 +55,7 @@ Once you've picked a scope, decide what to write. Open **Settings → Advanced**
 Then export:
 
 - **Timeline:** navigate to a month and click **Export Month**, or click **Export All** in the toolbar to queue the whole library.
-- **Collections:** select **Favorites** or any album and click **Export Favorites** / **Export Album**, or click **Export All Albums** in the toolbar to queue Favorites and every user album, including nested albums. This batch excludes Shared Albums. A single selected Shared Album gets **Export Shared Album** instead; multiple sidebar selections show **Export N Items** and export that selection. A folder's content-pane button (**Export 1 Album** / **Export N Albums**) exports its descendant albums, or narrows to selected child tiles when present.
+- **Collections:** select **Favorites** or any album and click **Export Favorites** / **Export Album**, or click **Export All Albums** in the toolbar to queue Favorites and every user album, including nested albums. This batch excludes Shared Albums. A single selected Shared Album gets **Export Shared Album** instead; multiple sidebar selections show **Export N Selections** and export that selection. A folder's content-pane button (**Export 1 Album** / **Export N Albums**) exports its descendant albums, or narrows to selected child tiles when present.
 
 The app organizes the output on disk:
 

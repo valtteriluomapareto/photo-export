@@ -43,13 +43,13 @@ Automatic retry times show when a file becomes eligible. After stopping a manual
 
 Use **Retry** in **Settings → Export Issues** to retry just the failed file. To retry a Live Photo video, enable **Export Live Photos as paired image + video** in **Settings → Advanced**. You can also retry failed files from a photo or an export summary. This works with Auto Export off and keeps successful copies in place. A successful retry clears the previous automatic retry for that file. Retrying both parts of a Live Photo together counts as one item per location. Settings shows the retry result separately from other exports in the queue.
 
-A sidebar checkmark means the current photos meet your export settings in the history for this destination. **Pending** shows how many still need work. During a Photos refresh, unchanged Timeline rows keep their last pending count. **Queued** shows how many are waiting to export. The app checks files on disk separately.
+A sidebar checkmark means the current photos meet your export settings in the history for this destination. A blue dot beside a sidebar total means some items have been exported. Hover for the exact count. Unchanged Timeline rows keep that indicator while Photos refreshes. **Queued** shows how many are waiting to export. The app checks files on disk separately.
 
-Select a thumbnail to see which files were saved for that month or album, which are queued, and what still needs exporting. **Show in Finder** looks for saved copies under their recorded filenames. If only some files are accessible, Finder opens those files and Photo Export reports how many it found.
+In a month or album, a blue dot marks a photo that still needs exporting. Completed thumbnails have no status badge. Select a thumbnail to see which files were saved for that month or album, which are queued, and what still needs exporting. **Show in Finder** looks for saved copies under their recorded filenames. If only some files are accessible, Finder opens those files and Photo Export reports how many it found.
 
 VoiceOver announces the current group, progress milestones, pauses and results. Focus the destination menu to hear the full backup path.
 
-Check **File** for the current export actions and their shortcuts. **⌘E** runs the named toolbar action. Use **⌥⌘E** to export the current pane or selected folder tiles. **Stop Queue** keeps saved files and clears the whole queue. Stopping a manual export leaves Auto Export enabled if it was on. Stopping an automatic run asks you to turn it off.
+Check **File** for the current export actions and their shortcuts. **⌘E** runs the named toolbar action. **Export N Selections** counts selected scopes, with each year covering its months. Use **⌥⌘E** to export the current pane or selected folder tiles. **Stop Queue** keeps saved files and clears the whole queue. Stopping a manual export leaves Auto Export enabled if it was on. Stopping an automatic run asks you to turn it off.
 
 ## What gets saved
 

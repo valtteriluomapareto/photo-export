@@ -55,7 +55,7 @@ struct AssetDetailView: View {
     GeometryReader { geometry in
       let pixelSize = Self.previewPixelSize(points: geometry.size, scale: displayScale)
       let identity = loadIdentity(pixelSize: pixelSize)
-      VStack(spacing: 12) {
+      VStack(spacing: 25) {
         if let asset {
           let preview = imageLoader.state(for: asset.id)
           ZStack {
@@ -63,7 +63,6 @@ struct AssetDetailView: View {
               Image(nsImage: fullImage)
                 .resizable()
                 .scaledToFit()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if preview.isLoading {
               Rectangle()
                 .fill(Color.gray.opacity(0.15))
@@ -74,12 +73,12 @@ struct AssetDetailView: View {
                 .overlay(Text(errorMessage).foregroundColor(.red))
             }
           }
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .frame(maxWidth: .infinity)
 
           metadataView(for: asset, compact: geometry.size.width < 380)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 26)
-            .padding(.bottom, 24)
+            .layoutPriority(1)
         } else {
           VStack(spacing: 8) {
             Spacer()
@@ -93,6 +92,8 @@ struct AssetDetailView: View {
           .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
       }
+      .padding(.vertical, 18)
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
       .task(id: identity) {
         await imageLoader.load(
           for: identity.assetId, using: photoLibraryManager, pixelSize: pixelSize
@@ -114,14 +115,14 @@ struct AssetDetailView: View {
 
   private func metadataView(for asset: AssetDescriptor, compact: Bool) -> some View {
     let details = detailsAssetId == asset.id ? details : nil
-    return VStack(alignment: .leading, spacing: 6) {
+    return VStack(alignment: .leading, spacing: 5) {
       if let name = details?.originalFilename {
         Text(name)
           .font(.system(size: 15, weight: .semibold))
           .lineLimit(2).truncationMode(.middle).help(name)
       }
-      Text(metadata(asset, details: details)).foregroundStyle(.secondary)
-      Divider().padding(.vertical, 12)
+      Text(metadata(asset, details: details)).font(.system(size: 12)).foregroundStyle(.secondary)
+      Divider().padding(.vertical, 13)
       AssetDetailStatusView(asset: asset, placement: placement, scope: scope, compact: compact)
     }
     .font(.callout)
@@ -131,7 +132,7 @@ struct AssetDetailView: View {
     var parts: [String] = []
     if let date = asset.creationDate { parts.append(dateFormatter.string(from: date)) }
     parts.append(mediaTypeString(from: asset.mediaType))
-    parts.append("\(asset.pixelWidth) × \(asset.pixelHeight)")
+    parts.append("\(asset.pixelWidth)\u{00a0}×\u{00a0}\(asset.pixelHeight)")
     if let bytes = details?.fileSize { parts.append(formattedFileSize(bytes)) }
     if asset.mediaType == .video { parts.append(String(format: "%.0fs", asset.duration)) }
     if asset.hasAdjustments { parts.append("Edited in Photos") }
@@ -205,9 +206,13 @@ private struct AssetDetailStatusView: View {
         ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
         : AnyLayout(HStackLayout(spacing: 8))
       layout {
-        Label(headline, systemImage: status.state.symbol)
-          .lineLimit(2)
-          .help(headline)
+        Label {
+          Text(headline)
+        } icon: {
+          Image(systemName: status.state.symbol).foregroundStyle(status.state.tint)
+        }
+        .lineLimit(2)
+        .help(headline)
         if !compact { Spacer(minLength: 0) }
         if let manager, let placement, history.ready,
           history.variants.values.contains(where: { $0.status == .done }),
