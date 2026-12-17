@@ -159,16 +159,11 @@ struct QueueProgressRow: View {
 
   private var status: some View {
     VStack(alignment: .leading, spacing: 8) {
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 10) {
-          title
-          Spacer(minLength: 0)
-          secondary
-        }
-        VStack(alignment: .leading, spacing: 3) {
-          title
-          secondary
-        }
+      // Let a changing filename give up space before it can move the whole library.
+      HStack(spacing: 10) {
+        title.layoutPriority(1)
+        Spacer(minLength: 0)
+        secondary
       }
       Group {
         if snapshot.queue.preparing {
@@ -207,7 +202,11 @@ struct QueueProgressRow: View {
     {
       HStack(spacing: 5) {
         Text(activity == .downloading ? "Downloading" : "Rendering").fixedSize()
-        Text(subtitle).lineLimit(1).truncationMode(.middle)
+        ViewThatFits(in: .horizontal) {
+          Text(subtitle).fixedSize()
+          Text(group.isEmpty ? name : group).lineLimit(1).truncationMode(.middle)
+        }
+        .accessibilityLabel(subtitle)
       }
       .foregroundStyle(.secondary)
     } else if !subtitle.isEmpty || !snapshot.activity.isEmpty {

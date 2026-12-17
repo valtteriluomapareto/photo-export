@@ -178,6 +178,30 @@ import Testing
       return window.contentLayoutRect.size
     }
 
+    @Test(arguments: [CGFloat(1000), 1360])
+    func queueHeightStaysStableAsFilesAndActivityChange(width: CGFloat) async {
+      let f = await Fixture()
+      defer { f.close() }
+      var snapshot = ExportProgressState.Presentation()
+      snapshot.placement = .timeline(year: 2026, month: 1)
+      snapshot.totalJobsEnqueued = 1240
+      snapshot.queue.writing = true
+      for completed in [999, 1000] {
+        snapshot.totalJobsCompleted = completed
+        for filename in [nil, "IMG_8322.HEIC", String(repeating: "trip-", count: 40) + ".MOV"] {
+          snapshot.currentAssetFilename = filename
+          for activity in [nil, RenderActivity.downloading, .rendering] {
+            snapshot.renderActivity = activity
+            let row = QueueProgressRow(detailsID: .constant(nil), snapshot: snapshot)
+              .environment(f.manager).frame(width: width)
+            let size = NSHostingController(rootView: row)
+              .sizeThatFits(in: CGSize(width: width, height: 500))
+            #expect(size.height == 72)
+          }
+        }
+      }
+    }
+
     @Test(arguments: [RenderActivity.downloading, .rendering])
     func visiblePhaseSurvivesLongFilename(activity: RenderActivity) async throws {
       let f = await Fixture()
