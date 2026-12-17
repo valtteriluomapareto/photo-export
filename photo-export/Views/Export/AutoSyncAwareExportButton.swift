@@ -78,21 +78,12 @@ struct QueueStopConfirmation: View {
       Text("Stop the entire export queue?").font(.headline)
       if let remaining {
         let count = remaining == 1 ? "1 item" : "\(remaining.formatted()) items"
-        Text(
+        let scope =
           manager.isPreparingExport
-            ? "\(count) remaining so far. Stop will also end the scan."
-            : "\(count) remaining across the queue.")
-        if let receipt = manager.progressState.currentReceipt {
-          let pending = receipt.groups.filter { $0.remaining > 0 || $0.scanning }
-          ForEach(pending.prefix(3)) { group in
-            Text("\(group.title) · \(group.remaining) remaining").lineLimit(2)
-          }
-          if pending.count > 3 { Text("And \(pending.count - 3) more groups") }
-        }
-        Text("Files already saved will stay on disk. An item being saved may finish.")
-        if manager.canTogglePause && !manager.isPaused {
-          Text("Use Pause if you want to resume this queue later.")
-        }
+          ? "\(count) remaining so far. The scan will stop."
+          : "\(count) remaining."
+        let write = manager.progressState.queue.writing ? " The current item may finish." : ""
+        Text(scope + " Files already saved will stay on disk." + write)
         if stop.automatic {
           Text("This also turns off future Auto Exports until you enable them again in Settings.")
         } else if autoSync.isEnabled {

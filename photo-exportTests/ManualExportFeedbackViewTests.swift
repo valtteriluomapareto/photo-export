@@ -178,7 +178,29 @@ import Testing
       return window.contentLayoutRect.size
     }
 
-    @Test(arguments: [CGFloat(1000), 1360])
+    @Test(arguments: [1, 3, 20])
+    func queueDetailsFitShortQueuesAndScrollAfterSixGroups(count: Int) throws {
+      let batch = UUID()
+      let requests = (1...count).map { index in
+        let request = ExportRequest(
+          batchID: batch, source: .manual, generation: 1, store: .timeline,
+          destinationID: "A", root: nil, settings: .init(selection: .edited))
+        request.title = "Month \(index)"
+        request.admit(jobs: 644, alreadyComplete: 0, deferred: 0)
+        request.finishScan(failed: false)
+        return request
+      }
+      let receipt = try #require(QueueReceipt(requests: requests, active: requests[count / 2].id))
+      let view = QueueDetails(snapshot: .init(), receipt: receipt, showIssues: nil)
+        .frame(width: 388)
+      let size = NSHostingController(rootView: view)
+        .sizeThatFits(in: CGSize(width: 388, height: 900))
+      let visible = CGFloat(min(count, 6))
+      #expect(size.height >= 40 * visible)
+      #expect(size.height <= 52 * visible)
+    }
+
+    @Test(arguments: [CGFloat(900), 1000, 1360])
     func queueHeightStaysStableAsFilesAndActivityChange(width: CGFloat) async {
       let f = await Fixture()
       defer { f.close() }
@@ -656,6 +678,28 @@ import Testing
       progress.requests = []
       progress.flushPresentation()
       try #require(await observe(in: window) { f.counter.count(for: "details-closed") > 0 })
+    }
+
+    @Test func deferredItemsKeepMatchedResultVisible() async throws {
+      let f = await Fixture()
+      defer { f.close() }
+      let request = ExportRequest(
+        batchID: UUID(), source: .manual, generation: 1, store: .timeline,
+        destinationID: "A", root: f.manager.exportDestination.selectedFolderURL,
+        settings: .init(selection: .edited))
+      request.admit(jobs: 1, alreadyComplete: 0, deferred: 1)
+      request.finishScan(failed: false)
+      let effects = ExportJobEffects()
+      effects.wrote = true
+      request.settle(effects)
+      let progress = f.manager.progressState
+      progress.requests = [request]
+      f.manager.lastExport.finish([request])
+      progress.manualSummary = .init(completedCount: 1, failedCount: 0, failureMessage: nil)
+      f.show()
+      try await f.renderBarrier()
+      #expect(progress.manualSummary?.isDismissed == false)
+      #expect(contains("Export incomplete", in: f))
     }
 
     @Test func successExpiryHidesCompletedSummary() async throws {

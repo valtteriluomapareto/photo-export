@@ -7,10 +7,6 @@ struct LastExportSummary: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       Text(result.caption)
-      if let root = result.root {
-        Text(root.path).lineLimit(2).truncationMode(.middle).help(root.path)
-          .textSelection(.enabled).foregroundStyle(.secondary)
-      }
       Divider()
       if let legacy = result.legacy {
         Text(
@@ -18,31 +14,21 @@ struct LastExportSummary: View {
         )
         Text("This version didn’t record separate totals for new files and existing files.")
       } else {
-        ScrollView {
-          VStack(alignment: .leading, spacing: 10) {
-            ForEach(result.groups) { group in
-              VStack(alignment: .leading, spacing: 2) {
-                Text(group.title).fontWeight(.medium).lineLimit(2).help(group.title)
-                Text(group.outcomes.isEmpty ? group.state.rawValue : group.outcomes)
-                  .foregroundStyle(.secondary)
-                Text(group.options).font(.caption).foregroundStyle(.secondary)
-                if group.scanIncomplete {
-                  Text("Scan incomplete. Counts include only items found.").foregroundStyle(.orange)
-                }
-              }.frame(maxWidth: .infinity, alignment: .leading)
-            }
-          }
+        ViewThatFits(in: .vertical) {
+          groups.fixedSize(horizontal: false, vertical: true)
+          ScrollView { groups }
         }
-        .frame(height: min(250, CGFloat(result.groups.count) * 80))
-        Divider()
-        SharedAlbumOutputNote()
-        Text(result.totals).fontWeight(.medium)
+        .frame(maxHeight: 260)
+        if result.groups.count > 1 {
+          Divider()
+          Text(result.totals).fontWeight(.medium)
+        }
       }
       if manager.lastExport.unsaved.contains(result.destination) {
         Text("Couldn’t save this result. It’s available until you quit.").foregroundStyle(.orange)
       }
-      Text("This summary describes that export. It doesn’t check which files are on disk now.")
-        .foregroundStyle(.secondary).font(.caption)
+      Text("This record doesn’t verify files on disk.")
+        .foregroundStyle(.secondary)
       RetryFilesButton(
         manager: manager, destination: result.destination,
         attempts: result.groups.flatMap { $0.attempts ?? [] })
@@ -53,6 +39,28 @@ struct LastExportSummary: View {
     }
     .monospacedDigit().fixedSize(horizontal: false, vertical: true)
   }
+
+  private var groups: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      ForEach(result.groups) { group in
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+          group.symbol.accessibilityHidden(true)
+          VStack(alignment: .leading, spacing: 3) {
+            Text(group.title).fontWeight(.semibold).lineLimit(2)
+            if group.scanIncomplete { Text("Scan incomplete").foregroundStyle(.orange) }
+            Text(group.outcomes.isEmpty ? group.state.rawValue : group.outcomes)
+              .foregroundStyle(group.hasWarning ? Color.primary : .secondary)
+              .fontWeight(group.hasWarning ? .medium : .regular)
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .help(group.title + "\n" + group.outputHelp)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(group.outputHelp)
+        .focusable()
+      }
+    }
+  }
 }
 
 extension LastExport {
@@ -62,8 +70,11 @@ extension LastExport {
   }
   var totals: String {
     guard let written else { return "Earlier result" }
-    return
-      "\(written) exported · \(alreadyPresent) already present · \(failed) failed · \(unfinished) unfinished"
+    var parts = ["\(written.formatted()) exported"]
+    if alreadyPresent > 0 { parts.append("\(alreadyPresent.formatted()) already present") }
+    if failed > 0 { parts.append("\(failed.formatted()) failed") }
+    if unfinished > 0 { parts.append("\(unfinished.formatted()) unfinished") }
+    return parts.joined(separator: " · ")
   }
 }
 

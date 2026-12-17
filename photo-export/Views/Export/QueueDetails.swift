@@ -3,6 +3,7 @@ import SwiftUI
 /// Keep the same Close button and keyboard focus when a live queue becomes a report.
 struct ExportDetailsPanel<Content: View>: View {
   let title: String
+  var destination: URL?
   @ViewBuilder let content: Content
   @Environment(\.dismiss) private var dismiss
 
@@ -11,6 +12,10 @@ struct ExportDetailsPanel<Content: View>: View {
       HStack {
         Text(title).font(.headline)
         Spacer()
+        if let destination {
+          Text(destination.lastPathComponent).lineLimit(1).truncationMode(.middle)
+            .foregroundStyle(.secondary).help(destination.path).accessibilityLabel(destination.path)
+        }
         Button("Close", systemImage: "xmark", action: { dismiss() })
           .labelStyle(.iconOnly).buttonStyle(.borderless)
           .keyboardShortcut(.cancelAction)
@@ -26,59 +31,95 @@ struct QueueDetails: View {
   let snapshot: ExportProgressState.Presentation
   let receipt: QueueReceipt
   let showIssues: (() -> Void)?
+
+  @State private var following = true
+
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      if let root = receipt.root {
-        Text(root.path).lineLimit(2).truncationMode(.middle).help(root.path)
-          .textSelection(.enabled).foregroundStyle(.secondary)
-      }
-      Text("\(receipt.processed) processed · \(receipt.remaining) unfinished")
-        .fontWeight(.medium).monospacedDigit()
-      if receipt.groups.contains(where: \.scanning) {
-        Text("Still scanning. Counts include only items found so far.")
-      }
-      if !snapshot.activity.isEmpty { Text(snapshot.activity).lineLimit(2).truncationMode(.middle) }
-      Divider()
-      ScrollView {
-        LazyVStack(alignment: .leading, spacing: 12) {
-          ForEach(receipt.groups) { group in
-            groupRow(group)
-            if group.id != receipt.groups.last?.id { Divider() }
+      ScrollViewReader { reader in
+        ScrollView {
+          LazyVStack(spacing: 0) {
+            ForEach(receipt.groups) { group in
+              row(group).id(group.id)
+            }
           }
         }
-        .padding(.trailing, 8)
+        .scrollBounceBehavior(.basedOnSize)
+        .onScrollPhaseChange { _, phase in
+          if phase == .interacting { following = false }
+        }
+        .onChange(of: receipt.active, initial: true) { _, active in
+          // Position the active group after two whole rows in a six-row viewport.
+          if following, let active { reader.scrollTo(active, anchor: UnitPoint(x: 0, y: 0.4)) }
+        }
       }
-      .frame(height: min(320, CGFloat(receipt.groups.count) * 100))
-      Divider()
-      Text(
-        "A photo or video counts once per location, even when it produces several files. Processed items include failures."
-      )
-      .font(.caption).foregroundStyle(.secondary)
-      SharedAlbumOutputNote()
+      .frame(height: CGFloat(min(6, receipt.groups.count)) * 48)
       if let showIssues { Button("View Issues", action: showIssues) }
     }
-    .fixedSize(horizontal: false, vertical: true)
   }
 
-  private func groupRow(_ group: QueueReceipt.Group) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
-      HStack(alignment: .firstTextBaseline) {
-        Text(group.title).fontWeight(.semibold).lineLimit(2).help(group.title)
-        Spacer()
-        Text("\(group.processed) of \(group.admitted)").monospacedDigit().fixedSize()
+  private func row(_ group: QueueReceipt.Group) -> some View {
+    let activity = group.id == receipt.active ? snapshot.activity : ""
+    let scan = group.scanIncomplete ? "Scan incomplete. Additional items may remain." : ""
+    let details = [group.title, activity, scan, group.outcomes, group.outputHelp]
+      .filter { !$0.isEmpty }.joined(separator: "\n")
+    return HStack(spacing: 10) {
+      group.symbol.accessibilityHidden(true)
+      Text(group.title).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+      Spacer(minLength: 0)
+      Text(group.status).foregroundStyle(group.hasWarning ? Color.orange : .secondary)
+        .lineLimit(1).fixedSize()
+      if group.admitted > 0 {
+        Text("\(group.processed) of \(group.admitted)").monospacedDigit()
+          .frame(minWidth: 74, alignment: .trailing).fixedSize()
       }
-      Text(group.state.rawValue)
-        .foregroundStyle(group.scanIncomplete || group.failed > 0 ? Color.orange : .secondary)
-      if !group.outcomes.isEmpty { Text(group.outcomes) }
-      if group.scanIncomplete { Text("Scan incomplete. Additional items may remain.") }
-      Text(group.options).font(.caption).foregroundStyle(.secondary)
     }
-    .fixedSize(horizontal: false, vertical: true)
+    .padding(.trailing, 10)
+    .frame(height: 48)
+    .contentShape(Rectangle())
+    .help(details)
     .accessibilityElement(children: .combine)
+    .accessibilityValue(details)
+    .focusable()
   }
 }
 
 extension QueueReceipt.Group {
+  var hasWarning: Bool { scanIncomplete || failed > 0 || state == .deferred }
+
+  var status: String {
+    if state == .exporting || state == .paused || state == .scanning {
+      if failed > 0 { return "\(state.rawValue) · \(failed.formatted()) failed" }
+      if scanIncomplete { return "\(state.rawValue) · Scan incomplete" }
+    }
+    if scanIncomplete { return "Scan incomplete" }
+    if failed > 0 { return "\(failed.formatted()) failed" }
+    if scanning && state != .scanning { return "\(state.rawValue) · Scanning" }
+    return state.rawValue
+  }
+
+  @ViewBuilder var symbol: some View {
+    if hasWarning {
+      Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+    } else {
+      switch state {
+      case .complete, .covered, .ownComplete:
+        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+      case .exporting, .scanning:
+        Image(systemName: "arrow.up.circle.fill").foregroundStyle(Color.accentColor)
+      case .paused:
+        Image(systemName: "pause.circle.fill").foregroundStyle(.secondary)
+      default:
+        Image(systemName: "circle").foregroundStyle(.secondary)
+      }
+    }
+  }
+
+  var outputHelp: String {
+    options
+      + "\nShared Albums provide one reduced-quality copy per item, regardless of these settings."
+  }
+
   var outcomes: String {
     var parts: [String] = []
     func append(_ count: Int, _ label: String) {
@@ -104,12 +145,5 @@ extension QueueReceipt.Group {
     if settings.convertHEICToJPEG { parts.append("HEIC to JPEG") }
     if settings.videoLayout == .subfolder { parts.append("Videos subfolder") }
     return "Requested settings · " + parts.joined(separator: " · ")
-  }
-}
-
-struct SharedAlbumOutputNote: View {
-  var body: some View {
-    Text("Shared Albums provide one reduced-quality copy per item, regardless of these settings.")
-      .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
   }
 }

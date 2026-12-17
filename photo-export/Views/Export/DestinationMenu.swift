@@ -47,32 +47,31 @@ struct DestinationMenu: View {
       if drive.canImportNow { Text(space) }
       Divider()
       if volume?.spaceWarning != nil {
-        Button("Open Drive") {
+        Button("Open Drive", systemImage: "externaldrive") {
           if token == DestinationMenuToken(drive) { drive.openRecoveryDrive(drive.recoveryFolder) }
         }.disabled(!status.canBrowse)
       }
-      Button("Open Backup Folder") { show(.backup, token: token) }
+      Button("Open Backup Folder", systemImage: "folder") { show(.backup, token: token) }
         .disabled(!status.canBrowse)
       if let placement {
-        Button(placement.title) { show(placement, token: token) }
+        Button(placement.title, systemImage: "folder") { show(placement, token: token) }
         Text(placement.path.split(separator: "/").joined(separator: " / "))
       }
       Divider()
       if let report {
-        Button("Last Export") {
+        Button("Last Export", systemImage: "clock") {
           guard token == DestinationMenuToken(drive), drive.lastExportID == report.destination,
             (manager.lastExport.current(report.destination) ?? report) == report
           else { return }
           presented = report
         }
-        Text(report.caption)
-        Text(report.totals)
+        Text("\(report.caption) · \(report.title)")
         Divider()
       } else if historyID != nil {
         Text(loaded?.0 == token ? "No saved export result" : "Loading last export…")
         Divider()
       }
-      Button("Choose Export Folder…") {
+      Button("Choose Export Folder…", systemImage: "folder.badge.plus") {
         guard token == DestinationMenuToken(drive), DestinationMenuStatus(drive, manager).canChoose
         else { return }
         drive.selectFolder()
@@ -84,7 +83,7 @@ struct DestinationMenu: View {
       if manager.recovery.eject != nil {
         Divider()
         if drive.recoveryFolder?.device?.eligible == true {
-          Button("Eject \(name)") {
+          Button("Eject \(name)", systemImage: "eject") {
             Task {
               guard token == DestinationMenuToken(drive) else { return }
               await manager.ejectDrive()
@@ -102,7 +101,7 @@ struct DestinationMenu: View {
           systemName: warning == nil ? "externaldrive.fill" : "externaldrive.badge.exclamationmark"
         )
         .foregroundStyle(warning == nil ? Color.green : .orange)
-        if !compact || issue == .full || volume?.spaceWarning != nil {
+        if !compact || issue != nil || volume?.spaceWarning != nil {
           Text(
             issue == .full
               ? "\(name) · Full" : (volume?.spaceWarning == nil ? label : "\(name) · Low space")
@@ -137,7 +136,7 @@ struct DestinationMenu: View {
     }
     .onChange(of: historyID) { _, _ in presented = nil }
     .popover(item: $presented) { result in
-      ExportDetailsPanel(title: result.title) {
+      ExportDetailsPanel(title: result.title, destination: result.root) {
         LastExportSummary(result: result, manager: manager)
       }
       .environment(\.revealDestination, drive.canRevealFiles ? drive.destinationId : nil)

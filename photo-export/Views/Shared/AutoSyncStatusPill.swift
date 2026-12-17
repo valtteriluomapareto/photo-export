@@ -28,7 +28,6 @@ struct AutoSyncStatusPill: View {
             .lineLimit(1)
         }
       }
-      .opacity(isDisabled ? 0.7 : 1.0)
     }
     .help(helpText)
     .accessibilityLabel(accessibilityLabel)

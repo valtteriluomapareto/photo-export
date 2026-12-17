@@ -17,6 +17,8 @@ struct LibraryRootView: View {
 
   let timelineHistoryState: RecordStoreState
 
+  @State private var libraryWidth: CGFloat = 0
+  @State private var stripInset: CGFloat = 0
   @State private var section: LibrarySection
 
   /// Active multi-select for the current section. Bound into each sidebar via
@@ -100,6 +102,11 @@ struct LibraryRootView: View {
         },
         content: {
           contentArea
+            .onGeometryChange(for: CGFloat.self) { proxy in
+              max(0, proxy.frame(in: .named("library")).minX)
+            } action: {
+              stripInset = $0
+            }
             .safeAreaInset(edge: .top, spacing: 0) {
               // A zero-width sizing probe can wrap the warning word by word, pushing it
               // above the window. Measure it with the same minimum as the middle column.
@@ -117,9 +124,16 @@ struct LibraryRootView: View {
         }
       )
       ExportProgressBar()
+        .padding(.leading, libraryWidth - stripInset >= 900 ? stripInset : 0)
         .environment(
           \.revealDestination,
           exportDestinationManager.canRevealFiles ? exportDestinationManager.destinationId : nil)
+    }
+    .coordinateSpace(name: "library")
+    .onGeometryChange(for: CGFloat.self) {
+      $0.size.width
+    } action: {
+      libraryWidth = $0
     }
     .toolbar {
       ToolbarItem(placement: .navigation) {
