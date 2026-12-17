@@ -112,6 +112,23 @@ final class ExportRecordStore {
     return state
   }
 
+  /// A pending label can outlive a Photos refresh, but not a history replacement
+  /// or a change to the months it describes. Avoid observing all file writes.
+  struct SidebarHistory: Equatable {
+    let generation: UInt64
+    let reset: Int
+    let months: [MonthKey: MonthCounters]
+  }
+
+  func sidebarHistory(for placements: [ExportPlacement]) -> SidebarHistory {
+    var months: [MonthKey: MonthCounters] = [:]
+    for placement in placements {
+      guard let (year, month) = placement.timelineYearMonth else { continue }
+      months[MonthKey(year: year, month: month)] = sidebarMonth(year: year, month: month).counters
+    }
+    return SidebarHistory(generation: loadGeneration, reset: tileHistoryRevision, months: months)
+  }
+
   func hasSavedFiles(year: Int, month: Int) -> Bool {
     _ = sidebarMonth(year: year, month: month).counters
     guard !configurationPending, let counts = monthCounters[MonthKey(year: year, month: month)]

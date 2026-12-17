@@ -201,6 +201,79 @@ import Testing
     }
 
     @Test
+    func unrelatedPendingBadgesStayVisibleUntilMembershipReplacesThem() async throws {
+      let f = await Fixture(twoVisibleMonths: true, freezeRefresh: true)
+      let stream = AsyncThrowingStream<[AssetDescriptor], any Error>.makeStream()
+      let month = "timeline-month:2026-9"
+      let year = "timeline-year:2025"
+      let partial = "September 2026, 1 of 2 photos exported"
+      try await withCleanup {
+        try #require(
+          await observe(in: f.window) {
+            caption(partial, row: month, in: f)
+              && caption("2025, 1 of 2 photos exported", row: year, in: f)
+          })
+        for task in f.counter.tasks { _ = await finished(task) }
+        var reading = false
+        f.service.progressiveStreamOverride = { scope in
+          guard scope == .timeline(year: 2026, month: 9) else { return nil }
+          reading = true
+          return stream.stream
+        }
+        f.library.invalidateCache()
+        f.store.markVariantExported(
+          assetId: "a", variant: .original, year: 2026, month: 8,
+          relPath: "2026/08/", filename: "a.jpg", exportedAt: f.clock.now())
+        f.store.flushPendingNotifications()
+        try await f.barrier()
+        #expect(caption(partial, row: month, in: f))
+        #expect(caption("2025, 1 of 2 photos exported", row: year, in: f))
+
+        f.library.libraryRefresh.flush()
+        try #require(await observe(in: f.window) { reading })
+        try await f.barrier()
+        #expect(caption(partial, row: month, in: f))
+
+        // Same total, different members. The old partial result must yield to zero.
+        let date = Calendar.current.date(from: DateComponents(year: 2026, month: 9, day: 2))!
+        stream.continuation.yield(
+          ["new", "second-2026"].map { TestAssetFactory.makeAsset(id: $0, creationDate: date) })
+        stream.continuation.finish()
+        try #require(
+          await observe(in: f.window) {
+            caption("2", row: month, in: f)
+              && caption("2026, 1 of 4 photos exported", row: "timeline-year:2026", in: f)
+          })
+      } cleanup: {
+        stream.continuation.finish()
+        await f.close()
+      }
+    }
+
+    @Test
+    func pendingDuringRefreshDoesNotFollowADestinationSwitch() async throws {
+      let f = await Fixture(freezeRefresh: true)
+      try await withCleanup {
+        let row = "timeline-month:2026-9"
+        let partial = "September 2026, 1 of 2 photos exported"
+        try #require(await observe(in: f.window) { caption(partial, row: row, in: f) })
+        f.library.invalidateCache()
+        try await f.barrier()
+        #expect(caption(partial, row: row, in: f))
+        await f.store.configureAndWait(for: "B")
+        try #require(await observe(in: f.window) { caption("2", row: row, in: f) })
+        #expect(!caption(partial, row: row, in: f))
+        f.library.isAuthorized = false
+        try #require(
+          await observe(in: f.window) {
+            NativeViewAccess.texts(identifiedBy: row, in: f.window).isEmpty
+          })
+      } cleanup: {
+        await f.close()
+      }
+    }
+
+    @Test
     func invalidatedRefreshKeepsNavigationCountsWithoutStaleCoverage() async throws {
       let f = await Fixture(freezeRefresh: true)
       let cache = CollectionCountCache()

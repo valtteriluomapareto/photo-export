@@ -22,6 +22,15 @@ struct CoverageBadge: View {
   let row: Row
   let queued: Int
   let active: Bool
+  @Environment(ExportManager.self) private var manager
+  @State private var previous: Partial?
+
+  private struct Partial: Equatable {
+    let history: ExportRecordStore.SidebarHistory
+    let settings: ExportSettingsSnapshot
+    let total: Int
+    let exported: Int
+  }
 
   init(_ group: CoverageGroup, title: String, manager: ExportManager, row: Row = .item) {
     self.group = group
@@ -35,14 +44,35 @@ struct CoverageBadge: View {
   }
 
   var body: some View {
-    CoverageView(group: group) { result in
-      badge(result)
+    CoverageView(group: group) { current in
+      let partial = pendingLabel(current)
+      let display =
+        partial.map { CoverageGroup.Result(total: $0.total, exported: $0.exported) }
+        ?? current
+      badge(display)
         .font(.caption)
         .monospacedDigit()
         .lineLimit(1)
         .fixedSize()
-        .help(description(result, includeTitle: true))
+        .help(description(display, includeTitle: true))
+        .onChange(of: partial, initial: true) { _, value in previous = value }
     }
+  }
+
+  /// Keep only a partial label through the count and membership reloads. Tiles
+  /// and export decisions always use the current, authoritative result.
+  private func pendingLabel(_ result: CoverageGroup.Result) -> Partial? {
+    guard let store = group.timeline, store.state == .ready, !result.unavailable,
+      let total = result.total, let exported = result.exported ?? previous?.exported,
+      exported > 0, exported < total
+    else { return nil }
+    let settings = ExportSettingsSnapshot(
+      selection: manager.versionSelection, livePhotosPaired: manager.livePhotosPairedExport,
+      convertHEICToJPEG: store.convertHEICToJPEG)
+    let candidate = Partial(
+      history: store.sidebarHistory(for: group.placements), settings: settings,
+      total: total, exported: exported)
+    return result.exported != nil || candidate == previous ? candidate : nil
   }
 
   @ViewBuilder
