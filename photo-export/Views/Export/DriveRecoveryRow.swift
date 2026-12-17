@@ -41,7 +41,31 @@ struct DriveRecoveryRow: View {
     return label + written + " · " + count + failed
   }
 
+  @ViewBuilder private var indicator: some View {
+    switch reason {
+    case .checking, .settling, .ejecting:
+      ProgressView().controlSize(.small)
+    case .ready, .ejected:
+      Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+    case .full, .localFull:
+      Image(systemName: "externaldrive.badge.exclamationmark").foregroundStyle(.orange)
+    case .busy:
+      Image(systemName: "clock.fill").foregroundStyle(.orange)
+    case .wrongFolder:
+      Image(systemName: "folder.badge.questionmark").foregroundStyle(.orange)
+    default:
+      Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+    }
+  }
+
   private var status: some View {
+    HStack(alignment: .top, spacing: 10) {
+      indicator.accessibilityHidden(true)
+      messages
+    }
+  }
+
+  private var messages: some View {
     VStack(alignment: .leading, spacing: 4) {
       Text(title).font(.headline).monospacedDigit()
       if reason == .ready, let bytes = drive?.recoveryFolder?.bytes {
@@ -56,7 +80,7 @@ struct DriveRecoveryRow: View {
           )
         }
         Text("Quitting clears this queue. Saved files stay on disk.")
-          .font(.caption).foregroundStyle(.secondary)
+          .foregroundStyle(.secondary)
       }
     }.fixedSize(horizontal: false, vertical: true)
   }
@@ -158,20 +182,19 @@ struct DriveRecoveryRow: View {
 
   @ViewBuilder private var controls: some View {
     if !recovery.idleEject {
-      Button(action: showDetails) {
-        Text("Details").frame(minHeight: 30).contentShape(Rectangle())
-      }
-      .buttonStyle(.borderless)
-      .focused($detailsFocused)
+      QueueDetailsButton(expanded: detailsID != nil, action: showDetails)
+        .focused($detailsFocused)
     }
+    let prioritizeDrive = reason == .full && !otherCommands.isEmpty
     if let primary, let title = primary.action {
-      Button(title) { invokePrimary(primary) }
-        .buttonStyle(.borderedProminent)
+      let button = Button(title) { invokePrimary(primary) }
         .focused($primaryFocused)
         .disabled(primary == .busy && !manager.canEject)
+      if prioritizeDrive { button } else { button.buttonStyle(.borderedProminent) }
     }
     ForEach(otherCommands, id: \.title) { command in
-      Button(command.title, action: command.perform)
+      let button = Button(command.title, action: command.perform)
+      if prioritizeDrive { button.buttonStyle(.borderedProminent) } else { button }
     }
     if !recovery.idleEject {
       Button("Stop Queue…", action: showStop).disabled(reason == .ejecting)

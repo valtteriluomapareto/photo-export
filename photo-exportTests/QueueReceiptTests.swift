@@ -5,6 +5,24 @@ import Testing
 
 @MainActor
 struct QueueReceiptTests {
+  @Test func firstFailureDoesNotHideActiveGroup() throws {
+    let request = ExportRequest(
+      batchID: UUID(), source: .manual, generation: 1, store: .timeline,
+      destinationID: "A", root: nil, settings: .init(selection: .edited))
+    request.admit(jobs: 5, alreadyComplete: 0, deferred: 0)
+    request.finishScan(failed: false)
+    let effects = ExportJobEffects()
+    effects.failures.insert(.original)
+    request.settle(effects)
+    for paused in [true, false] {
+      let receipt = try #require(
+        QueueReceipt(requests: [request], active: request.id, paused: paused))
+      let group = try #require(receipt.current)
+      #expect(group.status.contains(paused ? "Paused" : "Exporting"))
+      #expect(group.status.contains("1 failed"))
+    }
+  }
+
   @Test func settingsAreNotACertificateOfSharedAlbumOutput() throws {
     let request = ExportRequest(
       batchID: UUID(), source: .manual, generation: 1, store: .collection,

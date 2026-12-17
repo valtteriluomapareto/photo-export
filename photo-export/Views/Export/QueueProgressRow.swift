@@ -175,6 +175,7 @@ struct QueueProgressRow: View {
         }
       }
       .progressViewStyle(.linear)
+      .tint(snapshot.phase == .paused ? Color.secondary : .accentColor)
       .accessibilityHidden(true)
     }
     .help(
@@ -222,18 +223,8 @@ struct QueueProgressRow: View {
   }
 
   private var details: some View {
-    Button(action: showDetails) {
-      HStack(spacing: 5) {
-        Text("Details")
-        Image(systemName: "chevron.down").imageScale(.small).accessibilityHidden(true)
-      }
-      .frame(minHeight: 30)
-      .contentShape(Rectangle())
-    }
-    .fixedSize()
-    .buttonStyle(.borderless)
-    .accessibilityLabel("Details")
-    .focused($detailsFocused)
+    QueueDetailsButton(expanded: detailsID != nil, action: showDetails)
+      .focused($detailsFocused)
   }
 
   @ViewBuilder private var controls: some View {
@@ -241,7 +232,7 @@ struct QueueProgressRow: View {
       Button("Cancel", action: showStop).help("Review stopping the scan and queue.")
     } else {
       HStack(spacing: 10) {
-        Button(action: togglePause) {
+        let pause = Button(action: togglePause) {
           ZStack {
             Text("Keep Exporting").hidden().accessibilityHidden(true)
             Text(snapshot.pauseTitle)
@@ -251,10 +242,34 @@ struct QueueProgressRow: View {
           snapshot.phase == .pausing ? "Keep Exporting" : "\(snapshot.pauseTitle) export"
         )
         .help(snapshot.pauseTitle)
+        if snapshot.phase == .paused {
+          pause.buttonStyle(.borderedProminent)
+        } else {
+          pause
+        }
         Button("Stop Queue…", action: showStop).help(
           "Review what will stop across the entire queue.")
       }
       .fixedSize()
     }
+  }
+}
+
+struct QueueDetailsButton: View {
+  let expanded: Bool
+  let action: () -> Void
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 5) {
+        Text("Details")
+        Image(systemName: expanded ? "chevron.up" : "chevron.down").imageScale(.small)
+          .accessibilityHidden(true)
+      }
+      .frame(minHeight: 30)
+      .contentShape(Rectangle())
+    }
+    .fixedSize()
+    .buttonStyle(.borderless)
+    .accessibilityLabel("Details")
   }
 }

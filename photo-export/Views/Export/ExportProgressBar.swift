@@ -83,7 +83,7 @@ struct ExportProgressBar: View {
       if let receipt = progressState.presentation.receipt, receipt.id == detailsID {
         let report = terminalReport
         let title = report?.title ?? (receipt.source == .autoSync ? "Auto Export" : "Export queue")
-        ExportDetailsPanel(title: title) {
+        ExportDetailsPanel(title: title, destination: report?.root ?? receipt.root) {
           if let report {
             LastExportSummary(
               result: report, manager: manager, showIssues: issueAction(for: receipt))
@@ -114,13 +114,13 @@ struct ExportProgressBar: View {
     .task(id: detailsID == nil ? progressState.presentation.manualSummary?.id : nil) {
       guard detailsID == nil else { return }
       guard let summary = progressState.presentation.manualSummary,
-        !summary.isDismissed, summary.result == .completed
+        !summary.isDismissed, isSuccess(summary)
       else { return }
       do { try await successDelay() } catch { return }
       #if DEBUG
         counter?.record("progress-expiry-finished:\(summary.id)")
       #endif
-      guard !Task.isCancelled, detailsID == nil else { return }
+      guard !Task.isCancelled, detailsID == nil, isSuccess(summary) else { return }
       progressState.dismissManualSummary(id: summary.id)
     }
   }
@@ -135,7 +135,6 @@ struct ExportProgressBar: View {
 
   @ViewBuilder private var detailsButton: some View {
     if let receipt = progressState.presentation.receipt {
-      if let report = terminalReport { OpenHistoryFolder(result: report, manager: manager) }
       Button {
         guard progressState.presentation.receipt?.id == receipt.id else { return }
         detailsID = receipt.id
@@ -145,6 +144,7 @@ struct ExportProgressBar: View {
       }
       .buttonStyle(.borderless)
       .focused($detailsFocused)
+      if let report = terminalReport { OpenHistoryFolder(result: report, manager: manager) }
     }
   }
 
@@ -167,7 +167,14 @@ struct ExportProgressBar: View {
     .help("Dismiss export summary")
   }
 
+  private func isSuccess(_ summary: ManualExportSummary) -> Bool {
+    guard summary.result == .completed else { return false }
+    guard let report = terminalReport else { return true }
+    return !report.stopped && !report.incomplete && report.unfinished == 0 && report.failed == 0
+  }
+
   private func terminalSummary(_ summary: ManualExportSummary) -> some View {
+    let success = isSuccess(summary)
     let dismiss = {
       progressState.dismissManualSummary(id: summary.id)
     }
@@ -175,14 +182,30 @@ struct ExportProgressBar: View {
     return VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 8) {
         Image(
-          systemName: summary.result == .completed
+          systemName: success
             ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
         )
-        .foregroundStyle(summary.result == .completed ? Color.green : .orange)
-        Text(summary.message)
+        .foregroundStyle(success ? Color.green : .orange)
+        if let report = terminalReport {
+          VStack(alignment: .leading, spacing: 2) {
+            Text(
+              summary.failureMessage != nil && report.failed == 0 ? summary.message : report.title
+            )
+            .fontWeight(.semibold)
+            Text(report.totals).monospacedDigit()
+            let folder = report.root?.lastPathComponent
+            Text(
+              [folder, report.endedAt.formatted(date: .omitted, time: .shortened)]
+                .compactMap { $0 }.joined(separator: " · ")
+            )
+            .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+          }
+        } else {
+          Text(summary.message)
+        }
         Spacer(minLength: 0)
         detailsButton
-        if summary.result == .failed, let showIssues {
+        if !success, let showIssues {
           Button("View Issues") {
             if progressState.canShowIssues(for: summary.id) { showIssues() }
           }
@@ -193,8 +216,8 @@ struct ExportProgressBar: View {
         Text(message).foregroundStyle(.secondary)
       }
     }
-    .font(.caption)
-    .padding(.horizontal, 16)
+    .font(.body)
+    .padding(.horizontal, 20)
     .padding(.vertical, 6)
     .frame(maxWidth: .infinity, alignment: .leading)
     // Keep complete wrapped recovery text at its ideal height. A truncating fitted view
