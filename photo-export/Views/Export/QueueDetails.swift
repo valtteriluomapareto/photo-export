@@ -80,7 +80,6 @@ struct QueueDetails: View {
     .help(details)
     .accessibilityElement(children: .combine)
     .accessibilityValue(details)
-    .focusable()
   }
 }
 
