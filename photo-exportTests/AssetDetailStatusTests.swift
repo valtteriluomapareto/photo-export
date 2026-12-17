@@ -238,8 +238,11 @@ import Testing
       await withCleanup {
         f.navigation.scope = .init(kind: .album, title: "Summer")
         await f.show(nil)
-        await f.expectRows(["Original: Not exported"])
-        #expect(NativeViewAccess.containsText("Not exported to Summer", in: f.window))
+        #expect(
+          await observe(in: f.window) {
+            NativeViewAccess.containsText("Not exported to Summer", in: f.window)
+          })
+        await f.expectRows([])
         f.navigation.scope = .init(kind: .sharedAlbum, title: "Family")
         await f.expectRows(["Shared copy: Not exported"])
         #expect(NativeViewAccess.containsText("Not exported to Family", in: f.window))

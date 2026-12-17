@@ -37,9 +37,9 @@ struct ManualToolbarPresentation {
     switch action {
     case .timelineAll: return "Export All"
     case .timelineSelection(let buckets):
-      return "Export \(buckets.count) \(buckets.count == 1 ? "Item" : "Items")"
+      return "Export \(buckets.count) \(buckets.count == 1 ? "Selection" : "Selections")"
     case .userCollections: return "Export All Albums"
-    case .collectionsSelection(let items): return "Export \(items.count) Items"
+    case .collectionsSelection(let items): return "Export \(items.count) Selections"
     case .sharedAlbum: return "Export Shared Album"
     }
   }

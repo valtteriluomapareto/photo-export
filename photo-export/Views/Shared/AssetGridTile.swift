@@ -72,7 +72,7 @@ private struct AssetGridTile: View {
 
   var body: some View {
     ThumbnailView(asset: asset, isSelected: asset.id == selectedAsset?.id, state: state)
-      .frame(width: 120, height: 120)
+      .contentShape(Rectangle())
       .onTapGesture {
         selectedAsset = asset
         onSelect()

@@ -101,7 +101,7 @@ import Testing
       #expect(NativeViewAccess.containsText(Self.loading, in: window))
       io.release(snapshot)
       await timeline.waitUntilSettled()
-      let expected = pane == .month ? "1/1 exported" : "1 photo"
+      let expected = pane == .month ? "1 of 1 photo exported" : "1 photo"
       #expect(await observe(in: window) { NativeViewAccess.containsText(expected, in: window) })
       #expect(!NativeViewAccess.containsText(Self.loading, in: window))
     }

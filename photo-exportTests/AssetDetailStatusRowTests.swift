@@ -51,7 +51,7 @@ struct AssetDetailStatusRowTests {
         "Original: Not exported", "Edited: Exported",
       ])
     #expect(rows.last?.color == .primary)
-    #expect(AssetDetailStatusRow.rows(asset: asset, kind: .album, variants: [:]).count == 1)
+    #expect(AssetDetailStatusRow.rows(asset: asset, kind: .album, variants: [:]).isEmpty)
   }
 
   @Test func typedRecoveryRowsKeepLiteralCopyAndSecondaryTone() {

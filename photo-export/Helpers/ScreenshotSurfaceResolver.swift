@@ -96,7 +96,7 @@ enum ScreenshotSurfaceResolver {
     case "timeline-multi-select":
       // Highlights two prior years + a month in
       // the current year so the sidebar shows three rows selected and the
-      // toolbar reads "Export 3 Items". Focus on the previous month, so this
+      // toolbar reads "Export 3 Selections". Focus on the previous month, so this
       // capture shows a different grid from `timeline`; in January the
       // current month, since December would sit inside a highlighted year.
       let cal = Calendar(identifier: .gregorian)
@@ -114,7 +114,7 @@ enum ScreenshotSurfaceResolver {
       // Favorites + two albums + a folder, four
       // disparate row kinds highlighted in the sidebar. Focus on the Family
       // album so the content pane renders a populated thumbnail grid; the
-      // toolbar's primary action reads "Export 4 Items". `Trips` folder
+      // toolbar's primary action reads "Export 4 Selections". `Trips` folder
       // demonstrates that folders dedup-expand to their contained albums at
       // dispatch time without the sidebar reproducing the expansion.
       return Surface(

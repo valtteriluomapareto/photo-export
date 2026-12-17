@@ -86,7 +86,7 @@ import Testing
     }
 
     private func pressToolbar(_ f: Fixture, selection: Bool = false) async throws {
-      let title = selection ? "Export 2 Items" : "Export All Albums"
+      let title = selection ? "Export 2 Selections" : "Export All Albums"
       try #require(
         await observe(in: f.window) {
           NativeViewAccess.button(title, in: f.window)?.isAccessibilityEnabled?() == true

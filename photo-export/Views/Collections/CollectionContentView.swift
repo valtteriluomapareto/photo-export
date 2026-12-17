@@ -58,18 +58,7 @@ struct CollectionContentView: View, Equatable {
       // swiftlint:disable:next redundant_discardable_let
       let _ = bodyCounter?.record("collectionBody")
     #endif
-    VStack(alignment: .leading, spacing: 12) {
-      Text(title)
-        .font(.title2)
-        .fontWeight(.semibold)
-        .lineLimit(1)
-        .truncationMode(.tail)
-        .padding(.top, 8)
-
-      if showsReducedQualityBanner {
-        sharedAlbumBanner
-      }
-
+    VStack(alignment: .leading, spacing: 0) {
       AssetGridSummary(
         assets: viewModel.assets, hasCompleteSnapshot: viewModel.hasCompleteSnapshot(for: scope),
         versionSelection: versionSelection, livePhotosPaired: livePhotosPaired,
@@ -77,11 +66,12 @@ struct CollectionContentView: View, Equatable {
         scope: title, title: exportButtonTitle, help: exportHelp, action: onExportCollection
       ).equatable().id(selection)
 
+      if showsReducedQualityBanner {
+        sharedAlbumBanner.padding(.horizontal, 6).padding(.bottom, 8)
+      }
+
       ScrollView {
-        let columns = [
-          GridItem(.adaptive(minimum: 100, maximum: 160), spacing: 10, alignment: .top)
-        ]
-        LazyVGrid(columns: columns, spacing: 10) {
+        LazyVGrid(columns: ThumbnailView.columns, spacing: ThumbnailView.spacing) {
           ForEach(viewModel.assets) { asset in
             CollectionAssetTile(
               asset: asset, placement: placement, shared: showsReducedQualityBanner,
@@ -91,14 +81,14 @@ struct CollectionContentView: View, Equatable {
           }
         }
         .scrollTargetLayout()
-        .padding(.top, 4)
+        .padding(6)
       }
       .environment(\.gridThumbnailAssets, viewModel.thumbnailAssets)
       .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.01) { ids in
         Task { await viewModel.updateVisibleAssetIDs(ids) }
       }
     }
-    .padding(.horizontal)
+    .padding(.horizontal, 14)
     .overlay(overlayViews)
     .modifier(LibraryTreeLoading())
     .task(id: scopeTaskId) {

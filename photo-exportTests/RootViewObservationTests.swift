@@ -410,7 +410,8 @@ import Testing
         try #require(
           await observe(in: f.window) {
             f.window.map { NativeViewAccess.containsText("Family", in: $0) } == true
-              && f.window.map { NativeViewAccess.containsText("0/0 exported", in: $0) } == true
+              && f.window.map { NativeViewAccess.containsText("0 of 0 photos exported", in: $0) }
+                == true
           })
         try await f.barrier()
         let bodies = f.counter.count(for: "library-root")

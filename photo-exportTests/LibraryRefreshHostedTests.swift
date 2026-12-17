@@ -110,7 +110,7 @@ struct LibraryRefreshHostedTests {
       try #require(
         await observe(in: f.window) {
           NativeViewAccess.element("timeline-year:2026", in: f.window) != nil
-            && NativeViewAccess.containsText("0/1 exported", in: f.window)
+            && NativeViewAccess.containsText("0 of 1 photo exported", in: f.window)
             && f.service.scopeFetchCalls.count == 1
         })
       let inventory = f.service.inventoryThreads.value["years"]?.count ?? 0

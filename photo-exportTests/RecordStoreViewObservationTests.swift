@@ -294,7 +294,7 @@ import Testing
       try await withCleanup {
         try #require(
           await observe(in: f.window) {
-            NativeViewAccess.containsText("0/2 exported", in: f.window)
+            NativeViewAccess.containsText("0 of 2 photos exported", in: f.window)
           })
         f.write("first", collection: collection)
         if collection {
@@ -306,14 +306,14 @@ import Testing
         }
         try await f.barrier()
         #expect(NativeViewAccess.containsText("Export history unavailable", in: f.window))
-        #expect(!NativeViewAccess.containsText("0/2 exported", in: f.window))
+        #expect(!NativeViewAccess.containsText("0 of 2 photos exported", in: f.window))
         if collection {
           await f.collections.configureAndWait(for: "A")
         } else {
           await f.timeline.configureAndWait(for: "A")
         }
         try await f.barrier()
-        #expect(NativeViewAccess.containsText("1/2 exported", in: f.window))
+        #expect(NativeViewAccess.containsText("1 of 2 photos exported", in: f.window))
       } cleanup: {
         await f.close()
       }
@@ -325,7 +325,7 @@ import Testing
       try await withCleanup {
         try #require(
           await observe(in: f.window) {
-            NativeViewAccess.containsText("0/2 exported", in: f.window)
+            NativeViewAccess.containsText("0 of 2 photos exported", in: f.window)
               && ["first", "second"].allSatisfy {
                 f.counter.count(for: "asset-tile-body:\($0)") > 0
               }
@@ -349,7 +349,7 @@ import Testing
         }
         try #require(
           await observe(in: f.window) {
-            NativeViewAccess.containsText("1/2 exported", in: f.window)
+            NativeViewAccess.containsText("1 of 2 photos exported", in: f.window)
           })
         try await f.barrier()
         #expect(f.count(bodyKey) - bodies == PerformanceBudgets.gridBodiesPerRecordPublication)
@@ -367,7 +367,7 @@ import Testing
       try await withCleanup {
         try #require(
           await observe(in: f.window) {
-            NativeViewAccess.containsText("0/2 exported", in: f.window)
+            NativeViewAccess.containsText("0 of 2 photos exported", in: f.window)
               && f.navigation.asset?.id == "first"
               && !f.service.startCachingCalls.isEmpty && f.counter.count(for: "summaryScan") > 0
           })
@@ -396,7 +396,7 @@ import Testing
         try await f.barrier()
         try #require(
           await observe(in: f.window) {
-            NativeViewAccess.containsText("0/2 exported", in: f.window)
+            NativeViewAccess.containsText("0 of 2 photos exported", in: f.window)
               && f.assetSelection.asset?.id == "first"
               && !f.service.startCachingCalls.isEmpty && f.counter.count(for: "summaryScan") > 0
           })
@@ -424,7 +424,7 @@ import Testing
       let f = await Fixture(collection ? .collection : .month, stream: stream.stream)
       try await withCleanup {
         try #require(
-          await observe(in: f.window) { NativeViewAccess.containsText("0 photos", in: f.window) })
+          await observe(in: f.window) { NativeViewAccess.containsText("0 items", in: f.window) })
         for batch in 0..<10 {
           stream.continuation.yield(
             (0..<200).map {
@@ -433,13 +433,13 @@ import Testing
           let count = ((batch + 1) * 200).formatted(.number.locale(Locale(identifier: "en_US")))
           try #require(
             await observe(in: f.window) {
-              NativeViewAccess.containsText(count + " photos", in: f.window)
+              NativeViewAccess.containsText(count + " items", in: f.window)
             })
           try await f.barrier()
           #expect(f.counter.count(for: "summaryScan") == 0)
         }
         stream.continuation.finish()
-        let expected = "0/2,000 exported"
+        let expected = "0 of 2,000 photos exported"
         try #require(
           await observe(in: f.window) {
             !f.service.startCachingCalls.isEmpty
@@ -461,7 +461,7 @@ import Testing
       try await withCleanup {
         try #require(
           await observe(in: f.window) {
-            NativeViewAccess.containsText("0/2 exported", in: f.window)
+            NativeViewAccess.containsText("0 of 2 photos exported", in: f.window)
               && ["first", "second"].allSatisfy {
                 f.counter.count(for: "asset-tile-body:\($0)") > 0
               }
@@ -476,7 +476,7 @@ import Testing
         f.clock.advance(by: 0.201)
         try #require(
           await observe(in: f.window) {
-            NativeViewAccess.containsText("2/2 exported", in: f.window)
+            NativeViewAccess.containsText("2 of 2 photos exported", in: f.window)
               && ["first", "second"].allSatisfy {
                 f.counter.count(for: "asset-tile-body:\($0)") > 0
               }
