@@ -22,7 +22,7 @@ struct CoverageGroup {
   private let parts: [Part]
   private let total: Int?
   private let unavailable: Bool
-  private let timeline: ExportRecordStore?
+  let timeline: ExportRecordStore?
   private let collections: CollectionExportRecordStore?
 
   var demand: [ObjectIdentifier] { parts.compactMap { $0.entry.map(ObjectIdentifier.init) } }
