@@ -57,7 +57,6 @@ struct LastExportSummary: View {
         .help(group.title + "\n" + group.outputHelp)
         .accessibilityElement(children: .combine)
         .accessibilityValue(group.outputHelp)
-        .focusable()
       }
     }
   }
