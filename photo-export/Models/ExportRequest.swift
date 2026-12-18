@@ -46,6 +46,24 @@ final class ExportRequest: Equatable {
   var retryIssue: ExportIssue?
   var title = "Export"
   var usesPlacementTitle = false
+
+  // Only explicit group requests fold child clocks into a parent. The keys are
+  // timeline placement IDs or album local IDs within this request's store.
+  var sidebarGroups: [String: LibrarySelection] = [:]
+
+  func includeFolders(in tree: [PhotoCollectionDescriptor], selected: Set<LibrarySelection>?) {
+    for folder in tree where folder.kind == .folder {
+      guard let id = folder.localIdentifier else { continue }
+      let group = LibrarySelection.folder(collectionId: id)
+      if let selected, !selected.contains(group) {
+        includeFolders(in: folder.children, selected: selected)
+      } else {
+        for album in PhotoCollectionDescriptor.albumLocalIds(under: folder) {
+          sidebarGroups[album] = group
+        }
+      }
+    }
+  }
   private(set) var historyCount = 0
   private(set) var skippedCount = 0
   var failedAttempts: [FailedAttempt] = []

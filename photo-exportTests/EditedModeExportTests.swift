@@ -486,7 +486,7 @@ struct EditedModeExportTests {
 
   // MARK: - Sidebar summary accuracy
 
-  @Test func sidebarSummaryForEditedWithOriginalsAdjustedOnlyOneVariantDone() async throws {
+  @Test func sidebarCoverageForEditedWithOriginalsAdjustedOnlyOneVariantDone() async throws {
     let (_, _, dest, _, _, store) = await makeTestHarness()
     defer { dest.cleanup() }
 
@@ -496,15 +496,12 @@ struct EditedModeExportTests {
       relPath: "2025/06/", filename: "IMG_0001.JPG", exportedAt: Date())
     store.drainSynchronously()
 
-    // Under editedWithOriginals: bothDone=0, origOnlyAtStem=0, uneditedCount=0 → 0 exported.
-    let summary = store.sidebarSummary(
-      year: 2025, month: 6, totalCount: 1, adjustedCount: 1,
-      selection: .editedWithOriginals, livePhotosPaired: false)
-    #expect(summary?.exportedCount == 0)
-    #expect(summary?.status == .notExported)
+    let asset = TestAssetFactory.makeAsset(id: "edited-only-asset", hasAdjustments: true)
+    #expect(
+      store.coverageStatus(asset, settings: .init(selection: .editedWithOriginals)) != .complete)
   }
 
-  @Test func sidebarSummaryCountsBothVariantsDone() async throws {
+  @Test func sidebarCoverageCountsBothVariantsDone() async throws {
     let (_, _, dest, _, _, store) = await makeTestHarness()
     defer { dest.cleanup() }
 
@@ -520,11 +517,11 @@ struct EditedModeExportTests {
       filename: "IMG_0002.JPG", exportedAt: now)
     store.drainSynchronously()
 
-    let summary = store.sidebarSummary(
-      year: 2025, month: 7, totalCount: 2, adjustedCount: 1,
-      selection: .editedWithOriginals, livePhotosPaired: false)
-    #expect(summary?.exportedCount == 2)
-    #expect(summary?.status == .complete)
+    let settings = ExportSettingsSnapshot(selection: .editedWithOriginals)
+    let edited = TestAssetFactory.makeAsset(id: "adj-asset", hasAdjustments: true)
+    let plain = TestAssetFactory.makeAsset(id: "plain-asset")
+    #expect(store.coverageStatus(edited, settings: settings) == .complete)
+    #expect(store.coverageStatus(plain, settings: settings) == .complete)
   }
 
   // MARK: - Original succeeds and edited fails independently

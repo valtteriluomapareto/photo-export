@@ -1,40 +1,18 @@
 import Foundation
 import Observation
 
-/// Loader for the per-(year, month) total + adjusted asset counts the
-/// timeline sidebar's `YearRow` and `MonthRow` need to compute their progress
-/// badges.
-///
-/// Counts must load even for collapsed years so their progress badges remain
-/// meaningful during export. The loader fans out async fetches for every known
-/// year × month at startup, using the existing cached count APIs
-/// (`PhotoLibraryService.cachedCountAssets(in:)` and
-/// `cachedCountAdjustedAssets(in:)`). The `CollectionCountCache` actor
-/// dedups overlapping calls, so calling `loadCounts(forYears:)` multiple
-/// times is cheap. As each (year, month) pair lands, the observed snapshot
-/// updates and dependent `YearRow` / `MonthRow` views re-render
-/// progressively.
-///
-/// Cost (see `AGENTS.md` perf notes): a typical 10-year library is ~120
-/// fetches, completing sub-second; a 30-year archive is ~360 fetches, a few
-/// seconds of background work. None of it blocks the main actor — each
-/// call to `cachedCountAssets` dispatches into `Task.detached` inside
-/// `PhotoLibraryManager`, and the wrapper `await` here simply yields the
-/// runloop while the detached fetch runs.
+/// Keep navigation totals visible during reloads. Only a successful read at the
+/// current Photos revision may be used to verify export coverage.
 @Observable
 @MainActor
 final class TimelineSidebarCounts {
   struct MonthCounts: Equatable {
     let total: Int
-    let adjusted: Int?
+    let revision: Int
+    var failed = false
   }
 
   private(set) var countsByYearMonth: [String: MonthCounts] = [:]
-  /// Last error encountered while fetching counts. Surfaces once so a future
-  /// view-side banner can mention "couldn't load progress" without us having
-  /// to thread Result types throughout the loader.
-  private(set) var lastError: Error?
-
   @ObservationIgnored private let service: any PhotoLibraryService
   @ObservationIgnored private var generation = 0
 
@@ -42,142 +20,90 @@ final class TimelineSidebarCounts {
     self.service = service
   }
 
-  /// Fetches per-month total + adjusted counts for every (year ∈ years) × (month ∈ 1...12).
-  /// `preferredYear` is loaded first so its badge data lands quickly even on
-  /// large libraries (typically the user's currently-selected year, surfaced
-  /// by `TimelineSidebarView`).
-  ///
-  /// Within a year, all 12 months are dispatched in parallel via a
-  /// `TaskGroup`. Each child task issues its month's total + adjusted fetches
-  /// concurrently via `async let`. The `cachedCount*` methods on
-  /// `PhotoLibraryService` are `nonisolated async` and dispatch their work to
-  /// detached tasks internally, so the actual PhotoKit fetches run on the
-  /// global executor in parallel even though the per-month child tasks
-  /// themselves hop back to `@MainActor` to update the observed dicts.
-  /// Across years, loading is sequential — that keeps the in-flight count
-  /// bounded at 12 fetches at a time even on 30-year libraries.
-  func loadCounts(forYears years: [Int], preferredYear: Int? = nil, didLoad: ((Int) -> Void)? = nil)
-    async
-  {
+  @ObservationIgnored private let demand = SidebarQueryDemand()
+
+  func endObservation(in library: PhotoLibraryManager) {
+    demand.clear(library: library)
+    generation &+= 1
+  }
+
+  /// Load the preferred year first, including collapsed years, one year's months at a time.
+  func loadCounts(
+    forYears years: [Int], preferredYear: Int? = nil, revision: Int = 0,
+    library: PhotoLibraryManager? = nil
+  ) async {
     guard !Task.isCancelled else { return }
     generation &+= 1
     let gen = generation
-    // Keep each previous pair visible until its replacement is ready.
-    if lastError != nil { lastError = nil }
-    let ordered = orderYears(years, preferredYear: preferredYear)
+    if let library {
+      let scopes: [PhotoFetchScope] = years.flatMap { year in
+        (1...12).map { PhotoFetchScope.timeline(year: year, month: $0) }
+      }
+      demand.update(Set(scopes), library: library)
+    }
+    var ordered = years
+    if let preferredYear, let index = ordered.firstIndex(of: preferredYear) {
+      ordered.remove(at: index)
+      ordered.insert(preferredYear, at: 0)
+    }
     for year in ordered {
       guard isCurrent(gen) else { return }
-      await loadYear(year, generation: gen)
-      if isCurrent(gen) { didLoad?(year) }
-    }
-  }
-
-  /// Clears all loaded counts. Call when the user revokes Photos access or
-  /// when the underlying library is replaced (e.g. signing into a different
-  /// iCloud account in Photos.app). The next `loadCounts(forYears:)` will
-  /// repopulate from scratch.
-  func reset() {
-    generation &+= 1
-    if !countsByYearMonth.isEmpty { countsByYearMonth = [:] }
-    if lastError != nil { lastError = nil }
-  }
-
-  // MARK: - Read helpers
-
-  var assetCountsByYearMonth: [String: Int] {
-    countsByYearMonth.mapValues(\.total)
-  }
-
-  var adjustedCountsByYearMonth: [String: Int] {
-    countsByYearMonth.compactMapValues(\.adjusted)
-  }
-
-  /// Months 1...12 of `year` whose total count is non-zero. Replaces the old
-  /// `computeMonthsWithAssets(for:)` view-method; the loader's dict is the
-  /// new source of truth.
-  func monthsWithAssets(for year: Int) -> [Int] {
-    var months: [Int] = []
-    for month in 1...12 where (countsByYearMonth["\(year)-\(month)"]?.total ?? 0) > 0 {
-      months.append(month)
-    }
-    return months
-  }
-
-  // MARK: - Internals
-
-  /// Loads one year's twelve months in parallel via a `TaskGroup`. Each
-  /// child task hops back to `@MainActor` (`loadMonth(year:month:)` is
-  /// `@MainActor`-isolated) to read `service` and write the observed
-  /// dicts, but the underlying `cachedCount*` calls dispatch detached
-  /// tasks internally — so the actual PhotoKit fetches run concurrently
-  /// on the global executor.
-  private func loadYear(_ year: Int, generation: Int) async {
-    await withTaskGroup(of: Void.self) { group in
-      for month in 1...12 {
-        group.addTask { [weak self] in
-          await self?.loadMonth(year: year, month: month, generation: generation)
+      await withTaskGroup(of: Void.self) { group in
+        for month in 1...12 {
+          let query = PhotoLibraryQuery(scope: .timeline(year: year, month: month))
+          let source = library?.libraryRefresh.sourceRevision(for: query) ?? revision
+          if library != nil, let old = countsByYearMonth["\(year)-\(month)"],
+            old.revision == source, !old.failed
+          {
+            continue
+          }
+          group.addTask { [weak self] in
+            await self?.loadMonth(
+              year: year, month: month, revision: source, generation: gen,
+              library: library, query: query)
+          }
         }
       }
     }
   }
 
-  /// Refreshes a month's pair atomically. Initial totals can introduce a row
-  /// before coverage is known; loaded pairs remain visible during refresh.
-  /// Canceled cache work leaves the previous pair intact until replacement work finishes.
-  /// A current failure clears only this month's coverage, never pairing a
-  /// retained total with a fresh adjusted count.
-  private func loadMonth(year: Int, month: Int, generation: Int) async {
-    guard isCurrent(generation) else { return }
-    async let totalTask = service.cachedCountAssets(
-      in: .timeline(year: year, month: month))
-    async let adjustedTask = service.cachedCountAdjustedAssets(
-      in: .timeline(year: year, month: month))
-
-    let key = "\(year)-\(month)"
-    var freshTotal: Int?
-    var freshAdjusted: Int?
-    do {
-      let total = try await totalTask
-      guard isCurrent(generation) else { return }
-      freshTotal = total
-      if countsByYearMonth[key] == nil {
-        update(MonthCounts(total: total, adjusted: nil), for: key)
-      }
-    } catch is CancellationError {
-      return
-    } catch {
-      guard isCurrent(generation) else { return }
-      lastError = error
-    }
-    do {
-      let adjusted = try await adjustedTask
-      guard isCurrent(generation) else { return }
-      freshAdjusted = adjusted
-    } catch is CancellationError {
-      return
-    } catch {
-      guard isCurrent(generation) else { return }
-      lastError = error
-    }
-    guard isCurrent(generation), let total = freshTotal ?? countsByYearMonth[key]?.total else {
-      return
-    }
-    update(MonthCounts(total: total, adjusted: freshTotal == nil ? nil : freshAdjusted), for: key)
+  func reset() {
+    generation &+= 1
+    if !countsByYearMonth.isEmpty { countsByYearMonth = [:] }
   }
 
-  private func update(_ counts: MonthCounts, for key: String) {
-    guard countsByYearMonth[key] != counts else { return }
-    countsByYearMonth[key] = counts
+  func monthsWithAssets(for year: Int) -> [Int] {
+    (1...12).filter { (countsByYearMonth["\(year)-\($0)"]?.total ?? 0) > 0 }
+  }
+
+  /// Keep all twelve queue dependencies, even while Photos is loading.
+  func months(for year: Int) -> [Int: MonthCounts?] {
+    Dictionary(uniqueKeysWithValues: (1...12).map { ($0, countsByYearMonth["\(year)-\($0)"]) })
+  }
+
+  private func loadMonth(
+    year: Int, month: Int, revision: Int, generation: Int,
+    library: PhotoLibraryManager?, query: PhotoLibraryQuery
+  ) async {
+    guard isCurrent(generation) else { return }
+    let key = "\(year)-\(month)"
+    let value: MonthCounts
+    do {
+      let total = try await service.cachedCountAssets(in: .timeline(year: year, month: month))
+      guard isCurrent(generation) else { return }
+      value = MonthCounts(total: total, revision: revision)
+    } catch is CancellationError {
+      return
+    } catch {
+      guard isCurrent(generation) else { return }
+      value = MonthCounts(
+        total: countsByYearMonth[key]?.total ?? 0, revision: revision, failed: true)
+    }
+    if let library, library.libraryRefresh.sourceRevision(for: query) != revision { return }
+    if countsByYearMonth[key] != value { countsByYearMonth[key] = value }
   }
 
   private func isCurrent(_ gen: Int) -> Bool {
     gen == generation && !Task.isCancelled
-  }
-
-  private func orderYears(_ years: [Int], preferredYear: Int?) -> [Int] {
-    guard let preferredYear, years.contains(preferredYear) else { return years }
-    var ordered = [preferredYear]
-    ordered.append(contentsOf: years.filter { $0 != preferredYear })
-    return ordered
   }
 }

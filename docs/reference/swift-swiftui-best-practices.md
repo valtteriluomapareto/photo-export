@@ -113,7 +113,9 @@ struct MonthTaskExample: View {
 }
 ```
 
-Use that pattern for scope changes. A Photos `libraryRevision` instead calls
+Use that pattern for scope changes. Follow the
+[fine-grained UI state guideline](architecture-conventions.md#fine-grained-ui-state)
+when deciding which changes should restart work. A Photos refresh calls
 `MonthViewModel.refresh(for:)` from `.onChange` to update the visible grid in place.
 Keep surviving selections and reject superseded results. Thumbnail and detail tasks
 use per-asset content revisions. See the full

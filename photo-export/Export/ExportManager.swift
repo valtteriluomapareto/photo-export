@@ -1195,11 +1195,12 @@ final class ExportManager {
   /// Drives the multi-select tile flow in `FolderContentView`: the caller computes the
   /// union of selected album ids (expanding any selected subfolders to their descendant
   /// albums) and passes the deduplicated list here.
-  func startExportAlbums(collectionIds: [String]) {
+  func startExportAlbums(collectionIds: [String], folders: [PhotoCollectionDescriptor] = []) {
     var seen = Set<String>()
     let deduped = collectionIds.filter { seen.insert($0).inserted }
     startCollectionBulkExport(
-      .explicitIds(deduped), logTag: "startExportAlbums", emptyMessage: "No albums in selection.",
+      .explicitIds(deduped, folders), logTag: "startExportAlbums",
+      emptyMessage: "No albums in selection.",
       allDoneMessage: "All selected albums are already exported.",
       partialScanWarning: "Couldn't list every album. Continuing with the photos already queued.")
   }
@@ -1330,7 +1331,7 @@ final class ExportManager {
     case allAlbums
     case allSharedAlbums
     case folder(folderId: String)
-    case explicitIds([String])
+    case explicitIds([String], [PhotoCollectionDescriptor])
   }
 
   private func startCollectionBulkExport(
@@ -1347,7 +1348,7 @@ final class ExportManager {
     case .allSharedAlbums: request.title = "Shared Albums"
     case .selection(let items): request.title = "\(items.count) selected collections"
     case .folder: request.title = "Folder"
-    case .explicitIds(let ids):
+    case .explicitIds(let ids, _):
       request.title = ids.count == 1 ? "Album" : "\(ids.count) selected albums"
       request.usesPlacementTitle = ids.count == 1
     }
@@ -1362,6 +1363,14 @@ final class ExportManager {
         } else {
           tree = try await self.photoLibraryService.loadCollectionTree()
           try self.checkRequest(request)
+        }
+        switch source {
+        case .folder(let id):
+          request.includeFolders(in: tree, selected: [.folder(collectionId: id)])
+        case .selection(let items): request.includeFolders(in: tree, selected: items)
+        case .allUserCollections, .allAlbums: request.includeFolders(in: tree, selected: nil)
+        case .explicitIds(_, let folders): request.includeFolders(in: folders, selected: nil)
+        case .allSharedAlbums: break
         }
         let targets: [LibrarySelection]
         switch source {
@@ -1402,7 +1411,7 @@ final class ExportManager {
           targets = PhotoCollectionDescriptor.albumLocalIds(under: folder).map {
             .album(collectionId: $0)
           }
-        case .explicitIds(let ids):
+        case .explicitIds(let ids, _):
           targets = ids.map { .album(collectionId: $0) }
         }
         let result = try await self.runBulkEnqueueLoop(items: targets, generation: gen) { target in
@@ -1943,6 +1952,10 @@ final class ExportManager {
       return unauthorizedScan()
     }
     var skippedCount = 0
+    for month in 1...12 {
+      request.sidebarGroups[ExportPlacement.timeline(year: year, month: month).id] =
+        .timelineYear(year: year)
+    }
     var undated = 0
     var shared = 0
     let (newJobs, scannedCount) = try await planAssetsProgressively(

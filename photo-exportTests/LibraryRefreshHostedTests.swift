@@ -146,6 +146,77 @@ struct LibraryRefreshHostedTests {
     }
   }
 
+  @Test func initialFavoritesAndAlbumCountsArriveInOneBatch() async throws {
+    let f = await Fixture(collections: true)
+    let tree = AsyncCheckpoint()
+    let album = AsyncCheckpoint()
+    try await withCleanup {
+      f.service.inventoryCheckpoint = tree
+      f.service.cachedCountOverride = { scope, _ in
+        if scope != .favorites { await album.enter() }
+        return 2
+      }
+      f.show()
+      try #require(await tree.waitForEnter(count: 1))
+      try await f.barrier()
+      #expect(f.counter.count(for: "collection-count-result") == 0)
+      await tree.releaseAll()
+      try #require(await album.waitForEnter(count: 1))
+      try await f.barrier()
+      let favorites = "collection-row:favorites"
+      #expect(!NativeViewAccess.texts(identifiedBy: favorites, in: f.window).contains("2"))
+      await album.releaseAll()
+      try #require(
+        await observe(in: f.window) {
+          NativeViewAccess.texts(identifiedBy: "collection-row:album:family", in: f.window)
+            .contains("2")
+            && NativeViewAccess.texts(identifiedBy: favorites, in: f.window).contains("2")
+        })
+      #expect(f.counter.count(for: "collection-count-result") == 2)
+    } cleanup: {
+      await tree.releaseAll()
+      await album.releaseAll()
+      await f.close()
+    }
+  }
+
+  @Test func albumOnlyRefreshReusesFavoritesAndTree() async throws {
+    let f = await Fixture(collections: true)
+    try await withCleanup {
+      f.show()
+      let row = "collection-row:album:family"
+      try #require(
+        await observe(in: f.window) {
+          NativeViewAccess.texts(identifiedBy: row, in: f.window).contains("1")
+        })
+      let scans = f.service.inventoryThreads.value["tree"]?.count
+      var reads: [PhotoFetchScope] = []
+      f.service.cachedCountOverride = { scope, _ in
+        reads.append(scope)
+        return 2
+      }
+      let album = PhotoLibraryQuery(scope: .album(collectionId: "family"))
+      let favorites = PhotoLibraryQuery(scope: .favorites)
+      f.library.invalidateCache(queryChanges: [album: false, favorites: false], treeChanged: false)
+      f.library.libraryRefresh.flush()
+      try await f.barrier()
+      #expect(reads.isEmpty)
+      f.library.invalidateCache(queryChanges: [album: true, favorites: false], treeChanged: false)
+      f.library.libraryRefresh.flush()
+      try #require(
+        await observe(in: f.window) {
+          NativeViewAccess.texts(identifiedBy: row, in: f.window).contains("2")
+        })
+      #expect(reads == [album.scope])
+      #expect(f.service.inventoryThreads.value["tree"]?.count == scans)
+      #expect(
+        NativeViewAccess.texts(identifiedBy: "collection-row:favorites", in: f.window).contains("1")
+      )
+    } cleanup: {
+      await f.close()
+    }
+  }
+
   @Test func countBatchRendersOnceAndNeverPublishesPartialCounts() async throws {
     let f = await Fixture(collections: true)
     let favorite = AsyncCheckpoint()

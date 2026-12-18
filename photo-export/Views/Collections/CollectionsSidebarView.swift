@@ -93,7 +93,6 @@ private struct SharedAlbumsHintSection: View {
 /// Tree scans run asynchronously after a coalesced library refresh. Counts land as one
 /// coherent batch so the recursive row tree does not rebuild for each arriving album.
 struct CollectionsSidebarView: View {
-  @Environment(CollectionExportRecordStore.self) private var collectionExportRecordStore
   @Environment(PhotoLibraryManager.self) private var photoLibraryManager
 
   #if DEBUG
@@ -111,13 +110,23 @@ struct CollectionsSidebarView: View {
 
   @State private var tree: [PhotoCollectionDescriptor] = []
   @State private var expandedFolders: Set<String> = []
-  @State private var batch = CollectionCounts()
+  /// Keep initial view inputs value-only. Allocating fresh reference identities
+  /// whenever an observing parent rebuilds can invalidate the entire List.
+  /// Install the session after the first tree read so Favorites and albums
+  /// publish together, including when the library contains no albums.
+  private struct Session {
+    var batch = CollectionCounts()
+    let demand = SidebarQueryDemand()
+  }
+
+  @State private var session: Session?
 
   var body: some View {
     #if DEBUG
       // swiftlint:disable:next redundant_discardable_let
       let _ = bodyCounter?.record("collections-sidebar")
     #endif
+    let batch = session?.batch ?? CollectionCounts()
     List(selection: collectionSelection) {
       Section("Favorites") {
         CollectionRow(
@@ -132,7 +141,7 @@ struct CollectionsSidebarView: View {
         Section("Albums") {
           ForEach(userCollections, id: \.id) { node in
             CollectionTreeNode(
-              descriptor: node, depth: 0, counts: batch,
+              descriptor: node, counts: batch,
               expandedFolders: $expandedFolders, selectedItems: selectionSet,
               multiSelectionCount: multiSelectionCount,
               runMultiExport: runCurrentCollectionsMultiSelectExport)
@@ -153,7 +162,7 @@ struct CollectionsSidebarView: View {
         Section("Shared Albums") {
           ForEach(sharedAlbums, id: \.id) { node in
             CollectionTreeNode(
-              descriptor: node, depth: 0, counts: batch,
+              descriptor: node, counts: batch,
               expandedFolders: $expandedFolders, selectedItems: selectionSet,
               multiSelectionCount: multiSelectionCount,
               runMultiExport: runCurrentCollectionsMultiSelectExport)
@@ -165,14 +174,42 @@ struct CollectionsSidebarView: View {
     }
     .navigationTitle("Photo Export")
     .task(id: photoLibraryManager.libraryRefresh.revision) {
-      let source = photoLibraryManager.libraryRevision
+      let source = photoLibraryManager.libraryRefresh.treeSource
       await photoLibraryManager.libraryRefresh.loadTree()
-      guard !Task.isCancelled, source == photoLibraryManager.libraryRevision else { return }
+      guard !Task.isCancelled, source == photoLibraryManager.libraryRefresh.treeSource else {
+        return
+      }
       let freshTree = photoLibraryManager.libraryRefresh.tree ?? []
-      collectionExportRecordStore.updateSidebarCollections([favoritesDescriptor] + freshTree)
       if tree != freshTree { tree = freshTree }
-      await loadCountBatch(source: source)
+      if session == nil { session = Session() }
+      if let version = session?.batch.treeRevision, version.value != source {
+        version.value = source
+      }
     }
+    .task(
+      id: LibraryRefreshState.CountRequest(
+        subject: session == nil ? nil : tree,
+        revision: photoLibraryManager.libraryRefresh.collectionRevision)
+    ) { [session, tree] in
+      guard let session, !Task.isCancelled else { return }
+      var roots = tree.filter { $0.kind != .favorites }
+      roots.append(favoritesDescriptor)
+      let next = await session.batch.refreshed(
+        roots, demand: session.demand, library: photoLibraryManager
+      ) {
+        #if DEBUG
+          bodyCounter?.record("collection-count-result")
+        #endif
+      }
+      guard let next else {
+        #if DEBUG
+          bodyCounter?.record("sidebar-folder-count-superseded")
+        #endif
+        return
+      }
+      if session.batch != next { self.session?.batch = next }
+    }
+    .onDisappear { session?.demand.clear(library: photoLibraryManager) }
   }
 
   /// Icon glyph + tint per descriptor kind. Shared albums use the system "person.2"
@@ -242,8 +279,28 @@ struct CollectionsSidebarView: View {
     return { exportManager.startExportCollectionsSelection(items: items) }
   }
 
-  private func loadCountBatch(source: Int) async {
-    var requests: [(String, PhotoFetchScope)] = [(favoritesDescriptor.id, .favorites)]
+}
+
+/// One coherent publication for the sidebar or folder pane, including nested
+/// folder totals. Only stale leaves issue count requests.
+struct CollectionCounts: Equatable {
+  var totals: [String: Int] = [:]
+  var failed: Set<String> = []
+  var revisions: [String: Int] = [:]
+  // Tree evidence can settle while count requests are still outstanding.
+  // Subscribe only the placements that require it, preserving atomic count batches.
+  @Observable final class TreeVersion: Equatable {
+    var value: Int?
+    nonisolated static func == (lhs: TreeVersion, rhs: TreeVersion) -> Bool { lhs === rhs }
+  }
+  var treeRevision = TreeVersion()
+
+  @MainActor
+  func refreshed(
+    _ tree: [PhotoCollectionDescriptor], demand: SidebarQueryDemand,
+    library: PhotoLibraryManager, onResult: () -> Void = {}
+  ) async -> Self? {
+    var requests: [(String, PhotoFetchScope)] = []
     func append(_ nodes: [PhotoCollectionDescriptor]) {
       for node in nodes {
         switch node.kind {
@@ -254,60 +311,55 @@ struct CollectionsSidebarView: View {
             requests.append((node.id, .sharedAlbum(collectionId: id)))
           }
         case .folder: append(node.children)
-        case .favorites: break
+        case .favorites: requests.append((node.id, .favorites))
         }
       }
     }
     append(tree)
-    let service = photoLibraryManager
-    let loaded = await withTaskGroup(of: (String, Int?).self) { group in
-      var iterator = requests.makeIterator()
-      // Bound concurrent PhotoKit count requests even for a very wide album tree.
-      for _ in 0..<8 {
-        if let request = iterator.next() {
-          group.addTask { (request.0, try? await service.cachedCountAssets(in: request.1)) }
+    demand.update(Set(requests.map(\.1)), library: library)
+    func revision(_ scope: PhotoFetchScope) -> Int {
+      library.libraryRefresh.sourceRevision(for: PhotoLibraryQuery(scope: scope))
+    }
+    var next = Self(treeRevision: treeRevision)
+    var pending: [(String, PhotoFetchScope)] = []
+    for (id, scope) in requests {
+      next.revisions[id] = revision(scope)
+      next.totals[id] = totals[id]
+      if revisions[id] != next.revisions[id] || failed.contains(id) {
+        pending.append((id, scope))
+      }
+    }
+    if !pending.isEmpty {
+      await withTaskGroup(of: (String, Int?).self) { group in
+        var iterator = pending.makeIterator()
+        func enqueue() {
+          if let request = iterator.next(), !Task.isCancelled {
+            group.addTask { (request.0, try? await library.cachedCountAssets(in: request.1)) }
+          }
+        }
+        for _ in 0..<8 { enqueue() }
+        for await (id, value) in group {
+          onResult()
+          if let value { next.totals[id] = value } else { next.failed.insert(id) }
+          enqueue()
         }
       }
-      var values: [String: Int] = [:]
-      for await (id, value) in group {
-        #if DEBUG
-          bodyCounter?.record("collection-count-result")
-        #endif
-        if let value { values[id] = value }
-        if let request = iterator.next(), !Task.isCancelled {
-          group.addTask { (request.0, try? await service.cachedCountAssets(in: request.1)) }
-        }
-      }
-      return values
     }
-    guard !Task.isCancelled, source == photoLibraryManager.libraryRevision else {
-      #if DEBUG
-        bodyCounter?.record("sidebar-folder-count-superseded")
-      #endif
-      return
+    guard !Task.isCancelled else { return nil }
+    for (id, scope) in requests where next.revisions[id] != revision(scope) {
+      next.revisions[id] = revisions[id]
+      next.totals[id] = totals[id]
+      next.failed.remove(id)
     }
-    var fresh: [String: Int] = [:]
-    for (id, _) in requests { fresh[id] = loaded[id] ?? batch.totals[id] }
     func rollUp(_ nodes: [PhotoCollectionDescriptor]) {
       for node in nodes where node.kind == .folder {
         rollUp(node.children)
-        fresh[node.id] = PhotoCollectionDescriptor.albumLocalIds(under: node)
-          .reduce(0) { $0 + (fresh["album:\($1)"] ?? 0) }
+        next.totals[node.id] = node.children.reduce(0) { $0 + (next.totals[$1.id] ?? 0) }
       }
     }
     rollUp(tree)
-    let next = CollectionCounts(
-      totals: fresh, failed: Set(requests.map(\.0)).subtracting(loaded.keys), source: source)
-    if batch != next { batch = next }
+    return next
   }
-
-}
-
-/// Nominal recursion keeps the row identity and avoids rebuilding a type-erased tree.
-private struct CollectionCounts: Equatable {
-  var totals: [String: Int] = [:]
-  var failed: Set<String> = []
-  var source: Int?
 
   @MainActor func coverage(
     _ descriptor: PhotoCollectionDescriptor, store: CollectionExportRecordStore,
@@ -315,14 +367,14 @@ private struct CollectionCounts: Equatable {
   ) -> CoverageGroup {
     .collection(
       descriptor, counts: totals, store: store, library: library,
-      current: source == library.libraryRevision, failed: failed)
+      revisions: revisions, failed: failed, treeRevision: treeRevision.value)
   }
 }
 
 private struct CollectionTreeNode: View {
   let descriptor: PhotoCollectionDescriptor
-  let depth: Int
   let counts: CollectionCounts
+  var ancestors: Set<LibrarySelection> = []
   @Binding var expandedFolders: Set<String>
   let selectedItems: Set<LibrarySelection>
   let multiSelectionCount: Int
@@ -331,10 +383,10 @@ private struct CollectionTreeNode: View {
   @ViewBuilder var body: some View {
     switch descriptor.kind {
     case .album:
-      CollectionRow(descriptor: descriptor, counts: counts, depth: depth)
+      CollectionRow(descriptor: descriptor, counts: counts)
         .tag(LibrarySelection.album(collectionId: descriptor.localIdentifier ?? ""))
     case .sharedAlbum:
-      CollectionRow(descriptor: descriptor, counts: counts, depth: depth)
+      CollectionRow(descriptor: descriptor, counts: counts)
         .tag(LibrarySelection.sharedAlbum(collectionId: descriptor.localIdentifier ?? ""))
     case .folder:
       DisclosureGroup(
@@ -350,13 +402,15 @@ private struct CollectionTreeNode: View {
       ) {
         ForEach(descriptor.children) { child in
           CollectionTreeNode(
-            descriptor: child, depth: depth + 1, counts: counts,
+            descriptor: child, counts: counts,
+            ancestors: ancestors.union([.folder(collectionId: descriptor.localIdentifier ?? "")]),
             expandedFolders: $expandedFolders, selectedItems: selectedItems,
             multiSelectionCount: multiSelectionCount, runMultiExport: runMultiExport)
         }
       } label: {
         FolderRow(
-          descriptor: descriptor, depth: depth,
+          descriptor: descriptor, expanded: expandedFolders.contains(descriptor.id),
+          ancestors: ancestors,
           albumCount: PhotoCollectionDescriptor.albumLocalIds(in: descriptor.children).count,
           counts: counts,
           isInMultiSelection: multiSelectionCount >= 2
@@ -380,44 +434,19 @@ private struct CollectionRow: View {
 
   let descriptor: PhotoCollectionDescriptor
   @Environment(PhotoLibraryManager.self) private var library
-  @Environment(ExportManager.self) private var exportManager
   let counts: CollectionCounts
-  private var count: Int? { counts.totals[descriptor.id] }
-  var depth: Int = 0
 
   var body: some View {
     #if DEBUG
       // swiftlint:disable:next redundant_discardable_let
       let _ = bodyCounter?.record("collection-row-body:\(descriptor.id)")
     #endif
-    HStack(spacing: 8) {
-      if depth > 0 {
-        // Indent nested albums under folders so the hierarchy reads at a glance.
-        Color.clear.frame(width: CGFloat(depth) * 8, height: 1)
-      }
-      Image(systemName: CollectionsSidebarView.iconName(for: descriptor.kind))
-        .foregroundColor(descriptor.kind == .favorites ? .pink : .secondary)
-      Text(descriptor.title.isEmpty ? "Untitled" : descriptor.title)
-        .lineLimit(1)
-        .truncationMode(.tail)
-      Spacer()
-      countBadge
-    }
-    .help(tooltip)
+    SidebarCoverageRow(
+      group: counts.coverage(descriptor, store: collectionExportRecordStore, library: library),
+      title: descriptor.title.isEmpty ? "Untitled" : descriptor.title,
+      icon: CollectionsSidebarView.iconName(for: descriptor.kind)
+    )
     .accessibilityIdentifier("collection-row:\(descriptor.id)")
-  }
-
-  private var countBadge: some View {
-    CoverageBadge(
-      counts.coverage(descriptor, store: collectionExportRecordStore, library: library),
-      title: descriptor.title, manager: exportManager)
-  }
-
-  private var tooltip: String {
-    if let count {
-      return "\(descriptor.title): \(count) photos"
-    }
-    return descriptor.title
   }
 }
 
@@ -430,11 +459,11 @@ private struct FolderRow: View {
   @Environment(CollectionExportRecordStore.self) private var collectionExportRecordStore
 
   let descriptor: PhotoCollectionDescriptor
-  let depth: Int
+  let expanded: Bool
+  let ancestors: Set<LibrarySelection>
   let albumCount: Int
   @Environment(PhotoLibraryManager.self) private var library
   let counts: CollectionCounts
-  private var photoCount: Int? { counts.totals[descriptor.id] }
   /// True when this row is part of a ≥2-item selection. The context menu flips to
   /// the multi-selection action so right-click doesn't contradict the toolbar.
   let isInMultiSelection: Bool
@@ -448,18 +477,12 @@ private struct FolderRow: View {
       // swiftlint:disable:next redundant_discardable_let
       let _ = bodyCounter?.record("folder-row-body:\(descriptor.id)")
     #endif
-    HStack(spacing: 8) {
-      if depth > 0 {
-        Color.clear.frame(width: CGFloat(depth) * 8, height: 1)
-      }
-      Image(systemName: "folder").foregroundColor(.secondary)
-      Text(descriptor.title.isEmpty ? "Untitled folder" : descriptor.title)
-        .lineLimit(1)
-        .truncationMode(.tail)
-      Spacer()
-      countBadge
-    }
-    .help(tooltip)
+    SidebarCoverageRow(
+      group: counts.coverage(descriptor, store: collectionExportRecordStore, library: library),
+      title: descriptor.title.isEmpty ? "Untitled folder" : descriptor.title,
+      parent: .folder(collectionId: descriptor.localIdentifier ?? ""), expanded: expanded,
+      icon: "folder", ancestors: ancestors, albumCount: albumCount
+    )
     .accessibilityIdentifier("collection-row:\(descriptor.id)")
     .contextMenu {
       if isInMultiSelection {
@@ -489,22 +512,5 @@ private struct FolderRow: View {
       }
     }
     .exportTakeover($prompt, manager: exportManager)
-  }
-
-  private var countBadge: some View {
-    CoverageBadge(
-      counts.coverage(descriptor, store: collectionExportRecordStore, library: library),
-      title: descriptor.title.isEmpty ? "Untitled folder" : descriptor.title,
-      manager: exportManager, row: .folder)
-  }
-
-  private var tooltip: String {
-    let title = descriptor.title.isEmpty ? "Untitled folder" : descriptor.title
-    let albums = albumCount == 1 ? "1 album" : "\(albumCount) albums"
-    if let photoCount {
-      let photos = photoCount == 1 ? "1 photo" : "\(photoCount) photos"
-      return "\(title): \(albums) · \(photos)"
-    }
-    return "\(title): \(albums)"
   }
 }

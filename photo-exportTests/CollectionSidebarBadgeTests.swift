@@ -12,6 +12,34 @@ struct CollectionSidebarBadgeTests {
       children: [])
   }
 
+  @Test func onlyCurrentFailedVariantsRaiseAnAlert() async throws {
+    let service = FakePhotoLibraryService()
+    let library = PhotoLibraryManager(overrideService: service)
+    let root = TestScratch.directory("SidebarFailures")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = CollectionExportRecordStore(baseDirectoryURL: root)
+    await store.configureAndWait(for: "A")
+    let item = album("a")
+    service.assetsByAlbumLocalId = [
+      "a": [TestAssetFactory.makeAsset(id: "x", hasAdjustments: true)]
+    ]
+    let placement = try ExportPlacementResolver().placement(
+      for: .album(collectionId: "a"), collections: [item], existingPlacements: [])
+    store.upsertPlacement(placement)
+    store.markVariantFailed(
+      assetId: "x", placement: placement, variant: .edited, error: "failed", at: Date())
+    store.flushPendingNotifications()
+    let group = CoverageGroup.collection(item, counts: [item.id: 1], store: store, library: library)
+    await group.load()
+    #expect(group.result().hasFailure)
+    store.markVariantExported(
+      assetId: "x", placement: placement, variant: .edited, filename: "x.jpg", exportedAt: Date())
+    store.flushPendingNotifications()
+    #expect(!group.result().hasFailure)
+    #expect(group.result().complete)
+    try await store.flush()
+  }
+
   @Test func equalCountsAndExcessHistoryDoNotProveCoverage() async throws {
     let service = FakePhotoLibraryService()
     let library = PhotoLibraryManager(overrideService: service)
@@ -88,7 +116,12 @@ struct CollectionSidebarBadgeTests {
     let store = ExportRecordStore(baseDirectoryURL: root)
     await store.configureAndWait(for: "A")
     func year() -> CoverageGroup {
-      .timeline(year: 2026, counts: [1: 40, 2: 42], total: 82, store: store, library: library)
+      .timeline(
+        year: 2026,
+        months: [
+          1: .init(total: 40, revision: library.libraryRevision),
+          2: .init(total: 42, revision: library.libraryRevision),
+        ], total: 82, store: store, library: library)
     }
     var reads = 0
     service.progressiveStreamOverride = { _ in
@@ -136,7 +169,8 @@ struct CollectionSidebarBadgeTests {
       TestAssetFactory.makeAsset(id: "1-0", creationDate: march)
     ]
     let moved = CoverageGroup.timeline(
-      year: 2026, counts: [3: 1], total: 1, store: store, library: library)
+      year: 2026, months: [3: .init(total: 1, revision: library.libraryRevision)], total: 1,
+      store: store, library: library)
     await moved.load()
     #expect(moved.result().complete)
     store.markVariantExported(

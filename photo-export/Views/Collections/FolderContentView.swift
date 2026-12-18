@@ -60,8 +60,8 @@ private struct FolderPane: View {
   @State private var folder: PhotoCollectionDescriptor?
   /// Photo counts keyed by descriptor id (album id or subfolder id). Subfolder values
   /// are recursive sums of all descendant albums.
-  @State private var countsByDescriptorId: [String: Int] = [:]
-  @State private var countSource: Int?
+  @State private var counts = CollectionCounts()
+  @State private var demand = SidebarQueryDemand()
   @State private var isLoadingCounts: Bool = false
 
   /// Multi-select state inside the tile grid. Holds child `descriptor.id` values
@@ -83,10 +83,13 @@ private struct FolderPane: View {
         summaryView
         Spacer()
         AutoSyncAwareExportButton(exportButtonTitle, store: .collection, scope: title) {
-          [ids = selectedAlbumIds, narrowed = hasSelection] in
+          [
+            ids = selectedAlbumIds, narrowed = hasSelection,
+            folders = selectedFolders(selectedChildIds)
+          ] in
           if narrowed {
             guard !ids.isEmpty else { return }
-            exportManager.startExportAlbums(collectionIds: ids)
+            exportManager.startExportAlbums(collectionIds: ids, folders: folders)
           } else {
             exportManager.startExportFolder(folderId: folderId)
           }
@@ -103,10 +106,14 @@ private struct FolderPane: View {
     .background(keyboardShortcutsHost)
     .exportTakeover($prompt, manager: exportManager)
     .task(id: folderId + "|\(photoLibraryManager.libraryRefresh.revision)") {
-      let source = photoLibraryManager.libraryRevision
+      let source = photoLibraryManager.libraryRefresh.treeSource
       await photoLibraryManager.libraryRefresh.loadTree()
-      guard source == photoLibraryManager.libraryRevision, !Task.isCancelled else { return }
-      folder = findFolder(folderId: folderId)
+      guard source == photoLibraryManager.libraryRefresh.treeSource, !Task.isCancelled else {
+        return
+      }
+      let fresh = findFolder(folderId: folderId)
+      if folder != fresh { folder = fresh }
+      if counts.treeRevision.value != source { counts.treeRevision.value = source }
       // A library change refreshes in place and keeps the selection, minus children that
       // left the folder. Each album or folder has a single parent in PhotoKit, so child ids
       // are unique across folders and a folder switch clears the selection.
@@ -114,8 +121,15 @@ private struct FolderPane: View {
         selectedChildIds, anchor: selectionAnchorId, in: folder)
       selectedChildIds = pruned.ids
       selectionAnchorId = pruned.anchor
+    }
+    .task(
+      id: LibraryRefreshState.CountRequest(
+        subject: folder, revision: photoLibraryManager.libraryRefresh.collectionRevision)
+    ) {
+      guard !Task.isCancelled else { return }
       await loadCounts()
     }
+    .onDisappear { demand.clear(library: photoLibraryManager) }
   }
 
   /// Hosts Cmd+A and Esc as hidden `Button.keyboardShortcut` so SwiftUI's window-level
@@ -181,7 +195,7 @@ private struct FolderPane: View {
             CoverageView(group: coverage(child)) { result in
               FolderTileView(
                 descriptor: child,
-                photoCount: countsByDescriptorId[child.id],
+                photoCount: counts.totals[child.id],
                 albumCount: child.kind == .folder
                   ? PhotoCollectionDescriptor.albumLocalIds(under: child).count
                   : 0,
@@ -216,9 +230,9 @@ private struct FolderPane: View {
     -> CoverageGroup
   {
     .collection(
-      item, counts: countsByDescriptorId, store: collectionExportRecordStore,
+      item, counts: counts.totals, store: collectionExportRecordStore,
       library: photoLibraryManager, selecting: albumIds,
-      current: countSource == photoLibraryManager.libraryRevision)
+      revisions: counts.revisions, failed: counts.failed, treeRevision: counts.treeRevision.value)
   }
 
   @ViewBuilder private var summaryView: some View {
@@ -328,6 +342,7 @@ private struct FolderPane: View {
   private func contextMenuItems(for child: PhotoCollectionDescriptor) -> some View {
     let targetIds = contextMenuTargetIds(for: child)
     let albumIds = contextMenuAlbumIds(for: child)
+    let folders = selectedFolders(targetIds)
     let label = contextMenuExportLabel(albumCount: albumIds.count, child: child)
     Button(label) {
       // Promote the right-clicked tile to the selection if it wasn't already
@@ -343,7 +358,7 @@ private struct FolderPane: View {
         exportManager, store: .collection, label: label,
         scope: targetIds.count == 1 ? child.title : title
       ) {
-        exportManager.startExportAlbums(collectionIds: albumIds)
+        exportManager.startExportAlbums(collectionIds: albumIds, folders: folders)
       }
     }
     .disabled(albumIds.isEmpty || !ExportCommands.canStart(exportManager, store: .collection))
@@ -378,6 +393,10 @@ private struct FolderPane: View {
   // MARK: - Selection helpers
 
   private var hasSelection: Bool { !selectedChildIds.isEmpty }
+
+  private func selectedFolders(_ ids: Set<String>) -> [PhotoCollectionDescriptor] {
+    folder?.children.filter { $0.kind == .folder && ids.contains($0.id) } ?? []
+  }
 
   /// Album local ids covered by the current multi-selection. Selected album tiles
   /// contribute their own id; selected subfolder tiles contribute every descendant
@@ -454,60 +473,25 @@ private struct FolderPane: View {
     return PhotoCollectionDescriptor.findFolder(id: folderId, in: tree)
   }
 
-  /// Loads photo counts for every descendant album and rolls them up into per-subfolder
-  /// totals. Each lookup goes through `cachedCountAssets`, which dedups concurrent
-  /// identical fetches inside `CollectionCountCache`, so re-running this on revision
-  /// bumps is cheap on the second pass.
   private func loadCounts() async {
     guard let folder else {
+      demand.clear(library: photoLibraryManager)
+      counts = CollectionCounts()
       isLoadingCounts = false
       return
     }
-    isLoadingCounts = true
-    let source = photoLibraryManager.libraryRevision
-    let counts = await collectCounts(in: folder.children)
-    // A newer library change or folder switch restarted the load. This load's results are
-    // stale (cancelled fetches read as zero), so leave the counts and `isLoadingCounts` to
-    // the newer load, which clears the flag when it finishes.
-    guard source == photoLibraryManager.libraryRevision, !Task.isCancelled else {
+    if counts.totals.isEmpty { isLoadingCounts = true }
+    guard
+      let next = await counts.refreshed(
+        folder.children, demand: demand, library: photoLibraryManager
+      )
+    else {
       #if DEBUG
         bodyCounter?.record("folder-counts-superseded")
       #endif
       return
     }
-    countSource = source
-    countsByDescriptorId = counts
-    isLoadingCounts = false
-  }
-
-  /// Walks the subtree under each child, fetching album counts and rolling them up. The
-  /// count for an `.album` descriptor is its own asset count; the count for a `.folder`
-  /// descriptor is the sum of every album in its subtree. Errors per-album are silently
-  /// skipped so a single inaccessible album doesn't blank the whole header.
-  private func collectCounts(in descriptors: [PhotoCollectionDescriptor]) async
-    -> [String: Int]
-  {
-    var counts: [String: Int] = [:]
-    for descriptor in descriptors {
-      switch descriptor.kind {
-      case .album:
-        if let id = descriptor.localIdentifier {
-          let n =
-            (try? await photoLibraryManager.cachedCountAssets(
-              in: .album(collectionId: id)))
-          counts[descriptor.id] = n
-        }
-      case .folder:
-        let childCounts = await collectCounts(in: descriptor.children)
-        for (key, value) in childCounts { counts[key] = value }
-        let total = PhotoCollectionDescriptor.albumLocalIds(under: descriptor)
-          .compactMap { counts["album:\($0)"] }
-          .reduce(0, +)
-        counts[descriptor.id] = total
-      case .favorites, .sharedAlbum:
-        continue
-      }
-    }
-    return counts
+    if next != counts { counts = next }
+    if isLoadingCounts { isLoadingCounts = false }
   }
 }

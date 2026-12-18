@@ -46,10 +46,11 @@ final class CoverageInventory {
   private var running = 0
   private var waiting: [CheckedContinuation<Void, Never>] = []
 
-  func invalidate() {
-    for slot in entries.values { slot.value?.job?.cancel() }
-    entries.removeAll()
-    recent.removeAll()
+  func invalidate(keeping unchanged: Set<PhotoFetchScope> = []) {
+    for scope in entries.keys where !unchanged.contains(scope) || entries[scope]?.value == nil {
+      entries.removeValue(forKey: scope)?.value?.job?.cancel()
+    }
+    recent.removeAll { !unchanged.contains($0.scope) }
   }
 
   func entry(for scope: PhotoFetchScope) -> Entry {
@@ -67,21 +68,51 @@ final class CoverageInventory {
     }
   }
 
-  func load(_ requested: [Entry], library: PhotoLibraryManager) async {
-    guard !Task.isCancelled else { return }
-    let token = UUID()
-    let pending = requested.filter { $0.members == nil && entries[$0.scope]?.value === $0 }
-    for entry in pending {
+  /// A parent may be the only reader of a collapsed group. Change its subscriptions
+  /// by entry identity so replacing one member never cancels a sibling.
+  @MainActor
+  final class Demand {
+    private let token = UUID()
+    private weak var inventory: CoverageInventory?
+    private var held: [Entry] = []
+
+    func update(_ requested: [Entry], library: PhotoLibraryManager) {
+      let next = library.coverageInventory
+      if inventory !== next { clear() }
+      inventory = next
+      let ids = Set(requested.map(ObjectIdentifier.init))
+      next.release(held.filter { !ids.contains(ObjectIdentifier($0)) }, token: token)
+      next.acquire(requested, library: library, token: token)
+      held = requested
+    }
+
+    func clear() {
+      inventory?.release(held, token: token)
+      held.removeAll()
+    }
+  }
+
+  private func acquire(_ requested: [Entry], library: PhotoLibraryManager, token: UUID) {
+    for entry in requested where entry.members == nil && entries[entry.scope]?.value === entry {
       entry.waiters.insert(token)
       if entry.job == nil { start(entry, library: library) }
     }
-    await withTaskCancellationHandler {
-      for entry in pending { await entry.job?.value }
-      release(pending, token: token)
-    } onCancel: {
-      Task { @MainActor in self.release(pending, token: token) }
-    }
   }
+
+  #if DEBUG
+    /// Test harness for the same subscription lifetime used by CoverageView.
+    func load(_ requested: [Entry], library: PhotoLibraryManager) async {
+      guard !Task.isCancelled else { return }
+      let demand = Demand()
+      demand.update(requested, library: library)
+      await withTaskCancellationHandler {
+        for entry in requested { await entry.job?.value }
+        demand.clear()
+      } onCancel: {
+        Task { @MainActor in demand.clear() }
+      }
+    }
+  #endif
 
   private func release(_ pending: [Entry], token: UUID) {
     for entry in pending where entry.waiters.remove(token) != nil && entry.waiters.isEmpty {
@@ -117,29 +148,37 @@ final class CoverageIndex {
     @ObservationIgnored weak var entry: CoverageInventory.Entry?
     @ObservationIgnored var settings: ExportSettingsSnapshot?
     @ObservationIgnored var covered: Set<String> = []
+    @ObservationIgnored var failed: Set<String> = []
     @ObservationIgnored var dirty: Set<String> = []
     var revision = 0
 
     func update(
       entry: CoverageInventory.Entry, members: [String: AssetDescriptor],
-      settings: ExportSettingsSnapshot, matches: (AssetDescriptor) -> Bool
-    ) -> Int {
+      settings: ExportSettingsSnapshot, status: (AssetDescriptor) -> AssetExportStatus.State
+    ) -> (exported: Int, hasFailure: Bool) {
       _ = revision
+      func insert(_ member: AssetDescriptor) {
+        switch status(member) {
+        case .complete: covered.insert(member.id)
+        case .failed: failed.insert(member.id)
+        default: break
+        }
+      }
       if self.entry !== entry || self.settings != settings {
         self.entry = entry
         self.settings = settings
-        covered = Set(members.values.compactMap { matches($0) ? $0.id : nil })
+        covered.removeAll()
+        failed.removeAll()
+        for member in members.values { insert(member) }
       } else {
         for id in dirty {
-          if let member = members[id], matches(member) {
-            covered.insert(id)
-          } else {
-            covered.remove(id)
-          }
+          covered.remove(id)
+          failed.remove(id)
+          if let member = members[id] { insert(member) }
         }
       }
       dirty.removeAll(keepingCapacity: true)
-      return covered.count
+      return (covered.count, !failed.isEmpty)
     }
 
     func invalidate(_ ids: Set<String>) {
@@ -166,16 +205,16 @@ final class CoverageIndex {
     }
   }
 
-  func exported(
+  func coverage(
     entry: CoverageInventory.Entry, placement: ExportPlacement,
-    settings: ExportSettingsSnapshot, matches: (AssetDescriptor) -> Bool
-  ) -> Int? {
+    settings: ExportSettingsSnapshot, status: (AssetDescriptor) -> AssetExportStatus.State
+  ) -> (exported: Int, hasFailure: Bool)? {
     guard let members = entry.members else { return nil }
     let count = counts[placement.id]?.value ?? Count()
     if entry.count !== count {
       entry.count = count
       counts[placement.id] = Slot(value: count)
     }
-    return count.update(entry: entry, members: members, settings: settings, matches: matches)
+    return count.update(entry: entry, members: members, settings: settings, status: status)
   }
 }

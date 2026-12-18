@@ -585,115 +585,33 @@ final class CollectionExportRecordStore {
   @ObservationIgnored private var placementCounts: [String: PlacementCounts] = [:]
   @ObservationIgnored private var placementCandidates: [CollectionKey: [String: ExportPlacement]] =
     [:]
-  @ObservationIgnored private var sidebarDescriptors: [String: PhotoCollectionDescriptor] = [:]
-  @ObservationIgnored private var sidebarStatuses: [String: SidebarStatus] = [:]
-  @ObservationIgnored private var isPublishingSidebarChanges = false
+  /// Membership is worth reading even for failed-only history. Observe only
+  /// first/last record transitions here. CoverageIndex handles changes to individual assets.
+  @ObservationIgnored private var publishedHistory: Set<String> = []
 
-  /// A row observes one committed badge value, independently of record revisions.
-  @Observable @MainActor
-  final class SidebarStatus {
-    struct Value: Equatable {
-      let hasPlacement: Bool
-      let exportedCount: Int
-    }
-    @ObservationIgnored private var committed: Value
-    @ObservationIgnored fileprivate var needsPublication = false
-    var value: Value {
-      access(keyPath: \.value)
-      return committed
-    }
-    fileprivate init(_ value: Value) { committed = value }
-    fileprivate func stage(_ value: Value) {
-      guard committed != value else { return }
-      committed = value
-      needsPublication = true
-    }
-    fileprivate func publishIfNeeded() {
-      guard needsPublication else { return }
-      // A synchronous observer can stage another value that still needs delivery.
-      needsPublication = false
-      withMutation(keyPath: \.value) {}
-    }
+  func hasSidebarHistory(for placement: ExportPlacement) -> Bool {
+    access(keyPath: \.placementCounts[placement.id])
+    return publishedHistory.contains(placement.id)
   }
 
-  func sidebarStatus(for descriptor: PhotoCollectionDescriptor) -> SidebarStatus {
-    if let status = sidebarStatuses[descriptor.id] { return status }
-    let status = SidebarStatus(sidebarValue(for: descriptor))
-    sidebarDescriptors[descriptor.id] = descriptor
-    sidebarStatuses[descriptor.id] = status
-    return status
-  }
-
-  /// The tree owner replaces metadata and releases badges for collections that disappeared.
-  func updateSidebarCollections(_ collections: [PhotoCollectionDescriptor]) {
-    var current: [String: PhotoCollectionDescriptor] = [:]
-    func append(_ descriptors: [PhotoCollectionDescriptor]) {
-      for descriptor in descriptors {
-        current[descriptor.id] = descriptor
-        append(descriptor.children)
+  private func publishHistoryChanges(_ records: Set<TileRecordKey>, reset: Bool) {
+    var changed = Set<String>()
+    if reset {
+      let next = Set(placementCounts.compactMap { $0.value.total > 0 ? $0.key : nil })
+      changed = publishedHistory.symmetricDifference(next)
+      publishedHistory = next
+    } else {
+      for record in records {
+        let id = record.placementId
+        if (placementCounts[id]?.total ?? 0) > 0 {
+          if publishedHistory.insert(id).inserted { changed.insert(id) }
+        } else if publishedHistory.remove(id) != nil {
+          changed.insert(id)
+        }
       }
     }
-    append(collections)
-    sidebarDescriptors = current
-    sidebarStatuses = sidebarStatuses.filter { current[$0.key] != nil }
-    publishSidebarChanges()
-  }
-
-  private func sidebarValue(for descriptor: PhotoCollectionDescriptor) -> SidebarStatus.Value {
-    let selection: LibrarySelection
-    switch descriptor.kind {
-    case .favorites: selection = .favorites
-    case .album:
-      guard let id = descriptor.localIdentifier else {
-        return .init(hasPlacement: false, exportedCount: 0)
-      }
-      selection = .album(collectionId: id)
-    case .sharedAlbum:
-      guard let id = descriptor.localIdentifier else {
-        return .init(hasPlacement: false, exportedCount: 0)
-      }
-      selection = .sharedAlbum(collectionId: id)
-    case .folder:
-      return .init(hasPlacement: true, exportedCount: sidebarAlbumCount(in: descriptor.children))
-    }
-    let placement = indexedPlacement(for: selection, collections: [descriptor])
-    return .init(
-      hasPlacement: placement != nil,
-      exportedCount: placement.flatMap { placementCounts[$0.id]?.done } ?? 0)
-  }
-
-  private func sidebarAlbumCount(in descriptors: [PhotoCollectionDescriptor]) -> Int {
-    descriptors.reduce(0) { sum, descriptor in
-      switch descriptor.kind {
-      case .folder: return sum + sidebarAlbumCount(in: descriptor.children)
-      case .album:
-        guard let id = descriptor.localIdentifier,
-          let placement = indexedPlacement(for: .album(collectionId: id), collections: [descriptor])
-        else { return sum }
-        return sum + (placementCounts[placement.id]?.done ?? 0)
-      case .favorites, .sharedAlbum: return sum
-      }
-    }
-  }
-
-  private func publishSidebarChanges() {
-    // Stage the entire committed projection before invoking synchronous observers.
-    for (id, status) in sidebarStatuses {
-      guard let descriptor = sidebarDescriptors[id] else { continue }
-      status.stage(sidebarValue(for: descriptor))
-    }
-    guard !isPublishingSidebarChanges else { return }
-    isPublishingSidebarChanges = true
-    defer { isPublishingSidebarChanges = false }
-    while true {
-      let pending = sidebarStatuses.compactMap { id, status in
-        status.needsPublication ? (id, status) : nil
-      }
-      guard !pending.isEmpty else { return }
-      for (id, status) in pending where sidebarStatuses[id] === status {
-        status.publishIfNeeded()
-      }
-    }
+    // Commit the entire batch before a synchronous observer can reconfigure the store.
+    for id in changed { withMutation(keyPath: \.placementCounts[id]) {} }
   }
 
   private func indexedPlacement(
@@ -1419,12 +1337,15 @@ final class CollectionExportRecordStore {
 
   let coverageIndex = CoverageIndex()
 
-  func matchesCoverage(
+  func coverageStatus(
     _ asset: AssetDescriptor, placement: ExportPlacement, settings: ExportSettingsSnapshot
-  ) -> Bool {
-    isExportedUntracked(
-      asset: asset, placement: placement, selection: settings.selection,
-      livePhotosPaired: settings.livePhotosPaired, convertHEIC: settings.convertHEICToJPEG)
+  ) -> AssetExportStatus.State {
+    guard accept(placement), let body = recordBodies[placement.id]?[asset.id] else {
+      return .missing
+    }
+    return AssetExportStatus(
+      asset: asset, kind: placement.kind, variants: body.typedVariants, settings: settings
+    ).state
   }
 
   private func isExportedUntracked(
@@ -1924,7 +1845,7 @@ final class CollectionExportRecordStore {
       }
     }
     if allTiles || metadataChanged { gridPlacementsRevision &+= 1 }
-    publishSidebarChanges()
+    publishHistoryChanges(records, reset: allTiles)
   }
 
   private func scheduleCoalescedNotify() {

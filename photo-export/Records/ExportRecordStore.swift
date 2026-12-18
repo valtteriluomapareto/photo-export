@@ -37,16 +37,8 @@ final class ExportRecordStore {
     configurationPending ? [:] : storedRecords
   }
 
-  /// Incrementally-maintained per-`(year, month)` counters that back the sidebar count
-  /// queries. Without these, `sidebarSummary` and the year roll-up each iterate
-  /// `recordsById.values` once per call — a 500k-record library × ~5 visible years on
-  /// screen × every coalesced `mutationCounter` bump turned the timeline sidebar into a
-  /// multi-second stall during exports. The counters are rebuilt from scratch at
-  /// `beginConfigure(for:)` time and updated incrementally on every `apply(_:)` thereafter
-  /// (every public mutation routes through `apply` via `append`).
-  ///
-  /// `ExportRecordStoreQueryGoldenTests` pins the exact counter values against
-  /// hand-checked fixtures so any drift here surfaces immediately.
+  /// Per-month history snapshots invalidate retained partial labels and back
+  /// saved-file queries without observing unrelated months. They never certify coverage.
   struct MonthKey: Hashable, Sendable {
     let year: Int
     let month: Int
@@ -54,43 +46,11 @@ final class ExportRecordStore {
   struct MonthCounters: Sendable, Equatable {
     /// Per-variant, per-status occurrence count.
     var variantStatus: [ExportVariant: [ExportStatus: Int]] = [:]
-    /// Records where both `.original` and `.edited` variants are `.done`.
+    /// Keep these distinctions in snapshot equality. A change to accepted
+    /// variants or fallback reasons can leave the raw status totals unchanged.
     var bothVariantsDone: Int = 0
-    /// Records where `.original.done` at a natural-stem filename (not `_orig`-companion)
-    /// AND `.edited` is not `.done`. The records-only sidebar formula's "unedited asset
-    /// exported once" estimator depends on this.
     var originalDoneAtNaturalStem: Int = 0
-    /// Records covered by the fallback: `.original.done` AND
-    /// `.edited.failed` with the explicit
-    /// `editedUnavailableOriginalBackedUpMessage` sentinel that
-    /// `runEditedFallbackOriginal` writes after a successful `_orig` write.
-    /// These represent adjusted assets where Photos refused the edit and the
-    /// pipeline wrote the original as a fallback. Without this counter, the
-    /// sidebar's records-only formula would never count fallback-covered
-    /// records, leaving years stuck at 99% even after `isExported` correctly
-    /// recognises them as covered.
     var editedFallbackCovered: Int = 0
-    /// Records that have at least one paired-video variant
-    /// (`.originalPairedVideo` or `.editedPairedVideo`) whose status is not
-    /// `.done`. Subtracted from the records-only sidebar formula when the
-    /// caller passes `livePhotosPaired: true` so a Live Photo whose still
-    /// landed but whose paired video is still pending no longer over-reports.
-    ///
-    /// Transient over-reporting during active export: the variant order writes
-    /// `.original` before `.originalPairedVideo`, so between
-    /// `markVariantExported(.original)` and `markVariantInProgress(.originalPairedVideo)`
-    /// the record has `.original.done` but no paired-video variant yet — the
-    /// counter is 0, the legacy formula counts the record, and the sidebar
-    /// reads it as fully exported even though the asset isn't complete under
-    /// `livePhotosPaired`. Self-corrects on the next `markVariantInProgress`
-    /// call when the paired-video variant lands and the counter increments.
-    ///
-    /// `.failed` paired-video variants are counted as incomplete with one
-    /// exception: a `.failed` whose `lastError` is
-    /// `pairedVideoUnavailableMessage` is treated as covered (the still landed
-    /// and Photos has no motion file to give — analogous to
-    /// `editedFallbackCovered`). Every other failure mode stays incomplete so
-    /// the sidebar reflects asset state that the user can act on.
     var pairedVideoIncomplete: Int = 0
     static let zero = MonthCounters()
   }
@@ -893,10 +853,13 @@ final class ExportRecordStore {
   /// Photos dates can change. Timeline records follow the asset even across months.
   private(set) var hasSidebarHistory = false
 
-  func matchesCoverage(_ asset: AssetDescriptor, settings: ExportSettingsSnapshot) -> Bool {
-    isExportedUntracked(
-      asset: asset, selection: settings.selection, livePhotosPaired: settings.livePhotosPaired,
-      convertHEIC: settings.convertHEICToJPEG)
+  func coverageStatus(
+    _ asset: AssetDescriptor, settings: ExportSettingsSnapshot
+  ) -> AssetExportStatus.State {
+    guard let record = recordsById[asset.id] else { return .missing }
+    return AssetExportStatus(
+      asset: asset, kind: .timeline, variants: record.variants, settings: settings
+    ).state
   }
 
   private func isExportedUntracked(
@@ -1003,91 +966,6 @@ final class ExportRecordStore {
       exported += 1
     }
     return makeSummary(year: year, month: month, exported: exported, total: assets.count)
-  }
-
-  /// Records-only approximation of "fully exported under this selection," capped by the
-  /// count of unedited assets in scope so that natural-stem `.original.done` records
-  /// belonging to currently-adjusted assets cannot over-contribute past the number of
-  /// assets that could legitimately be original-only.
-  ///
-  /// `adjustedCount` is required for both modes. Pass nil when the count hasn't loaded yet —
-  /// callers should render a neutral "loading" state in that case rather than treat nil as
-  /// zero.
-  ///
-  /// `livePhotosPaired` is REQUIRED — no default. When true, records with
-  /// any paired-video variant in a non-`.done` state are subtracted from the exported
-  /// total so a Live Photo whose still landed but whose motion file is still pending
-  /// no longer over-reports against the per-asset
-  /// `isExported(asset:selection:livePhotosPaired:)`. Forcing every caller to pass
-  /// the flag prevents silent regressions at the UI seam.
-  func sidebarSummary(
-    year: Int, month: Int, totalCount: Int, adjustedCount: Int?,
-    selection: ExportVersionSelection,
-    livePhotosPaired: Bool
-  ) -> MonthStatusSummary? {
-    _ = sidebarMonth(year: year, month: month).counters
-    return sidebarSummaryUntracked(
-      year: year, month: month, totalCount: totalCount,
-      adjustedCount: adjustedCount, selection: selection, livePhotosPaired: livePhotosPaired)
-  }
-
-  private func sidebarSummaryUntracked(
-    year: Int, month: Int, totalCount: Int, adjustedCount: Int?,
-    selection: ExportVersionSelection, livePhotosPaired: Bool
-  ) -> MonthStatusSummary? {
-    let counters =
-      configurationPending ? .zero : monthCounters[MonthKey(year: year, month: month)] ?? .zero
-    guard let adjustedCount else { return nil }
-    let uneditedCount = max(0, totalCount - adjustedCount)
-    let origOnlyAtStem = counters.originalDoneAtNaturalStem
-    let pairedIncomplete =
-      livePhotosPaired ? counters.pairedVideoIncomplete : 0
-    switch selection {
-    case .edited:
-      let editedDone = counters.variantStatus[.edited]?[.done] ?? 0
-      let fallbackCovered = counters.editedFallbackCovered
-      let legacy = editedDone + min(origOnlyAtStem, uneditedCount) + fallbackCovered
-      let exported = max(0, legacy - pairedIncomplete)
-      return makeSummary(year: year, month: month, exported: exported, total: totalCount)
-    case .editedWithOriginals:
-      // `editedFallbackCovered` is intentionally NOT added here:
-      // `satisfiesEditedFallback` is gated to `selection == .edited`, so the
-      // asset-aware `isExported(asset:selection:)` keeps re-queueing fallback
-      // records under `.editedWithOriginals`. The sidebar must agree, or a
-      // year that's actually 0% covered would advertise as 100%.
-      let bothDone = counters.bothVariantsDone
-      let legacy = bothDone + min(origOnlyAtStem, uneditedCount)
-      let exported = max(0, legacy - pairedIncomplete)
-      return makeSummary(year: year, month: month, exported: exported, total: totalCount)
-    }
-  }
-
-  /// Year-scope variant. Iterates each month with its (totalCount, adjustedCount) pair, sums
-  /// the per-month exported counts, and returns the rolled-up total. Months whose
-  /// adjustedCount is nil contribute zero to the total — callers should suppress the
-  /// year-level badge until all populated months have reported.
-  func sidebarYearExportedCount(
-    year: Int,
-    totalCountsByMonth: [Int: Int],
-    adjustedCountsByMonth: [Int: Int?],
-    selection: ExportVersionSelection,
-    livePhotosPaired: Bool
-  ) -> Int {
-    trackRecords()
-    var total = 0
-    for month in 1...12 {
-      let monthTotal = totalCountsByMonth[month] ?? 0
-      if monthTotal == 0 { continue }
-      let monthAdjusted = adjustedCountsByMonth[month].flatMap { $0 }
-      guard
-        let summary = sidebarSummaryUntracked(
-          year: year, month: month, totalCount: monthTotal,
-          adjustedCount: monthAdjusted, selection: selection,
-          livePhotosPaired: livePhotosPaired)
-      else { continue }
-      total += summary.exportedCount
-    }
-    return total
   }
 
   private func makeSummary(year: Int, month: Int, exported: Int, total: Int)

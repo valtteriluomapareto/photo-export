@@ -67,9 +67,12 @@ import Testing
           HStack {
             VStack {
               YearRow(
-                year: 2026, totalAssets: 2, totalCountsByMonth: [9: 2],
-                adjustedCountsByMonth: [9: 0], source: 0)
-              MonthRow(year: 2026, month: 9, total: 2, adjusted: 0, source: 0)
+                year: 2026, totalAssets: 2,
+                months: Dictionary(
+                  uniqueKeysWithValues: (1...12).map {
+                    ($0, TimelineSidebarCounts.MonthCounts(total: $0 == 9 ? 2 : 0, revision: 0))
+                  }))
+              MonthRow(year: 2026, month: 9, count: .init(total: 2, revision: 0))
               Spacer()
             }.frame(width: 260)
             CollectionsSidebarView(selectionSet: $collectionSelection, exportManager: manager)
