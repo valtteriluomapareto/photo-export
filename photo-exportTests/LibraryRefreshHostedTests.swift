@@ -146,6 +146,40 @@ struct LibraryRefreshHostedTests {
     }
   }
 
+  @Test func initialFavoritesAndAlbumCountsArriveInOneBatch() async throws {
+    let f = await Fixture(collections: true)
+    let tree = AsyncCheckpoint()
+    let album = AsyncCheckpoint()
+    try await withCleanup {
+      f.service.inventoryCheckpoint = tree
+      f.service.cachedCountOverride = { scope, _ in
+        if scope != .favorites { await album.enter() }
+        return 2
+      }
+      f.show()
+      try #require(await tree.waitForEnter(count: 1))
+      try await f.barrier()
+      #expect(f.counter.count(for: "collection-count-result") == 0)
+      await tree.releaseAll()
+      try #require(await album.waitForEnter(count: 1))
+      try await f.barrier()
+      let favorites = "collection-row:favorites"
+      #expect(!NativeViewAccess.texts(identifiedBy: favorites, in: f.window).contains("2"))
+      await album.releaseAll()
+      try #require(
+        await observe(in: f.window) {
+          NativeViewAccess.texts(identifiedBy: "collection-row:album:family", in: f.window)
+            .contains("2")
+            && NativeViewAccess.texts(identifiedBy: favorites, in: f.window).contains("2")
+        })
+      #expect(f.counter.count(for: "collection-count-result") == 2)
+    } cleanup: {
+      await tree.releaseAll()
+      await album.releaseAll()
+      await f.close()
+    }
+  }
+
   @Test func albumOnlyRefreshReusesFavoritesAndTree() async throws {
     let f = await Fixture(collections: true)
     try await withCleanup {

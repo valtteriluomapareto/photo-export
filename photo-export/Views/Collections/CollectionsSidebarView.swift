@@ -110,14 +110,23 @@ struct CollectionsSidebarView: View {
 
   @State private var tree: [PhotoCollectionDescriptor] = []
   @State private var expandedFolders: Set<String> = []
-  @State private var batch = CollectionCounts()
-  @State private var demand = SidebarQueryDemand()
+  /// Keep initial view inputs value-only. Allocating fresh reference identities
+  /// whenever an observing parent rebuilds can invalidate the entire List.
+  /// Install the session after the first tree read so Favorites and albums
+  /// publish together, including when the library contains no albums.
+  private struct Session {
+    var batch = CollectionCounts()
+    let demand = SidebarQueryDemand()
+  }
+
+  @State private var session: Session?
 
   var body: some View {
     #if DEBUG
       // swiftlint:disable:next redundant_discardable_let
       let _ = bodyCounter?.record("collections-sidebar")
     #endif
+    let batch = session?.batch ?? CollectionCounts()
     List(selection: collectionSelection) {
       Section("Favorites") {
         CollectionRow(
@@ -172,16 +181,22 @@ struct CollectionsSidebarView: View {
       }
       let freshTree = photoLibraryManager.libraryRefresh.tree ?? []
       if tree != freshTree { tree = freshTree }
-      if batch.treeRevision.value != source { batch.treeRevision.value = source }
+      if session == nil { session = Session() }
+      if let version = session?.batch.treeRevision, version.value != source {
+        version.value = source
+      }
     }
     .task(
       id: LibraryRefreshState.CountRequest(
-        subject: tree, revision: photoLibraryManager.libraryRefresh.collectionRevision)
-    ) {
-      guard !Task.isCancelled else { return }
+        subject: session == nil ? nil : tree,
+        revision: photoLibraryManager.libraryRefresh.collectionRevision)
+    ) { [session, tree] in
+      guard let session, !Task.isCancelled else { return }
       var roots = tree.filter { $0.kind != .favorites }
       roots.append(favoritesDescriptor)
-      let next = await batch.refreshed(roots, demand: demand, library: photoLibraryManager) {
+      let next = await session.batch.refreshed(
+        roots, demand: session.demand, library: photoLibraryManager
+      ) {
         #if DEBUG
           bodyCounter?.record("collection-count-result")
         #endif
@@ -192,9 +207,9 @@ struct CollectionsSidebarView: View {
         #endif
         return
       }
-      if batch != next { batch = next }
+      if session.batch != next { self.session?.batch = next }
     }
-    .onDisappear { demand.clear(library: photoLibraryManager) }
+    .onDisappear { session?.demand.clear(library: photoLibraryManager) }
   }
 
   /// Icon glyph + tint per descriptor kind. Shared albums use the system "person.2"
