@@ -1309,6 +1309,22 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
 // MARK: - PHPhotoLibraryChangeObserver
 
 extension PhotoLibraryManager: PHPhotoLibraryChangeObserver {
+  /// The grid and coverage inventory consume the same descriptor. An isolated
+  /// metadata update can leave both unchanged. Never compare indexes across a
+  /// structural change or infer identity from equal totals.
+  static func affectsAssetQuery(
+    incremental: Bool, structural: Bool, changed: IndexSet?,
+    beforeCount: Int, afterCount: Int,
+    descriptors: (Int) -> (AssetDescriptor, AssetDescriptor)?
+  ) -> Bool {
+    guard incremental, !structural, beforeCount == afterCount else { return true }
+    guard let changed, !changed.isEmpty else { return false }
+    guard changed.count == 1, let index = changed.first, index < beforeCount,
+      let (before, after) = descriptors(index)
+    else { return true }
+    return before != after
+  }
+
   nonisolated func photoLibraryDidChange(_ changeInstance: PHChange) {
     Task { @MainActor in
       let changedIDs = self.changedThumbnailAssetIDs(in: changeInstance)
@@ -1316,12 +1332,25 @@ extension PhotoLibraryManager: PHPhotoLibraryChangeObserver {
         guard let details = changeInstance.changeDetails(for: result) else {
           return (result, false)
         }
-        let affected =
-          !details.hasIncrementalChanges || details.hasMoves
-          || !(details.insertedIndexes?.isEmpty ?? true)
-          || !(details.removedIndexes?.isEmpty ?? true)
-          || !(details.changedIndexes?.isEmpty ?? true)
-        return (details.fetchResultAfterChanges, affected)
+        let next = details.fetchResultAfterChanges
+        let affected = Self.affectsAssetQuery(
+          incremental: details.hasIncrementalChanges,
+          structural: details.hasMoves || details.insertedIndexes?.isEmpty == false
+            || details.removedIndexes?.isEmpty == false,
+          changed: details.changedIndexes, beforeCount: result.count, afterCount: next.count
+        ) { index in
+          let old = result.object(at: index)
+          let new = next.object(at: index)
+          // Resource enumeration cannot reconstruct a previous paired-video
+          // resource set. Fall back if the descriptors would depend on it.
+          guard let change = changeInstance.changeDetails(for: old),
+            !change.assetContentChanged, !change.objectWasDeleted,
+            !self.livePhotoDetectionFallbackEnabled || old.mediaType != .image
+              || old.mediaSubtypes.contains(.photoLive)
+          else { return nil }
+          return (Self.descriptor(from: old), Self.descriptor(from: new))
+        }
+        return (next, affected)
       }
       self.invalidateCache(
         changedThumbnailAssetIDs: changedIDs, queryChanges: queries,

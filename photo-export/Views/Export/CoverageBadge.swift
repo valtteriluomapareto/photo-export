@@ -54,7 +54,7 @@ struct SidebarCoverageRow: View {
     let queue = SidebarQueue(
       group.placements, manager: manager, parent: parent, expanded: expanded, ancestors: ancestors)
     CoverageView(group: group) { current in
-      let partial = partialCoverage(current)
+      let partial = partialCoverage(current, active: queue.activePlacement)
       let display =
         partial.map {
           CoverageGroup.Result(
@@ -104,7 +104,8 @@ struct SidebarCoverageRow: View {
 
   /// Keep only a partial label through the count and membership reloads. Tiles
   /// and export decisions always use the current, authoritative result.
-  private func partialCoverage(_ result: CoverageGroup.Result) -> Partial? {
+  private func partialCoverage(_ result: CoverageGroup.Result, active: ExportPlacement?) -> Partial?
+  {
     guard let store = group.timeline, store.state == .ready, !result.unavailable,
       let total = result.total, let exported = result.exported ?? previous?.exported,
       exported > 0, exported < total
@@ -114,7 +115,11 @@ struct SidebarCoverageRow: View {
     let candidate = Partial(
       history: store.sidebarHistory(for: group.placements), settings: settings,
       total: total, exported: exported)
-    return result.exported != nil || candidate == previous ? candidate : nil
+    if result.exported != nil { return candidate }
+    guard let previous, candidate.settings == previous.settings, total == previous.total,
+      candidate.history.supportsPartial(from: previous.history, active: active)
+    else { return nil }
+    return candidate
   }
 
   private func badge(_ status: SidebarStatus, emphasized: Bool) -> some View {

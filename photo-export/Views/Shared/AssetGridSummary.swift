@@ -4,7 +4,8 @@ import SwiftUI
 struct AssetGridSummary: View, Equatable {
   @Environment(ExportManager.self) private var manager
   let assets: [AssetDescriptor]
-  let hasCompleteSnapshot: Bool
+  let snapshot: MonthViewModel.Snapshot
+  @State private var previous: Display?
   let versionSelection: ExportVersionSelection
   let livePhotosPaired: Bool
   let placement: ExportPlacement?
@@ -21,11 +22,26 @@ struct AssetGridSummary: View, Equatable {
     let automatic = manager.manualExportShouldConfirmSupersede
     let appending =
       !automatic && (manager.isRunning || manager.isPaused || manager.isPreparingExport)
-    let checking = !hasCompleteSnapshot || (!automatic && manager.isPreparingExport)
+    let hasCompleteSnapshot = snapshot == .complete
+    let checkingQueue = !automatic && manager.isPreparingExport
     let history =
       placement?.kind == .timeline
       ? manager.exportRecordStore.state : manager.collectionExportRecordStore.state
-    let counts = hasCompleteSnapshot && history == .ready ? summary(appending: appending) : nil
+    let context = Context(
+      placement: placement, root: manager.exportDestination.selectedFolderURL,
+      ticket: placement?.kind == .timeline
+        ? manager.exportRecordStore.mutationTicket
+        : manager.collectionExportRecordStore.mutationTicket,
+      settings: ExportSettingsSnapshot(
+        selection: versionSelection, livePhotosPaired: livePhotosPaired,
+        convertHEICToJPEG: manager.convertHEICToJPEG),
+      appending: appending)
+    let counts = hasCompleteSnapshot && history == .ready ? summary(context) : nil
+    // Only presentation may borrow a previous batch. Commands always use counts.
+    let display =
+      counts.map { Display(context: context, counts: $0) }
+      ?? (snapshot == .refreshing && history == .ready && previous?.context == context
+        ? previous : nil)
     let pending = counts?.pending ?? 0
     let reason: String? = {
       if !availability.canStart { return help }
@@ -36,7 +52,8 @@ struct AssetGridSummary: View, Equatable {
         ? "All items are already exported." : "All remaining items are queued."
     }()
     let button = appending ? "Add to Queue" : title
-    let covered = !checking && !assets.isEmpty && counts?.pending == 0 && availability.canStart
+    let covered =
+      !checkingQueue && !assets.isEmpty && display?.counts.pending == 0 && availability.canStart
     HStack(spacing: 12) {
       VStack(alignment: .leading, spacing: 5) {
         Text(scope).font(.system(size: 20, weight: .semibold)).lineLimit(1).help(scope)
@@ -45,10 +62,10 @@ struct AssetGridSummary: View, Equatable {
             .foregroundStyle(.secondary)
         } else if history != .ready {
           Text("Export history unavailable").font(.subheadline).foregroundStyle(.secondary)
-        } else if checking && hasCompleteSnapshot {
+        } else if checkingQueue && hasCompleteSnapshot {
           Text("Checking queued items…").font(.subheadline).foregroundStyle(.secondary)
-        } else if let counts {
-          labels(counts)
+        } else if let display, hasCompleteSnapshot || display.counts.exported < assets.count {
+          labels(display.counts)
         } else {
           Text("\(assets.count, format: .number) items").foregroundStyle(.secondary)
         }
@@ -72,12 +89,13 @@ struct AssetGridSummary: View, Equatable {
       .disabled(reason != nil)
       .help(
         reason
-          ?? (checking
+          ?? (checkingQueue
             ? "Add this selection after checking for overlapping items."
             : appending ? "Add \(pending) pending items to the end of the queue." : help)
       )
       .accessibilityHint(reason ?? help)
     }
+    .onChange(of: display, initial: true) { _, value in previous = value }
     .frame(minHeight: 86)
     .padding(.horizontal, 6)
   }
@@ -106,25 +124,37 @@ struct AssetGridSummary: View, Equatable {
     .monospacedDigit()
   }
 
-  private struct Counts {
+  private struct Context: Equatable {
+    let placement: ExportPlacement?
+    let root: URL?
+    let ticket: RecordMutationTicket
+    let settings: ExportSettingsSnapshot
+    let appending: Bool
+  }
+
+  private struct Display: Equatable {
+    let context: Context
+    let counts: Counts
+  }
+
+  private struct Counts: Equatable {
     var videos = 0
     var exported = 0
     var queued = 0
     var pending = 0
   }
 
-  private func summary(appending: Bool) -> Counts {
+  private func summary(_ context: Context) -> Counts {
     #if DEBUG
       counter?.record("summaryScan")
     #endif
     guard let placement else {
       return Counts(videos: assets.count { $0.mediaType == .video }, pending: assets.count)
     }
-    let settings = ExportSettingsSnapshot(
-      selection: versionSelection, livePhotosPaired: livePhotosPaired,
-      convertHEICToJPEG: manager.convertHEICToJPEG)
+    let settings = context.settings
+    let appending = context.appending
     let id = manager.recordStoreRouter.destinationId(for: placement)
-    let root = manager.exportDestination.selectedFolderURL
+    let root = context.root
     if appending { manager.reservations.observe(placement) }
     var counts = Counts()
     for asset in assets {
@@ -156,7 +186,7 @@ struct AssetGridSummary: View, Equatable {
   }
 
   nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.assets == rhs.assets && lhs.hasCompleteSnapshot == rhs.hasCompleteSnapshot
+    lhs.assets == rhs.assets && lhs.snapshot == rhs.snapshot
       && lhs.versionSelection == rhs.versionSelection
       && lhs.livePhotosPaired == rhs.livePhotosPaired
       && lhs.placement == rhs.placement && lhs.availability == rhs.availability

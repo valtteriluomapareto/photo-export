@@ -222,6 +222,11 @@ import Testing
             changes[PhotoLibraryQuery(scope: .timeline(year: year, month: month))] = false
           }
         }
+        // Keep the new August membership consistent with the reported total.
+        // Otherwise only a transient frame before membership arrives shows "3".
+        let date = try #require(f.service.assetsByYearMonth["2026-8"]?.first?.creationDate)
+        f.service.assetsByYearMonth["2026-8", default: []].append(
+          TestAssetFactory.makeAsset(id: "third", creationDate: date))
         let august = PhotoLibraryQuery(scope: .timeline(year: 2026, month: 8))
         for tick in 0..<11 {
           changes[august] = tick == 0
@@ -433,6 +438,61 @@ import Testing
       } cleanup: {
         await gate.releaseAll()
         for task in f.counter.tasks { _ = await finished(task) }
+        await f.close()
+      }
+    }
+
+    @Test
+    func activeMonthAndYearKeepFractionsWhileExportsAdvanceDuringValidation() async throws {
+      let f = await Fixture(freezeRefresh: true)
+      let gate = AsyncCheckpoint()
+      let month = "sidebar-status:September:"
+      let year = "sidebar-status:2026:"
+      try await withCleanup {
+        try #require(
+          await observe(in: f.window) {
+            f.counter.count(for: year + "1 / 2:none") > 0
+              && f.counter.count(for: month + "1 / 2:none") > 0
+          })
+        for task in f.counter.tasks { _ = await finished(task) }
+        f.manager.setCurrentJob(
+          .init(
+            assetLocalIdentifier: "second-2026",
+            placement: .timeline(year: 2026, month: 9), selection: .edited))
+        try #require(
+          await observe(in: f.window) {
+            f.counter.count(for: month + "1 / 2:arrow.up.circle") > 0
+          })
+        let before = f.counter.snapshot()
+        let scope = PhotoFetchScope.timeline(year: 2026, month: 9)
+        f.service.cachedCountOverride = { current, _ in
+          if current == scope { await gate.enter() }
+          if case .timeline(_, 9) = current { return 2 }
+          return 0
+        }
+        f.library.invalidateCache(queryChanges: [PhotoLibraryQuery(scope: scope): true])
+        f.library.libraryRefresh.flush()
+        try #require(await gate.waitForEnter(count: 1))
+        f.store.markVariantInProgress(
+          assetId: "second-2026", variant: .original, year: 2026, month: 9,
+          relPath: "2026/09/", filename: "second.jpg")
+        f.store.flushPendingNotifications()
+        try await f.barrier()
+        f.store.markVariantExported(
+          assetId: "second-2026", variant: .original, year: 2026, month: 9,
+          relPath: "2026/09/", filename: "second.jpg", exportedAt: f.clock.now())
+        f.store.flushPendingNotifications()
+        try await f.barrier()
+        for key in [month + "2:arrow.up.circle", year + "2:none", year + "2:checkmark"] {
+          #expect(f.counter.count(for: key) == before[key, default: 0], "Unexpected \(key)")
+        }
+        await gate.releaseAll()
+        try #require(
+          await observe(in: f.window) {
+            f.counter.count(for: year + "2:checkmark") > 0
+          })
+      } cleanup: {
+        await gate.releaseAll()
         await f.close()
       }
     }

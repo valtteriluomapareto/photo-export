@@ -43,7 +43,7 @@ Automatic retry times show when a file becomes eligible. After stopping a manual
 
 Use **Retry** in **Settings → Export Issues** to retry just the failed file. To retry a Live Photo video, enable **Export Live Photos as paired image + video** in **Settings → Advanced**. You can also retry failed files from a photo or an export summary. This works with Auto Export off and keeps successful copies in place. A successful retry clears the previous automatic retry for that file. Retrying both parts of a Live Photo together counts as one item per location. Settings shows the retry result separately from other exports in the queue.
 
-The sidebar shows each row’s total. A count like **44 / 728** means 44 items have been exported. A checkmark means all items meet the current export settings for this destination. When Photos reports a change, unaffected rows keep their progress. A checkmark disappears while Photo Export verifies a change that could affect completion. The app checks files on disk separately.
+The sidebar shows each row’s total. A count like **44 / 728** means 44 items have been exported. A checkmark means all items meet the current export settings for this destination. When Photos reports a change, unaffected rows keep their progress. While Photo Export checks the active month, the sidebar and grid can briefly show the last verified progress. A checkmark disappears while Photo Export verifies a change that could affect completion. The app checks files on disk separately.
 
 Look at the right edge for a clock (queued), an arrow (exporting) or a pause icon. When you queue a whole year or folder, one clock covers the group. Expand it to see which month or album is exporting.
 

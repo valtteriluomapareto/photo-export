@@ -60,7 +60,7 @@ struct CollectionContentView: View, Equatable {
     #endif
     VStack(alignment: .leading, spacing: 0) {
       AssetGridSummary(
-        assets: viewModel.assets, hasCompleteSnapshot: viewModel.hasCompleteSnapshot(for: scope),
+        assets: viewModel.assets, snapshot: viewModel.snapshot(for: scope),
         versionSelection: versionSelection, livePhotosPaired: livePhotosPaired,
         placement: placement, availability: exportAvailability,
         scope: title, title: exportButtonTitle, help: exportHelp, action: onExportCollection

@@ -72,12 +72,30 @@ final class ExportRecordStore {
     return state
   }
 
-  /// A pending label can outlive a Photos refresh, but not a history replacement
-  /// or a change to the months it describes. Avoid observing all file writes.
+  /// Scope retained partial labels to this history and the months they describe.
   struct SidebarHistory: Equatable {
     let generation: UInt64
     let reset: Int
     let months: [MonthKey: MonthCounters]
+
+    /// An active write may advance while Photos revalidates membership. Counters
+    /// can revoke a previous fraction, but never establish a new asset count.
+    func supportsPartial(from previous: Self, active: ExportPlacement?) -> Bool {
+      if self == previous { return true }
+      guard generation == previous.generation, reset == previous.reset,
+        months.keys == previous.months.keys, let (year, month) = active?.timelineYearMonth
+      else { return false }
+      let key = MonthKey(year: year, month: month)
+      guard let old = previous.months[key], let current = months[key],
+        months.allSatisfy({ $0.key == key || previous.months[$0.key] == $0.value })
+      else { return false }
+      return ExportVariant.allCases.allSatisfy { variant in
+        let before = old.variantStatus[variant] ?? [:]
+        let after = current.variantStatus[variant] ?? [:]
+        return after[.done, default: 0] >= before[.done, default: 0]
+          && after[.failed, default: 0] <= before[.failed, default: 0]
+      }
+    }
   }
 
   func sidebarHistory(for placements: [ExportPlacement]) -> SidebarHistory {
