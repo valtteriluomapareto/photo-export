@@ -4,6 +4,8 @@
 
 Read this before changing the export pipeline, record stores, placement/variant
 models, cancellation ownership, AutoSync publications, or collaborator boundaries.
+For changes to observed UI state or background refresh, start with
+[fine-grained UI state](#fine-grained-ui-state).
 Start with the composition and role map to find the relevant owner, then read the
 contracts and extension recipes that apply to your change.
 
@@ -307,6 +309,65 @@ See [`Views/`](../../photo-export/Views/) for the feature-specific views and the
   `AVAssetExportSession`. `ResourceSelection.selectEditedProducer` centralizes
   resource/render/HEIC-conversion/none dispatch so callers do not scatter media
   kind conditionals throughout the pipeline.
+
+## Fine-grained UI state
+
+**A notification asks the owner to check what changed.** Before adding an observer,
+cache or task, identify the value it serves, its owner, the inputs that can change
+it and the smallest set of consumers that need an update. Apply this rule both
+during exports and while the queue is idle. The sidebar regression in
+[#667](https://github.com/valtteriluomapareto/photo-export/issues/667) illustrates
+why a library-wide revision alone is insufficient for row refresh.
+
+### Choose the scope
+
+| Input | Owner and dependencies | Expected work |
+| --- | --- | --- |
+| Queue activity | Queue coordinator, previous and current placements | Update activity for the affected rows and their summaries. Keep Photos reads running. |
+| Export history write | Record store, asset ID and relevant placements | Recompute affected coverage from known members. Preserve unrelated counts. |
+| Photos change | Library manager, exact fetch scope and media filter | Check membership and content changes. A date move affects both months and their years. An album change can affect several folder summaries. |
+| Navigation structure | Year discovery or collection tree | Discover additions, removals and moves independently of existing row queries. Reuse unchanged children. |
+| Access, destination or settings change | Owner of the changed input | Revoke unsafe results immediately. A destination switch invalidates destination history. Photos membership may remain reusable if its inputs still match. |
+
+### Carry the decision through every layer
+
+1. **Classify each dependency.** For an exact, current query, preserve unchanged
+   results and in-flight work. For a known change, invalidate affected values and
+   recompute dependent summaries. For missing, incomplete or evicted evidence,
+   revalidate the uncertain scope. Fall back to a broader refresh when the owner
+   cannot bound the change. Equal totals can hide replacements, and an empty
+   change log or a filtered grid cannot certify an unfiltered sidebar query.
+2. **Keep identity stable.** Separate the global source revision needed for safety
+   from the revision a view observes. Carry the same scope through cache eviction,
+   task lifetime and result validation. Read observable values in the smallest
+   dependent view. Publish a UI value only when it changes. Preserve the
+   [publisher delivery contract](observation-migration-recipe.md) for AutoSync.
+3. **Bound work.** Share a read across rows, tiles and parents. Release demand
+   when a consumer leaves. Replacing a child must preserve sibling reads even
+   when only the parent is visible. Bound retained snapshots and concurrent reads.
+   Merge affected scopes across bursts, with a maximum scheduling delay.
+   Unrelated events must never reset that deadline. Check ownership and freshness
+   after suspension for successes and failures, including callers sharing a task.
+4. **Separate display from authority.** Use a loading indicator for a first read.
+   During background validation keep trustworthy totals and independent queue
+   activity visible. Withdraw unverified checkmarks immediately. Retain a partial
+   fraction only while its scope, history, settings and total still support it.
+   Represent a failed read as unavailable. Clear protected data on loss of access.
+   Export, skip and retry decisions always use current authoritative state.
+
+### Verify visible behavior and cost
+
+With warm data, drive irrelevant events through the production observation
+boundary. Expect zero new tasks, reads, cancellations or UI publications for
+proven unchanged rows. Measure discovery scans and retained observations
+separately. Check intermediate rendered counts and symbols together, since the
+same accessibility label can describe multiple visual states.
+
+Mix a real change into a sustained burst. Hold a sibling read, switch consumers
+and deliver obsolete successes and errors last. Verify bounded scheduling,
+shared work, progress for unrelated reads and convergence after the last event.
+Include empty scopes, equal-count replacements and access changes. Use a
+controlled clock and work counts for deterministic tests.
 
 ## Cross-cutting contracts
 
