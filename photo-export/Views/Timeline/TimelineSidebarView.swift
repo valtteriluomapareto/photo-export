@@ -83,9 +83,18 @@ struct TimelineSidebarView: View {
         years = []
         expandedYears.removeAll()
         assetCountsByYear.removeAll()
+        counts.endObservation(in: photoLibraryManager)
         counts.reset()
       }
     }
+    .task(
+      id: LibraryRefreshState.CountRequest(
+        subject: years, revision: photoLibraryManager.libraryRefresh.timelineRevision)
+    ) {
+      guard !years.isEmpty, photoLibraryManager.isAuthorized, !Task.isCancelled else { return }
+      await refreshCounts()
+    }
+    .onDisappear { counts.endObservation(in: photoLibraryManager) }
   }
 
   // MARK: - Selection bridging
@@ -125,6 +134,9 @@ struct TimelineSidebarView: View {
     let freshCounts = Dictionary(uniqueKeysWithValues: inventory.map { ($0.year, $0.count) })
     if years != freshYears { years = freshYears }
     if assetCountsByYear != freshCounts { assetCountsByYear = freshCounts }
+  }
+
+  private func refreshCounts() async {
     var preferredYear: Int?
     if let monthSel = selectionSet.first(where: {
       if case .timelineMonth = $0 { return true } else { return false }
@@ -133,8 +145,9 @@ struct TimelineSidebarView: View {
       preferredYear = year
     }
     let yearsCopy = years
+    let library = photoLibraryManager
     let task = Task { [counts] in
-      await counts.loadCounts(forYears: yearsCopy, preferredYear: preferredYear, revision: source)
+      await counts.loadCounts(forYears: yearsCopy, preferredYear: preferredYear, library: library)
       #if DEBUG
         bodyCounter?.record("timeline-counts-loaded")
       #endif
@@ -142,5 +155,10 @@ struct TimelineSidebarView: View {
     #if DEBUG
       bodyCounter?.recordTask(task)
     #endif
+    await withTaskCancellationHandler {
+      await task.value
+    } onCancel: {
+      task.cancel()
+    }
   }
 }

@@ -201,6 +201,99 @@ import Testing
     }
 
     @Test
+    func dirtyMonthPublishesWhileDiscoveryIsSuspended() async throws {
+      let f = await Fixture(twoVisibleMonths: true, freezeRefresh: true)
+      let gate = AsyncCheckpoint()
+      try await withCleanup {
+        try #require(
+          await observe(in: f.window) {
+            caption("September 2026, 1 of 2 photos exported", row: "timeline-month:2026-9", in: f)
+              && f.counter.count(for: "timeline-counts-loaded") > 0
+          })
+        f.service.inventoryCheckpoint = gate
+        var requests: [PhotoFetchScope] = []
+        f.service.cachedCountOverride = { scope, _ in
+          requests.append(scope)
+          return 3
+        }
+        var changes: [PhotoLibraryQuery: Bool] = [:]
+        for year in [2026, 2025] {
+          for month in 1...12 {
+            changes[PhotoLibraryQuery(scope: .timeline(year: year, month: month))] = false
+          }
+        }
+        let august = PhotoLibraryQuery(scope: .timeline(year: 2026, month: 8))
+        for tick in 0..<11 {
+          changes[august] = tick == 0
+          f.library.invalidateCache(queryChanges: changes)
+          f.clock.advance(by: 0.1)
+          try await f.barrier()
+          if tick == 5 { try #require(await gate.waitForEnter(count: 1)) }
+        }
+        #expect(f.library.libraryRefresh.timelineRevision > 0)
+        #expect(f.library.libraryRefresh.sourceRevision(for: august) == 1)
+        let updated = await observe(in: f.window) {
+          caption("3", row: "timeline-month:2026-8", in: f)
+        }
+        let diagnostics = f.readinessDescription
+        #expect(updated, "Held discovery: \(diagnostics)")
+        #expect(requests == [august.scope])
+        #expect(
+          caption("September 2026, 1 of 2 photos exported", row: "timeline-month:2026-9", in: f))
+      } cleanup: {
+        f.service.inventoryCheckpoint = nil
+        await gate.releaseAll()
+        await f.close()
+      }
+    }
+
+    @Test
+    func refreshDoesNotFlashPlainTotalsOrRereadUnchangedRows() async throws {
+      let f = await Fixture(twoVisibleMonths: true, freezeRefresh: true)
+      try await withCleanup {
+        let plain = "sidebar-status:August:2:none"
+        let checking = "sidebar-status:August:2:progress.indicator"
+        try #require(
+          await observe(in: f.window) {
+            f.counter.count(for: plain) > 0
+              && caption(
+                "September 2026, 1 of 2 photos exported", row: "timeline-month:2026-9", in: f)
+              && caption("2025, 1 of 2 photos exported", row: "timeline-year:2025", in: f)
+          })
+        for task in f.counter.tasks { _ = await finished(task) }
+        try await f.barrier()
+        let flashes = f.counter.count(for: checking)
+        let reads = f.service.scopeFetchCalls.count
+        var counts = 0
+        f.service.cachedCountOverride = { _, _ in
+          counts += 1
+          return 2
+        }
+        var changes: [PhotoLibraryQuery: Bool] = [:]
+        for year in [2026, 2025] {
+          for month in 1...12 {
+            changes[PhotoLibraryQuery(scope: .timeline(year: year, month: month))] = false
+          }
+        }
+        let completed = f.counter.count(for: "timeline-counts-loaded")
+        for _ in 0..<4 { f.library.invalidateCache(queryChanges: changes) }
+        try await f.barrier()
+        f.library.libraryRefresh.flush()
+        try await f.barrier()
+        #expect(f.counter.count(for: "timeline-counts-loaded") == completed)
+        #expect(counts == 0)
+        #expect(f.service.scopeFetchCalls.count == reads)
+        #expect(f.counter.count(for: checking) == flashes)
+        f.library.invalidateCache()
+        try await f.barrier()
+        #expect(f.counter.count(for: checking) == flashes)
+        #expect(caption("2", row: "timeline-month:2026-8", in: f))
+      } cleanup: {
+        await f.close()
+      }
+    }
+
+    @Test
     func unrelatedPendingBadgesStayVisibleUntilMembershipReplacesThem() async throws {
       let f = await Fixture(twoVisibleMonths: true, freezeRefresh: true)
       let stream = AsyncThrowingStream<[AssetDescriptor], any Error>.makeStream()

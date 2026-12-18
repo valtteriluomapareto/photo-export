@@ -8,7 +8,10 @@ struct SidebarStatus {
   let activity: Activity
   let partial: Bool
 
-  init(_ result: CoverageGroup.Result, activity: Activity = .idle, expanded: Bool = false) {
+  init(
+    _ result: CoverageGroup.Result, activity: Activity = .idle, expanded: Bool = false,
+    initialLoad: Bool = true
+  ) {
     self.activity = activity
     if let total = result.total, let exported = result.exported, exported > 0, exported < total {
       count = "\(exported.formatted()) / \(total.formatted())"
@@ -28,7 +31,7 @@ struct SidebarStatus {
         symbol = "exclamationmark.circle"
       } else if result.complete {
         symbol = "checkmark"
-      } else if result.total != nil && result.exported == nil {
+      } else if initialLoad && result.total != nil && result.exported == nil {
         symbol = "progress.indicator"
       } else {
         symbol = nil

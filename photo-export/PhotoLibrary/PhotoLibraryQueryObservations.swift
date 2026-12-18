@@ -7,8 +7,11 @@ final class PhotoLibraryQueryObservations<Snapshot> {
     let query: PhotoLibraryQuery
     let revision: Int
     let owner: UUID
-    var forCount = false
   }
+
+  private let limit: Int
+
+  init(limit: Int = 1024) { self.limit = limit }
 
   private var consumers: [PhotoLibraryQuery: Int] = [:]
   private var owners: [PhotoLibraryQuery: UUID] = [:]
@@ -41,9 +44,9 @@ final class PhotoLibraryQueryObservations<Snapshot> {
     guard ticket.revision == revision, owners[ticket.query] == ticket.owner,
       isObserved(ticket.query)
     else { return false }
-    if ticket.forCount && snapshots[ticket.query] == nil && snapshots.count >= 1024 {
-      return false
-    }
+    // A later consumer can fetch post-change content before PhotoKit delivers
+    // the callback. Only changes() may advance an existing observation baseline.
+    guard snapshots[ticket.query] == nil, snapshots.count < limit else { return false }
     snapshots[ticket.query] = snapshot
     return true
   }
@@ -52,10 +55,7 @@ final class PhotoLibraryQueryObservations<Snapshot> {
   /// A missing collection cannot certify an empty query. Bound additional sidebar
   /// snapshots independently of the size of the library.
   func countTicket(for scope: PhotoFetchScope, revision: Int) -> Ticket? {
-    let query = PhotoLibraryQuery(scope: scope)
-    var result = ticket(for: query, revision: revision)
-    result?.forCount = true
-    return result
+    ticket(for: PhotoLibraryQuery(scope: scope), revision: revision)
   }
 
   func changes(_ update: (Snapshot) -> (snapshot: Snapshot, affected: Bool)) -> [PhotoLibraryQuery:

@@ -6,6 +6,14 @@ import Observation
 @MainActor
 final class LibraryRefreshState {
   private(set) var revision = 0
+  private(set) var timelineRevision = 0
+  private(set) var collectionRevision = 0
+  private(set) var treeSource = 0
+
+  struct CountRequest<Subject: Equatable>: Equatable {
+    let subject: Subject
+    let revision: Int
+  }
   private(set) var tree: [PhotoCollectionDescriptor]?
   private(set) var years: [PhotoLibraryYearCount] = []
 
@@ -63,18 +71,21 @@ final class LibraryRefreshState {
     return queryRevisions[query] ?? 0
   }
 
-  func invalidate(changes: [PhotoLibraryQuery: Bool]?) {
+  func invalidate(changes: [PhotoLibraryQuery: Bool]?, treeChanged: Bool) {
     generation &+= 1
     var affected = false
     for (query, source) in sources where changes?[query] != false {
       source.revision = generation
       affected = true
     }
-    treeGeneration = nil
+    if treeChanged {
+      treeSource &+= 1
+      treeGeneration = nil
+      treeTask?.cancel()
+      treeTask = nil
+    }
     yearsGeneration = nil
-    treeTask?.cancel()
     yearsTask?.cancel()
-    treeTask = nil
     yearsTask = nil
     if !hasPending {
       pendingChanges = changes
@@ -94,7 +105,9 @@ final class LibraryRefreshState {
     deadline = limit
     hasPending = true
     scheduled?.cancel()
-    scheduled = clock.schedule(after: max(0, min(0.5, limit.timeIntervalSince(now)))) { [weak self] in self?.flush() }
+    scheduled = clock.schedule(after: max(0, min(0.5, limit.timeIntervalSince(now)))) {
+      [weak self] in self?.flush()
+    }
   }
 
   /// Also provides a deterministic boundary for callers that need the pending UI refresh now.
@@ -105,16 +118,22 @@ final class LibraryRefreshState {
     guard hasPending else { return }
     hasPending = false
     let next = revision &+ 1
+    var timeline = false
+    var collections = false
     for query in queryRevisions.keys where pendingChanges?[query] != false {
       queryRevisions[query] = next
+      guard query.mediaTypeRawValue == nil else { continue }
+      if case .timeline = query.scope { timeline = true } else { collections = true }
     }
+    if timeline { timelineRevision = next }
+    if collections { collectionRevision = next }
     pendingChanges = nil
     revision = next
   }
 
   func loadTree() async {
     guard let service, !Task.isCancelled else { return }
-    let captured = generation
+    let captured = treeSource
     guard treeGeneration != captured else { return }
     let task: Task<[PhotoCollectionDescriptor], Error>
     if let existing = treeTask {
@@ -124,7 +143,7 @@ final class LibraryRefreshState {
       treeTask = task
     }
     let result = try? await task.value
-    guard generation == captured, !Task.isCancelled, treeGeneration != captured else { return }
+    guard treeSource == captured, !Task.isCancelled, treeGeneration != captured else { return }
     treeTask = nil
     treeGeneration = captured
     if tree != result { tree = result }

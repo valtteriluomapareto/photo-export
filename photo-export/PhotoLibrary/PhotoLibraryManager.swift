@@ -54,10 +54,19 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
   /// query revision for membership and the coalesced revision for discovery.
   var libraryRevision: Int = 0 {
     didSet {
-      coverageInventory.invalidate()
-      libraryRefresh.invalidate(changes: invalidatingQueryChanges)
+      coverageInventory.invalidate(keeping: unchangedCountScopes)
+      libraryRefresh.invalidate(changes: invalidatingQueryChanges, treeChanged: invalidatingTree)
     }
   }
+  private var unchangedCountScopes: Set<PhotoFetchScope> {
+    guard let changes = invalidatingQueryChanges else { return [] }
+    return Set(
+      changes.compactMap { query, changed in
+        !changed && query.mediaTypeRawValue == nil ? query.scope : nil
+      })
+  }
+
+  @ObservationIgnored private var invalidatingTree = true
   @ObservationIgnored private var invalidatingQueryChanges: [PhotoLibraryQuery: Bool]?
   @ObservationIgnored private var refreshClock: any AutoSyncClock = SystemAutoSyncClock()
   @ObservationIgnored private(set) lazy var libraryRefresh = LibraryRefreshState(
@@ -923,12 +932,20 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
   /// persistent-change catch-up has no PhotoKit object details.
   func invalidateCache(
     changedThumbnailAssetIDs: Set<String>? = nil,
-    queryChanges: [PhotoLibraryQuery: Bool]? = nil
+    queryChanges: [PhotoLibraryQuery: Bool]? = nil,
+    treeChanged: Bool = true
   ) {
     invalidatingQueryChanges = queryChanges
-    defer { invalidatingQueryChanges = nil }
+    invalidatingTree = treeChanged
+    defer {
+      invalidatingQueryChanges = nil
+      invalidatingTree = true
+    }
     phAssetCache.removeAll()
-    cachedCollectionTree = nil
+    if treeChanged {
+      cachedCollectionTree = nil
+      treeEvidence = nil
+    }
     if let changedThumbnailAssetIDs,
       assetThumbnailContentRevisions.count
         + changedThumbnailAssetIDs.subtracting(assetThumbnailContentRevisions.keys).count
@@ -956,10 +973,14 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
     let previous = countInvalidation
     let invalidate = countInvalidationOverride
     countInvalidationGeneration &+= 1
+    let keep = Set(
+      unchangedCountScopes.flatMap { scope in
+        [Self.cacheKey(for: scope, adjusted: false), Self.cacheKey(for: scope, adjusted: true)]
+      })
     countInvalidation = Task { [collectionCountCache] in
       await previous?.value
       if let invalidate { await invalidate() }
-      await collectionCountCache.invalidateAll()
+      await collectionCountCache.invalidateAll(keeping: keep)
     }
     libraryRevision &+= 1
   }
@@ -1033,6 +1054,19 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
   @ObservationIgnored
   private var cachedCollectionTree: [PhotoCollectionDescriptor]?
 
+  /// Membership of an album cannot prove its title or its ancestors stayed
+  /// unchanged. Keep only the structural fetches made by the current tree scan.
+  private struct TreeEvidence: Sendable {
+    var folders: [PHFetchResult<PHCollection>]
+    let shared: PHFetchResult<PHAssetCollection>
+
+    func changed(in change: PHChange) -> Bool {
+      change.changeDetails(for: shared) != nil
+        || folders.contains { change.changeDetails(for: $0) != nil }
+    }
+  }
+  @ObservationIgnored private var treeEvidence: TreeEvidence?
+
   private struct CollectionTreeChanged: LocalizedError {
     var errorDescription: String? {
       "The Photos library kept changing while albums were loading. Try again when syncing settles."
@@ -1050,16 +1084,23 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
         return cached
       }
       let tree: [PhotoCollectionDescriptor]
+      let evidence: TreeEvidence?
       if let service = overrideService {
         tree = try await service.loadCollectionTree()
+        evidence = nil
       } else {
         try await requireLiveAuthorizationAsync()
-        tree = try await runDetached(priority: .userInitiated) { try Self.scanCollectionTree() }
+        (tree, evidence) = try await runDetached(priority: .userInitiated) {
+          try Self.scanCollectionTree()
+        }
       }
       try Task.checkCancellation()
       let current = await MainActor.run {
         guard self.libraryRevision == captured else { return false }
-        if self.overrideService == nil { self.cachedCollectionTree = tree }
+        if self.overrideService == nil {
+          self.cachedCollectionTree = tree
+          self.treeEvidence = evidence
+        }
         return true
       }
       if current { return tree }
@@ -1075,7 +1116,9 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
   /// `.albumCloudShared` fetch, or the Shared Albums sidebar section would stay empty. Both
   /// passes go through `descriptor(from:parentPath:)`, so `descriptorKind(for:)` alone decides
   /// which collections are surfaced.
-  nonisolated private static func scanCollectionTree() throws -> [PhotoCollectionDescriptor] {
+  nonisolated private static func scanCollectionTree() throws -> (
+    [PhotoCollectionDescriptor], TreeEvidence?
+  ) {
     try Task.checkCancellation()
     var tree: [PhotoCollectionDescriptor] = []
     tree.append(
@@ -1090,9 +1133,13 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
 
     // Pass 1: user-created albums and folders (top level). Excludes shared albums.
     let topLevel = PHCollection.fetchTopLevelUserCollections(with: nil)
+    var folders = [topLevel]
+    let observeFolder: (PHFetchResult<PHCollection>) -> Void = { folders.append($0) }
     var userTopResults: [PhotoCollectionDescriptor] = []
     topLevel.enumerateObjects { collection, _, _ in
-      if let descriptor = Self.descriptor(from: collection, parentPath: []) {
+      if let descriptor = Self.descriptor(
+        from: collection, parentPath: [], observeFolder: observeFolder)
+      {
         userTopResults.append(descriptor)
       }
     }
@@ -1110,7 +1157,8 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
     tree.append(contentsOf: sharedAlbumResults)
 
     try Task.checkCancellation()
-    return tree
+    let evidence = folders.count <= 1024 ? TreeEvidence(folders: folders, shared: sharedFetch) : nil
+    return (tree, evidence)
   }
 
   /// Routes a `PHAssetCollectionSubtype` to the matching descriptor kind, or `nil` if
@@ -1155,7 +1203,8 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
   /// them to live in a flat top-level group. The tree-builder partitions them after
   /// construction.
   nonisolated fileprivate static func descriptor(
-    from collection: PHCollection, parentPath: [String]
+    from collection: PHCollection, parentPath: [String],
+    observeFolder: @escaping (PHFetchResult<PHCollection>) -> Void = { _ in }
   )
     -> PhotoCollectionDescriptor?
   {
@@ -1177,9 +1226,12 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
     if let folder = collection as? PHCollectionList {
       let childPath = parentPath + [title]
       let children = PHCollection.fetchCollections(in: folder, options: nil)
+      observeFolder(children)
       var childDescriptors: [PhotoCollectionDescriptor] = []
       children.enumerateObjects { child, _, _ in
-        if let descriptor = Self.descriptor(from: child, parentPath: childPath) {
+        if let descriptor = Self.descriptor(
+          from: child, parentPath: childPath, observeFolder: observeFolder)
+        {
           childDescriptors.append(descriptor)
         }
       }
@@ -1271,7 +1323,9 @@ extension PhotoLibraryManager: PHPhotoLibraryChangeObserver {
           || !(details.changedIndexes?.isEmpty ?? true)
         return (details.fetchResultAfterChanges, affected)
       }
-      self.invalidateCache(changedThumbnailAssetIDs: changedIDs, queryChanges: queries)
+      self.invalidateCache(
+        changedThumbnailAssetIDs: changedIDs, queryChanges: queries,
+        treeChanged: self.treeEvidence?.changed(in: changeInstance) ?? true)
     }
   }
 }

@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Observe inventory arrival inside the badge or tile, independently of navigation.
 struct CoverageView<Content: View>: View {
+  @State private var reads = CoverageInventory.Demand()
   let group: CoverageGroup
   @ViewBuilder let content: (CoverageGroup.Result) -> Content
   @Environment(ExportManager.self) private var manager
@@ -11,7 +12,9 @@ struct CoverageView<Content: View>: View {
       group.result(
         selection: manager.versionSelection, livePhotosPaired: manager.livePhotosPairedExport)
     )
-    .task(id: group.demand) { await group.load() }
+    .onAppear { group.subscribe(reads) }
+    .onChange(of: group.demand) { _, _ in group.subscribe(reads) }
+    .onDisappear { reads.clear() }
   }
 }
 
@@ -28,6 +31,10 @@ struct SidebarCoverageRow: View {
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.backgroundProminence) private var prominence
   @State private var previous: Partial?
+  @State private var hasDisplayedResult = false
+  #if DEBUG
+    @Environment(\.bodyInvalidationCounter) private var bodyCounter
+  #endif
 
   private var secondaryInk: Color { Color.primary.opacity(0.74) }
   private var exportingInk: Color {
@@ -54,7 +61,14 @@ struct SidebarCoverageRow: View {
             total: $0.total, exported: $0.exported, hasFailure: current.hasFailure)
         }
         ?? current
-      let status = SidebarStatus(display, activity: queue.activity, expanded: expanded)
+      let status = SidebarStatus(
+        display, activity: queue.activity, expanded: expanded,
+        initialLoad: !hasDisplayedResult)
+      #if DEBUG
+        // swiftlint:disable:next redundant_discardable_let
+        let _ = bodyCounter?.record(
+          "sidebar-status:\(title):\(status.count):\(status.symbol ?? "none")")
+      #endif
       let emphasized = prominence == .increased
       let active = status.activity == .active
       HStack(spacing: 0) {
@@ -81,6 +95,9 @@ struct SidebarCoverageRow: View {
       // Native sidebar rows add eight points around the content.
       .frame(minHeight: 24)
       .help(description(display, queue: queue, includeTitle: true) + albumHint)
+      .onChange(of: current.exported != nil || current.unavailable, initial: true) { _, settled in
+        if settled && !hasDisplayedResult { hasDisplayedResult = true }
+      }
       .onChange(of: partial, initial: true) { _, value in previous = value }
     }
   }

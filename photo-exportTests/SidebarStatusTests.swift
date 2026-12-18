@@ -11,6 +11,10 @@ struct SidebarStatusTests {
     #expect(SidebarStatus(.init(total: 21, exported: 21)).symbol == "checkmark")
     #expect(SidebarStatus(.init(total: 21, unavailable: true)).symbol == "questionmark.circle")
     #expect(SidebarStatus(.init(total: 21)).symbol == "progress.indicator")
+    #expect(SidebarStatus(.init(total: 21), initialLoad: false).symbol == nil)
+    #expect(
+      SidebarStatus(.init(total: 21), activity: .active, initialLoad: false).symbol
+        == "arrow.up.circle")
     let failed = CoverageGroup.Result(total: 21, exported: 4, hasFailure: true)
     #expect(SidebarStatus(failed).symbol == "exclamationmark.circle")
     #expect(SidebarStatus(failed, expanded: true).symbol == nil)

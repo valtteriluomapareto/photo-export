@@ -90,8 +90,14 @@ struct YearContentView: View {
         in: .timeline(year: year, month: nil))
       guard source == photoLibraryManager.libraryRevision, !Task.isCancelled else { return }
       totalCount = fresh.map { PhotoLibraryYearCount(year: year, count: $0) }
-      await counts.loadCounts(forYears: [year], revision: source)
     }
+    .task(
+      id: LibraryRefreshState.CountRequest(
+        subject: year, revision: photoLibraryManager.libraryRefresh.timelineRevision)
+    ) {
+      await counts.loadCounts(forYears: [year], library: photoLibraryManager)
+    }
+    .onDisappear { counts.endObservation(in: photoLibraryManager) }
   }
 
   private var summaryView: some View {

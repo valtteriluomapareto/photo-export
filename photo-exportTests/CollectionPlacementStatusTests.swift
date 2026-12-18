@@ -763,7 +763,14 @@ import Testing
               title: "Renamed", kind: .album, pathComponents: child.pathComponents, children: [])
           })
       ]
-      f.library.invalidateCache(changedThumbnailAssetIDs: [])
+      f.library.invalidateCache(
+        changedThumbnailAssetIDs: [],
+        queryChanges: [
+          PhotoLibraryQuery(scope: .album(collectionId: "target")): false,
+          PhotoLibraryQuery(scope: .album(collectionId: "stable")): false,
+        ])
+      try await f.barrier()
+      #expect(tiles(["Album": false]))
       f.library.libraryRefresh.flush()
       try #require(
         await observe(in: f.window) { folderSummary("1/2", in: f) && tiles(["Renamed": false]) })
