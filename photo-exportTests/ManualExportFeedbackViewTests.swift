@@ -178,6 +178,36 @@ import Testing
       return window.contentLayoutRect.size
     }
 
+    @Test(arguments: [ColorScheme.light, .dark], [false, true])
+    func exportingArrowStaysWhiteOverDarkMaterial(scheme: ColorScheme, scanning: Bool) throws {
+      let request = ExportRequest(
+        batchID: UUID(), source: .manual, generation: 1, store: .timeline,
+        destinationID: "A", root: nil, settings: .init(selection: .edited))
+      request.admit(jobs: 2, alreadyComplete: 0, deferred: 0)
+      if !scanning { request.finishScan(failed: false) }
+      let group = try #require(
+        QueueReceipt(requests: [request], active: scanning ? nil : request.id)?.groups.first)
+      try #require(group.state == (scanning ? .scanning : .exporting))
+      let renderer = ImageRenderer(
+        content: group.symbol.frame(width: 20, height: 20)
+          .background(.black).environment(\.colorScheme, scheme).accentColor(.orange))
+      renderer.scale = 3
+      let bitmap = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+      var white = 0
+      var blue = 0
+      for y in 0..<bitmap.pixelsHigh {
+        for x in 0..<bitmap.pixelsWide {
+          guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+          if pixel.redComponent > 0.9 && pixel.greenComponent > 0.9 && pixel.blueComponent > 0.9 {
+            white += 1
+          }
+          if pixel.blueComponent > 0.75 && pixel.redComponent < 0.35 { blue += 1 }
+        }
+      }
+      #expect(white > 35)
+      #expect(blue > 250)
+    }
+
     @Test(arguments: [1, 3, 20])
     func queueDetailsFitShortQueuesAndScrollAfterSixGroups(count: Int) throws {
       let batch = UUID()

@@ -165,6 +165,7 @@ RULES = [
     ("photo-export/Views/Settings/OnboardingExportControls.swift", ("authorization",)),
     ("photo-export/Views/Shared/FirstRunWindowSizing.swift", ("authorization",)),
     ("photo-export/Views/Shared/LibraryRootView.swift", ("authorization", "collections")),
+    ("photo-export/Views/Shared/SidebarNavigation.swift", ("authorization", "collections")),
     ("photo-export/Views/Shared/AssetDetailView.swift", ("preview",)),
     ("photo-export/Views/Shared/AssetExportStatus.swift", ("preview", "destination")),
     ("photo-export/Views/Shared/RecordedFileReveal.swift", ("preview", "destination")),

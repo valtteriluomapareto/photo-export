@@ -159,11 +159,14 @@ import Testing
     }
 
     private struct SidebarHost: View {
+      @State private var sidebarNavigation = SidebarNavigation()
       let service: FakePhotoLibraryService
       @State var selection: Set<LibrarySelection>
       var body: some View {
-        TimelineSidebarView(selectionSet: $selection, photoLibraryService: service)
-          .frame(width: 260)
+        TimelineSidebarView(
+          selectionSet: $selection, photoLibraryService: service, navigation: sidebarNavigation
+        )
+        .frame(width: 260)
       }
     }
 

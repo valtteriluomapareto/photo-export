@@ -20,6 +20,7 @@ struct LibraryRootView: View {
   @State private var libraryWidth: CGFloat = 0
   @State private var stripInset: CGFloat = 0
   @State private var section: LibrarySection
+  @State private var sidebarNavigation = SidebarNavigation()
 
   /// Active multi-select for the current section. Bound into each sidebar via
   /// `List(selection:)`; `focusedSelection` drives the content pane. The pair is
@@ -308,9 +309,11 @@ struct LibraryRootView: View {
       switch section {
       case .timeline:
         TimelineSidebarView(
-          selectionSet: $selectionSet, photoLibraryService: photoLibraryManager)
+          selectionSet: $selectionSet, photoLibraryService: photoLibraryManager,
+          navigation: sidebarNavigation)
       case .collections:
-        CollectionsSidebarView(selectionSet: $selectionSet, exportManager: exportManager)
+        CollectionsSidebarView(
+          selectionSet: $selectionSet, exportManager: exportManager, navigation: sidebarNavigation)
       }
     }
     // Sidebar shows "Photos by Year" + album titles without truncation at

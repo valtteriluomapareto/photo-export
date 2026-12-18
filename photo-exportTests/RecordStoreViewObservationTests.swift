@@ -32,6 +32,7 @@ import Testing
     }
 
     private struct Host: View {
+      @State private var sidebarNavigation = SidebarNavigation()
       let surface: Surface
       let service: FakePhotoLibraryService
       let manager: ExportManager
@@ -75,8 +76,11 @@ import Testing
               MonthRow(year: 2026, month: 9, count: .init(total: 2, revision: 0))
               Spacer()
             }.frame(width: 260)
-            CollectionsSidebarView(selectionSet: $collectionSelection, exportManager: manager)
-              .frame(width: 300)
+            CollectionsSidebarView(
+              selectionSet: $collectionSelection, exportManager: manager,
+              navigation: sidebarNavigation
+            )
+            .frame(width: 300)
           }
         }
       }

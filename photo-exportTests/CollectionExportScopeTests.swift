@@ -11,18 +11,21 @@ import Testing
     enum Action: CaseIterable { case all, toolbarSelection }
 
     private struct Host: View {
+      @State private var sidebarNavigation = SidebarNavigation()
       let manager: ExportManager
       let action: Action
       @State private var selection: Set<LibrarySelection> = [
         .folder(collectionId: "folder"), .album(collectionId: "B"),
       ]
       var body: some View {
-        CollectionsSidebarView(selectionSet: $selection, exportManager: manager)
-          .modifier(
-            ExportToolbarView(
-              section: .collections,
-              selectionSet: action == .all ? [] : selection,
-              focusedSelection: nil, historyState: .ready))
+        CollectionsSidebarView(
+          selectionSet: $selection, exportManager: manager, navigation: sidebarNavigation
+        )
+        .modifier(
+          ExportToolbarView(
+            section: .collections,
+            selectionSet: action == .all ? [] : selection,
+            focusedSelection: nil, historyState: .ready))
       }
     }
 
