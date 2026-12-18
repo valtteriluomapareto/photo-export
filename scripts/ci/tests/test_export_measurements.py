@@ -46,7 +46,7 @@ class ExportMeasurementReplayTests(unittest.TestCase):
                 output.mkdir()
                 (output / "keep").write_text("kept")
             result = subprocess.run(
-                [sys.executable, str(SCRIPT), "--replay", str(capture), "--session", SESSION,
+                [sys.executable, "-B", str(SCRIPT), "--replay", str(capture), "--session", SESSION,
                  "--label", "nas", "--runs", str(runs), "--output", str(output)]
                 + (["--cache-state", cache_state] if cache_state else []),
                 text=True, capture_output=True, check=False)
@@ -55,6 +55,22 @@ class ExportMeasurementReplayTests(unittest.TestCase):
             kept = ((output / "keep").read_text() if (output / "keep").exists()
                     else (output / "events.ndjson").read_text() if (output / "events.ndjson").exists() else None)
             return result, data, report, kept
+
+    def test_trace_provenance_survives_replay_and_known_loss_blocks_comparison(self):
+        for traced in (True, False):
+            rows = events()
+            rows[1]["convertHEICToJPEG"] = True
+            if traced:
+                rows[0]["traceTemplate"] = "Time Profiler"
+            else:
+                rows.append(dict(dropped=1))
+            for _ in range(2):
+                result, data, report, archive = self.run_replay(rows, cache_state="cold")
+                self.assertEqual(result.returncode, 0 if traced else 1)
+                self.assertFalse(data["runs"][0]["comparisonSuitable"])
+                if traced:
+                    self.assertIn("diagnostic", report)
+                rows = [json.loads(line) for line in archive.splitlines()]
 
     def test_each_run_is_reported_without_combined_throughput_or_staging(self):
         second = events(run="22222222-2222-4222-8222-222222222222", offset=10_000_000_000)[1:]
@@ -164,7 +180,7 @@ class ExportMeasurementReplayTests(unittest.TestCase):
         self.assertTrue(data["captureErrors"])
 
     def test_help_explains_user_actions_and_one_file_per_legacy_run(self):
-        result = subprocess.run([sys.executable, str(SCRIPT), "--help"], text=True, capture_output=True)
+        result = subprocess.run([sys.executable, "-B", str(SCRIPT), "--help"], text=True, capture_output=True)
         self.assertEqual(result.returncode, 0)
         self.assertIn("disposable destination", result.stdout)
         self.assertIn("--completion-log", result.stdout)
@@ -188,6 +204,13 @@ class ExportMeasurementLiveTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("measurement_collector", SCRIPT)
         cls.module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.module)
+
+    def setUp(self):
+        from unittest.mock import patch
+        for name in ("prepare", "check_session", "verify_pid"):
+            scoped = patch.object(self.module.trace, name)
+            scoped.start()
+            self.addCleanup(scoped.stop)
 
     def test_real_pipe_buffering_and_owned_child_cleanup(self):
         from types import SimpleNamespace
@@ -229,7 +252,7 @@ class ExportMeasurementLiveTests(unittest.TestCase):
                 children[0].stdin.write(b"launch\n")
                 children[0].stdin.flush()
                 return SimpleNamespace(returncode=0)
-            args = SimpleNamespace(app=app, label="nas", runs=1)
+            args = SimpleNamespace(app=app, label="nas", runs=1, launch_only=False, trace=None)
             capture = self.module.Capture(SESSION)
             with patch.object(self.module.subprocess, "Popen", side_effect=popen), \
                  patch.object(self.module.subprocess, "run", side_effect=run):
@@ -243,11 +266,56 @@ class ExportMeasurementLiveTests(unittest.TestCase):
                 if child.stdin:
                     child.stdin.close()
 
+    def test_manual_trace_uses_only_requested_run_and_awaits_handshake(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch, Mock
+        import io
+        first = events()
+        for row in first:
+            if row["type"] == "completion":
+                row["atNs"] = 100
+        second = events(run="22222222-2222-4222-8222-222222222222")[1:]
+        auto = events(run="33333333-3333-4333-8333-333333333333")[1:]
+        auto[0]["automatic"] = True
+        capture = self.module.Capture(SESSION)
+        archive = io.StringIO()
+        metadata = {}
+        def deliver(*args):
+            for batch, stamp in [(first, "wrong"), (auto, "automatic"), (second, "right")]:
+                for row in batch:
+                    result = self.module.consume_line(json.dumps(dict(row, timestamp=stamp)), capture, archive)
+                    if result:
+                        yield result
+        args = SimpleNamespace(app=pathlib.Path("fixture.app"), label="nas", runs=1, launch_only=False,
+                               trace="Time Profiler", output=pathlib.Path("."), seconds=30)
+        log = Mock(stdout=io.BytesIO(b"Filtering the log data using fixture\n"))
+        recording = Mock()
+        recording.wait.return_value = 0
+        recording.poll.return_value = None
+        with patch.object(self.module, "app_metadata", return_value=("Photo Export", {})), \
+             patch.object(self.module.subprocess, "run", return_value=SimpleNamespace(returncode=1)), \
+             patch.object(self.module.subprocess, "Popen", side_effect=[log, Mock()]), \
+             patch.object(self.module, "live_events", side_effect=deliver), \
+             patch.object(self.module.trace, "start", return_value=recording) as start, \
+             patch.object(self.module.trace, "extract", return_value={}) as extract:
+            self.module.live_capture(args, capture, archive, metadata)
+        start.assert_called_once_with(args.output, 42, "Time Profiler", 30)
+        self.assertEqual(extract.call_args.args[-1], ["right"] * 3)
+        self.assertEqual(json.loads(archive.getvalue().splitlines()[0])["traceTemplate"], "Time Profiler")
+
+    def test_missing_handshake_times_out_while_reading_log(self):
+        from types import SimpleNamespace
+        import io
+        with tempfile.TemporaryFile() as stream:
+            log = SimpleNamespace(stdout=stream)
+            with self.assertRaisesRegex(ValueError, "No measurement handshake"):
+                next(self.module.live_events(log, self.module.Capture(SESSION), io.StringIO(), -1))
+
     def test_existing_app_refused_before_log_or_launch(self):
         from types import SimpleNamespace
         from unittest.mock import patch
         import io
-        args = SimpleNamespace(app=pathlib.Path("fixture.app"), label="nas", runs=1)
+        args = SimpleNamespace(app=pathlib.Path("fixture.app"), label="nas", runs=1, launch_only=False, trace=None)
         with patch.object(self.module, "app_metadata", return_value=("Photo Export", {})), \
              patch.object(self.module.subprocess, "run", return_value=SimpleNamespace(returncode=0)), \
              patch.object(self.module.subprocess, "Popen") as popen:
@@ -263,7 +331,7 @@ class ExportMeasurementLiveTests(unittest.TestCase):
         children = [SimpleNamespace(stdout=io.BytesIO(b"Filtering the log data using fixture\n"),
                                     poll=Mock(return_value=None), terminate=Mock(), wait=Mock(), kill=Mock()),
                     SimpleNamespace(poll=Mock(return_value=None), terminate=Mock(), wait=Mock(), kill=Mock())]
-        args = SimpleNamespace(app=pathlib.Path("fixture.app"), label="nas", runs=1)
+        args = SimpleNamespace(app=pathlib.Path("fixture.app"), label="nas", runs=1, launch_only=False, trace=None)
         with patch.object(self.module, "app_metadata", return_value=("Photo Export", {})), \
              patch.object(self.module.subprocess, "run", side_effect=[SimpleNamespace(returncode=1), KeyboardInterrupt]), \
              patch.object(self.module.subprocess, "Popen", side_effect=children):
@@ -280,7 +348,7 @@ class ExportMeasurementLiveTests(unittest.TestCase):
         import io
         child = SimpleNamespace(stdout=io.BytesIO(b""), poll=Mock(return_value=1),
                                 terminate=Mock(), wait=Mock())
-        args = SimpleNamespace(app=pathlib.Path("fixture.app"), label="nas", runs=1)
+        args = SimpleNamespace(app=pathlib.Path("fixture.app"), label="nas", runs=1, launch_only=False, trace=None)
         with patch.object(self.module, "app_metadata", return_value=("Photo Export", {})), \
              patch.object(self.module.subprocess, "run", return_value=SimpleNamespace(returncode=1)) as run, \
              patch.object(self.module.subprocess, "Popen", return_value=child):

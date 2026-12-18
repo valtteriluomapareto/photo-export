@@ -15,6 +15,9 @@ import tempfile
 import time
 import uuid
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import local_trace as trace
+
 KINDS = {
     "ready": set(), "runBegin": {"automatic", "convertHEICToJPEG"},
     "completion": {"asset", "atNs"}, "jobEnd": {"wallNs", "stageNs"},
@@ -31,6 +34,7 @@ class Capture:
         self.session = session
         self.cache_state = cache_state
         self.pid = None
+        self.template = None
         self.runs = {}
         self.errors = []
 
@@ -65,7 +69,12 @@ class Capture:
             return None
         if kind == "ready":
             self.pid = pid
-            return dict(schema=1, session=self.session, type=kind, pid=pid)
+            ready = dict(schema=1, session=self.session, type=kind, pid=pid)
+            if event.get("traceTemplate") in trace.TEMPLATES:
+                self.template = event["traceTemplate"]
+            if self.template:
+                ready["traceTemplate"] = self.template
+            return ready
         try:
             uuid.UUID(event.get("run", ""))
         except (ValueError, TypeError, AttributeError):
@@ -167,6 +176,11 @@ def completion_log_summary(name, lines, cache_state):
 
 def save_report(output, capture, label, requested, metadata, partial=False, rows=None):
     rows = capture.summaries() if rows is None else rows
+    if capture.template:
+        metadata["traceTemplate"] = capture.template
+    if metadata.get("traceTemplate") or capture.errors or partial:
+        for row in rows:
+            row["comparisonSuitable"] = False
     eligible = sum(row["eligible"] for row in rows)
     result = {"schema": 1, "label": label, "session": capture.session, "requestedRuns": requested,
               "eligibleRuns": eligible, "partial": partial or eligible < requested,
@@ -190,6 +204,14 @@ def save_report(output, capture, label, requested, metadata, partial=False, rows
         lines.append(f'| {n} | {row["cacheState"]} | {heic} | {rate} | {row["assets"]} | {stage} | {counts} | {suitability} |')
         if row["automatic"]:
             lines.append("\nAutomatic/background run: excluded from requested manual samples.\n")
+    if "launchToHandshakeMs" in metadata:
+        lines += ["", f"Launch request to measurement handshake {metadata['launchToHandshakeMs']:.1f} ms.",
+                  "Includes log delivery. First grid and displayed frame timings unavailable."]
+    if metadata.get("traceTemplate"):
+        samples = metadata.get("targetTimeSamples") or "unavailable"
+        overlap = "observed" if metadata.get("manualOverlap") else "unverified"
+        lines += ["", f"{metadata['traceTemplate']} diagnostic only. Manual completion overlap {overlap}.",
+                  f"Target time samples {samples}. Inspect the private trace locally."]
     if capture.errors:
         lines += ["", "Capture errors: " + "; ".join(capture.errors)]
     lines += ["", f"App: {metadata.get('appVersion', 'unavailable')} (build {metadata.get('appBuild', 'unavailable')}).",
@@ -198,18 +220,6 @@ def save_report(output, capture, label, requested, metadata, partial=False, rows
               "No filenames, Photos identifiers or destination paths are included in this report."]
     (output / "summary.md").write_text("\n".join(lines) + "\n")
     return result
-
-
-def stop_child(child):
-    if child is None:
-        return
-    if child.poll() is None:
-        child.terminate()
-    try:
-        child.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        child.kill()
-        child.wait()
 
 
 def app_metadata(app):
@@ -226,6 +236,11 @@ def app_metadata(app):
 
 
 def live_capture(args, capture, archive, metadata):
+    template = args.trace
+    capture.template = template
+    if template:
+        metadata.update(traceTemplate=template, manualOverlap=None, targetTimeSamples=None, frameTimes=None)
+    binary = trace.prepare(args.app, template)
     executable, details = app_metadata(args.app)
     metadata.update(details)
     check = subprocess.run(["/usr/bin/pgrep", "-x", re.escape(executable)], capture_output=True)
@@ -235,54 +250,92 @@ def live_capture(args, capture, archive, metadata):
         raise ValueError("Could not check for an existing app process.")
     predicate = 'subsystem == "com.valtteriluoma.photo-export" AND category == "Export.Measurement"'
     predicate += f' AND eventMessage CONTAINS "{capture.session}"'
-    log = activity = None
+    log = activity = recording = None
     try:
         log = subprocess.Popen(
             ["/usr/bin/log", "stream", "--style", "ndjson", "--level", "info", "--predicate", predicate],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0)
-        # log prints this subscription acknowledgement even when no matching events exist.
         ready = log.stdout.readline().decode("utf-8", errors="replace")
         if not ready.startswith("Filtering the log data"):
             raise ValueError("Log capture did not start. Check log permissions; no app was launched.")
-        activity = subprocess.Popen(["/usr/bin/caffeinate", "-du", "-w", str(os.getpid())])
+        activity = subprocess.Popen(["/usr/bin/caffeinate", "-d", "-w", str(os.getpid())])
+        print("Launching Photo Export with existing settings, including Auto Export if enabled.", flush=True)
+        trace.check_session()
+        launched = time.monotonic()
         subprocess.run(["/usr/bin/open", "-n", str(args.app), "--args", "--export-watchdog",
-                        "--export-measurements", capture.session], check=True)
-        print(f"Capture started. Choose your selection and a fresh disposable destination for each export.\n"
-              f"Start {args.runs} complete exports for {args.label}. Capture stops automatically.\n"
-              "Ctrl-C saves partial results and leaves the app open.", flush=True)
-        deadline = time.monotonic() + 90
-        selector = selectors.DefaultSelector()
-        selector.register(log.stdout, selectors.EVENT_READ)
-        pending = b""
-        try:
-            while capture.eligible_count() < args.runs:
-                if not selector.select(timeout=1):
-                    if capture.pid is None and time.monotonic() > deadline:
-                        raise ValueError("No measurement handshake: use the prepared measurement app.")
-                    if capture.pid is not None:
-                        try:
-                            os.kill(capture.pid, 0)
-                        except ProcessLookupError as error:
-                            raise ValueError("The app quit before the requested captures completed.") from error
-                    continue
-                data = os.read(log.stdout.fileno(), 65536)
-                if not data:
-                    raise ValueError("Log capture exited before the requested runs completed.")
-                pending += data
-                while b"\n" in pending:
-                    line, pending = pending.split(b"\n", 1)
-                    consume_line(line.decode("utf-8", errors="replace"), capture, archive)
-                    if capture.errors:
-                        raise ValueError("Log capture failed; inspect results.json and repeat the capture.")
-                    if capture.eligible_count() >= args.runs:
-                        return
-        finally:
-            selector.close()
+                        "--export-measurements", capture.session], check=True, timeout=60)
+        stamps = {}
+        deadline = None
+        for event, stamp in live_events(log, capture, archive, launched + 90):
+            if recording:
+                trace.check_recording(recording.poll(), deadline, stamps)
+            if event is None:
+                continue
+            if event["type"] == "ready":
+                if "launchToHandshakeMs" in metadata:
+                    raise ValueError("Duplicate measurement handshake.")
+                elapsed = (time.monotonic() - launched) * 1000
+                trace.verify_pid(capture.pid, binary)
+                metadata["launchToHandshakeMs"] = elapsed
+                if args.launch_only:
+                    return
+                if template:
+                    trace.check_session()
+                    recording = trace.start(args.output, capture.pid, template, args.seconds)
+                    deadline = time.monotonic() + args.seconds + 120
+                    print(f"Instruments recording for {args.seconds} seconds.", flush=True)
+                print(f"Start {args.runs} complete manual exports for {args.label}. Choose your selection "
+                      "and a fresh disposable destination for each export. Ctrl-C keeps partial results "
+                      "and leaves the app open.", flush=True)
+            elif capture.pid is None:
+                raise ValueError("Measurement arrived before the session handshake.")
+            elif event["type"] == "runBegin" and not event["automatic"]:
+                stamps[event["run"]] = []
+            elif event["type"] == "completion" and event["run"] in stamps and stamp and template:
+                stamps[event["run"]].append(stamp)
+            elif event["type"] == "runEnd":
+                if capture.eligible_count() >= args.runs:
+                    break
+                stamps.pop(event["run"], None)
+        if recording:
+            if recording.wait(timeout=args.seconds + 120):
+                raise ValueError("Instruments failed. Inspect record.log.")
+            trace.check_session()
+            metadata.update(trace.extract(args.output, capture.pid, template, stamps[event["run"]]))
     finally:
-        stop_child(log)
-        stop_child(activity)
+        trace.stop_child(log)
+        trace.stop_child(activity)
+        trace.stop_child(recording)
         if log is not None and log.stdout is not None:
             log.stdout.close()
+
+
+def live_events(log, capture, archive, deadline):
+    pending = b""
+    with selectors.DefaultSelector() as selector:
+        selector.register(log.stdout, selectors.EVENT_READ)
+        while True:
+            if capture.pid is None and time.monotonic() > deadline:
+                raise ValueError("No measurement handshake: use the prepared measurement app.")
+            if not selector.select(timeout=1):
+                if capture.pid is not None:
+                    try:
+                        os.kill(capture.pid, 0)
+                    except ProcessLookupError as error:
+                        raise ValueError("The app quit before the requested captures completed.") from error
+                    yield None, None
+                continue
+            data = os.read(log.stdout.fileno(), 65536)
+            if not data:
+                raise ValueError("Log capture exited before the requested runs completed.")
+            pending += data
+            while b"\n" in pending:
+                line, pending = pending.split(b"\n", 1)
+                result = consume_line(line.decode("utf-8", errors="replace"), capture, archive)
+                if capture.errors:
+                    raise ValueError("Log capture failed. Inspect results.json and repeat the capture.")
+                if result:
+                    yield result
 
 
 def consume_line(line, capture, archive):
@@ -310,6 +363,8 @@ def consume_line(line, capture, archive):
     if len(capture.errors) > before:
         archive.write('{"captureError": true}\n')
         archive.flush()
+    if clean is not None:
+        return clean, raw.get("timestamp")
 
 
 def main(argv=None):
@@ -328,7 +383,15 @@ def main(argv=None):
     parser.add_argument("--label", required=True, help="scenario, for example nas or icloud")
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--output", type=Path, help="new output directory; existing paths are refused")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--launch-only", action="store_true", help="stop collecting at the launch handshake")
+    mode.add_argument("--trace", choices=trace.TEMPLATES, help="attach Instruments to one manual export")
+    parser.add_argument("--seconds", type=int, default=90, help="trace duration in seconds (10–300)")
     args = parser.parse_args(argv)
+    if (args.launch_only or args.trace) and (not args.app or args.runs != 1):
+        parser.error("launch and trace diagnostics require --app and a single run")
+    if not 10 <= args.seconds <= 300:
+        parser.error("trace duration must be between 10 and 300 seconds")
     if args.runs < 1 or (args.replay and not args.session):
         parser.error("--runs must be positive; --replay requires --session")
     try:
@@ -337,13 +400,16 @@ def main(argv=None):
         if output is None:
             output = Path(tempfile.mkdtemp(prefix="photo-export-measurements-"))
         else:
-            output.mkdir(parents=True, exist_ok=False)
+            output.mkdir(mode=0o700, parents=True, exist_ok=False)
+        args.output = output.resolve()
     except (ValueError, OSError) as error:
         parser.exit(2, f"measurement collector: {error}\n")
+    if args.launch_only:
+        args.runs = 0
     capture = Capture(session, args.cache_state)
     metadata = {"source": "live" if args.app else "replay"}
     if args.app:
-        metadata["macOS"] = platform.mac_ver()[0]
+        metadata.update(macOS=platform.mac_ver()[0], architecture=platform.machine())
     status = 0
     rows = None
     try:
@@ -365,7 +431,7 @@ def main(argv=None):
                 live_capture(args, capture, archive, metadata)
     except KeyboardInterrupt:
         status = 130
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, plistlib.InvalidFileException, subprocess.SubprocessError) as error:
         status = 1
         print(f"measurement collector: {error}", file=sys.stderr)
         capture.errors.append("capture failed")
