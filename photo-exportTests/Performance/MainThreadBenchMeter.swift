@@ -15,8 +15,9 @@ import Foundation
     private var turnStart: UInt64?
     private var busy: Double = 0
 
-    func start() {
+    func start(measuringTurns: Bool = true) {
       startTime = DispatchTime.now().uptimeNanoseconds
+      guard measuringTurns else { return }
       turnStart = startTime
       let activities =
         CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue

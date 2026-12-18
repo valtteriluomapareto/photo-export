@@ -96,6 +96,45 @@ scripts/perf/collect-export-measurements.sh --completion-log run-1.log run-2.log
 fakes and prints `BENCH` medians; it does not establish real Photos/NAS throughput or
 staging percentages.
 
+### Local P08 calibration and comparison
+
+On a Mac with Xcode selected, run from a clean checkout. Use a new directory outside the
+repository for each result. Keep the computer on power, avoid concurrent builds or exports
+and leave the display lock state unchanged. This runs only on synthetic data.
+
+```bash
+python3 -B scripts/perf/local_profile.py prove --output /tmp/pe-proof
+python3 -B scripts/perf/local_profile.py compare --baseline /path/to/compatible/checkout --output /tmp/pe-comparison
+```
+
+The runner builds each checkout once with optimized Debug settings and uses separate
+scratch stores for every export. Both checkouts need the same P08 fixture and measurement
+protocol. Record the revision, build hashes, developer tools, machine and power state in
+`manifest.json`. Treat a dirty checkout as exploratory. Do not mix machines or conditions.
+`plan.json` fixes run order. `samples.ndjson`, `results.json` and `summary.md` preserve
+individual measurements, paired differences and verdicts. Raw build/test logs may include
+local paths. Keep them private. Partial failures retain diagnostic logs. Rerun in a new
+directory after investigating any invalid or noisy result.
+
+The full window is hosted offscreen at 1100 × 800. Each of six pairs alternates launch
+order. Each launch warms the full window, then runs the full-window and no-UI trials.
+Each trial exports 60 synthetic items in June 2025, with sequential 50 ms writer waits.
+Time covers the export, queue drain, history flush and a final render barrier. Verification
+of the rendered count, bytes and reloaded history is outside the measurement. Run-loop
+busy time includes synchronous waits. It does not measure displayed frames, CPU usage or
+real Photos throughput.
+
+`prove` runs the same binary on both sides. A positive control pauses the main thread
+for 600 ms after the queue drains. Another control disables just the run-loop observer
+on side B and compares elapsed times. A deliberately truncated capture must be rejected.
+This coarse pilot requires five of six pairs within ±150 ms for controls expected to agree
+and five injected differences between 300 and 900 ms. In `compare`, A is the baseline
+and B the current checkout. Five paired busy-time changes of at least 300 ms in one
+direction indicate a regression or improvement for that layout. Results between bands
+or with inconsistent signs are inconclusive. These fixed sensitivity bands apply only
+to P08. Small changes can pass unnoticed. Only a pass exits zero. CI runs replay and
+correctness tests only. Never use hosted timing as a CI threshold.
+
 ## CI scripts (`scripts/ci/`)
 
 These are wrappers around `xcodebuild` / signing / App Store Connect that the release workflows call. They are not meant to be run interactively unless you are reproducing a CI failure locally — they expect environment variables that the workflows inject.
