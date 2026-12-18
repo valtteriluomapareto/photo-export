@@ -9,6 +9,69 @@ struct ScopedSidebarRefreshTests {
   private let april = PhotoLibraryQuery(scope: .timeline(year: 2026, month: 4))
   private let june = PhotoLibraryQuery(scope: .timeline(year: 2026, month: 6))
 
+  @Test func oneMetadataUpdateKeepsWarmGridAndCoverage() async throws {
+    let service = FakePhotoLibraryService()
+    let library = PhotoLibraryManager(overrideService: service, refreshClock: TestClock())
+    let date = try #require(
+      Calendar.current.date(from: DateComponents(year: 2026, month: 6, day: 1)))
+    let assets = (0..<549).map { TestAssetFactory.makeAsset(id: "item-\($0)", creationDate: date) }
+    service.assetsByYearMonth["2026-6"] = assets
+    library.beginObservingQuery(june)
+    defer { library.endObservingQuery(june) }
+    let grid = MonthViewModel(photoLibraryService: service)
+    await grid.loadAssets(for: june.scope)
+    defer { grid.deactivate() }
+    let entry = library.coverageInventory.entry(for: june.scope)
+    await library.coverageInventory.load([entry], library: library)
+    try #require(grid.assets.count == 549 && entry.members?.count == 549)
+    let reads = service.scopeFetchCalls.count
+    let before = library.libraryRefresh.queryRefresh(for: june)
+    var inspected: [Int] = []
+    let affected = PhotoLibraryManager.affectsAssetQuery(
+      incremental: true, structural: false, changed: IndexSet(integer: 420),
+      beforeCount: 549, afterCount: 549
+    ) { index in
+      inspected.append(index)
+      return (assets[index], assets[index])
+    }
+    library.invalidateCache(
+      changedThumbnailAssetIDs: [], queryChanges: [june: affected], treeChanged: false)
+    library.libraryRefresh.flush()
+    #expect(inspected == [420])
+    #expect(library.libraryRevision == 1)
+    #expect(library.libraryRefresh.timelineRevision == 0)
+    #expect(library.libraryRefresh.queryRefresh(for: june) == before)
+    let current = library.coverageInventory.entry(for: june.scope)
+    #expect(current === entry)
+    await library.coverageInventory.load([current], library: library)
+    #expect(service.scopeFetchCalls.count == reads)
+  }
+
+  @Test func assetQueryRefreshesForEditsReplacementsAndUncertainEvidence() {
+    let original = TestAssetFactory.makeAsset(id: "a")
+    func needsRefresh(
+      _ next: AssetDescriptor?, incremental: Bool = true, structural: Bool = false,
+      changed: IndexSet = IndexSet(integer: 0), count: Int = 2
+    ) -> Bool {
+      PhotoLibraryManager.affectsAssetQuery(
+        incremental: incremental, structural: structural, changed: changed, beforeCount: 2,
+        afterCount: count
+      ) { _ in next.map { (original, $0) } }
+    }
+    #expect(
+      needsRefresh(
+        TestAssetFactory.makeAsset(
+          id: "a", creationDate: original.creationDate, hasAdjustments: true)))
+    #expect(needsRefresh(TestAssetFactory.makeAsset(id: "b", creationDate: original.creationDate)))
+    #expect(needsRefresh(nil))
+    #expect(needsRefresh(original, incremental: false))
+    #expect(needsRefresh(original, structural: true))
+    #expect(needsRefresh(original, changed: IndexSet(0..<2)))
+    #expect(needsRefresh(original, changed: IndexSet(integer: 2)))
+    #expect(needsRefresh(original, count: 1))
+    #expect(!needsRefresh(original))
+  }
+
   @Test func unrelatedNotificationKeepsCurrentBadgeAndMembership() async throws {
     let dir = TestScratch.directory("ScopedSidebarRefresh")
     let store = ExportRecordStore(baseDirectoryURL: dir)

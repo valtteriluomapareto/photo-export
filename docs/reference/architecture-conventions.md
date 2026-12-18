@@ -352,6 +352,12 @@ why a library-wide revision alone is insufficient for row refresh.
    During background validation keep trustworthy totals and independent queue
    activity visible. Withdraw unverified checkmarks immediately. Retain a partial
    fraction only while its scope, history, settings and total still support it.
+   During an active export, ordinary writes can advance while Photos validates
+   membership. Keep the last partial fraction for the same month and parent
+   until the verified result arrives. Never derive asset counts from variant
+   counters. A grid can retain its previous subtitle and button visibility
+   during a same-scope refresh, but command eligibility requires a complete
+   snapshot. A partial first load cannot supply this fallback.
    Represent a failed read as unavailable. Clear protected data on loss of access.
    Export, skip and retry decisions always use current authoritative state.
 

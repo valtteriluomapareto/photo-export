@@ -36,10 +36,12 @@ final class MonthViewModel {
   @ObservationIgnored private var currentScope: PhotoFetchScope?
   @ObservationIgnored private var requestGeneration: UInt64 = 0
   // isLoading ends at the first batch; only a complete snapshot proves absence.
-  private(set) var hasCompleteSnapshot = false
+  enum Snapshot { case incomplete, refreshing, complete }
+  private var snapshot = Snapshot.incomplete
+  var hasCompleteSnapshot: Bool { snapshot == .complete }
 
-  func hasCompleteSnapshot(for scope: PhotoFetchScope) -> Bool {
-    hasCompleteSnapshot && currentScope == scope && errorMessage == nil
+  func snapshot(for scope: PhotoFetchScope) -> Snapshot {
+    currentScope == scope && errorMessage == nil ? snapshot : .incomplete
   }
 
   struct SelectionUpdate {
@@ -69,7 +71,7 @@ final class MonthViewModel {
   func deactivate() -> Task<Void, Never> {
     requestGeneration &+= 1
     currentScope = nil
-    hasCompleteSnapshot = false
+    snapshot = .incomplete
     let stopped = stopPreheating()
     isLoading = false
     return stopped
@@ -110,7 +112,7 @@ final class MonthViewModel {
     requestGeneration &+= 1
     let generation = requestGeneration
     currentScope = scope
-    hasCompleteSnapshot = false
+    snapshot = .incomplete
     isLoading = true
     errorMessage = nil
     stopPreheating()
@@ -148,7 +150,7 @@ final class MonthViewModel {
       return
     }
     guard ownsRequest(generation, scope: scope, isCurrent: isCurrent) else { return }
-    hasCompleteSnapshot = true
+    snapshot = .complete
     isLoading = false
 
     // Preheat the current visible window once the full asset list has settled.
@@ -178,7 +180,9 @@ final class MonthViewModel {
     guard !Task.isCancelled, isCurrent(), let scope, currentScope == scope else { return }
     requestGeneration &+= 1
     let generation = requestGeneration
-    hasCompleteSnapshot = false
+    // A superseding refresh can still display the last complete batch. A
+    // superseded first load has only a prefix and must stay incomplete.
+    if snapshot == .complete { snapshot = .refreshing }
     var collected: [AssetDescriptor] = []
     let stream = photoLibraryService.fetchAssetsProgressive(
       in: scope, mediaType: nil, batchSize: progressiveBatchSize)
@@ -201,7 +205,7 @@ final class MonthViewModel {
     await thumbnailAssets.updateWindow(window)
     guard ownsRequest(generation, scope: scope, isCurrent: isCurrent) else { return }
     assetIndices = indices
-    hasCompleteSnapshot = true
+    snapshot = .complete
     if assets != collected { assets = collected }
     errorMessage = nil
     isLoading = false

@@ -43,7 +43,8 @@ struct SidebarStatus {
 /// Reads only this row's placement snapshots. A collapsed group represents hidden children.
 struct SidebarQueue {
   var queued = 0
-  var active = false
+  private(set) var activePlacement: ExportPlacement?
+  var active: Bool { activePlacement != nil }
   var expanded: Bool
   var paused = false
   var showsClock = false
@@ -63,7 +64,7 @@ struct SidebarQueue {
     for placement in placements {
       let state = manager.queueCoordinator.monthState(placementId: placement.id).snapshot
       queued += state.queued
-      if state.isActive { active = true }
+      if state.isActive { activePlacement = placement }
       guard state.queued > 0 else { continue }
       if let parent {
         // An expanded ancestor already marks its own request. A collapsed

@@ -458,6 +458,77 @@ import Testing
       }
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func refreshingGridKeepsSubtitleAndButtonVisibility(collection: Bool, queued: Bool) async throws
+    {
+      let f = await Fixture(collection ? .collection : .month)
+      let stream = AsyncThrowingStream<[AssetDescriptor], any Error>.makeStream()
+      let button = collection ? "collection-export-primary" : "month-export-primary"
+      let scope: PhotoFetchScope = collection ? .favorites : .timeline(year: 2026, month: 9)
+      try await withCleanup {
+        f.write("first", collection: collection)
+        f.timeline.flushPendingNotifications()
+        f.collections.flushPendingNotifications()
+        try #require(
+          await observe(in: f.window) {
+            NativeViewAccess.containsText("1 of 2 photos exported", in: f.window)
+          })
+        f.manager.queueCoordinator.pause()
+        if queued {
+          if collection {
+            f.manager.startExportFavorites()
+          } else {
+            f.manager.startExportMonth(year: 2026, month: 9)
+          }
+          for task in f.manager.currentPreparationTasks { await task.value }
+          try #require(
+            await observe(in: f.window) {
+              NativeViewAccess.containsText("1 queued", in: f.window)
+                && NativeViewAccess.element(button, in: f.window) == nil
+            })
+        }
+        var refreshing = false
+        f.service.progressiveStreamOverride = { current in
+          guard current == scope else { return nil }
+          refreshing = true
+          return stream.stream
+        }
+        f.library.invalidateCache(queryChanges: [PhotoLibraryQuery(scope: scope): true])
+        f.library.libraryRefresh.flush()
+        try #require(await observe(in: f.window) { refreshing })
+        let scans = f.count("summaryScan")
+        for publish in [false, true] {
+          if publish {
+            // A write to the same placement must not promote the held list
+            // to a verified 2 of 2 or make an append command available.
+            f.write("second", collection: collection)
+            f.timeline.flushPendingNotifications()
+            f.collections.flushPendingNotifications()
+          }
+          try await f.barrier()
+          #expect(f.count("summaryScan") == scans)
+          #expect(NativeViewAccess.containsText("1 of 2 photos exported", in: f.window))
+          if queued {
+            #expect(NativeViewAccess.containsText("1 queued", in: f.window))
+            #expect(NativeViewAccess.element(button, in: f.window) == nil)
+          } else {
+            #expect(
+              NativeViewAccess.element(button, in: f.window)?.isAccessibilityEnabled?() == false)
+          }
+        }
+        stream.continuation.yield([TestAssetFactory.makeAsset(id: "replacement")])
+        stream.continuation.finish()
+        try #require(
+          await observe(in: f.window) {
+            NativeViewAccess.containsText("0 of 1 photo exported", in: f.window)
+              && NativeViewAccess.element(button, in: f.window)?.isAccessibilityEnabled?() == true
+          })
+      } cleanup: {
+        stream.continuation.finish()
+        await f.close()
+      }
+    }
+
     /// Passes before: badges change only when the coalesced record publication reaches the grid.
     @Test func monthPaneRendersOncePerRecordPublication() async throws {
       let f = await Fixture(.month)

@@ -75,7 +75,7 @@ struct MonthContentView: View, Equatable {
     VStack(alignment: .leading, spacing: 0) {
       AssetGridSummary(
         assets: viewModel.assets,
-        hasCompleteSnapshot: viewModel.hasCompleteSnapshot(
+        snapshot: viewModel.snapshot(
           for: .timeline(year: year, month: month)),
         versionSelection: versionSelection, livePhotosPaired: livePhotosPaired,
         placement: .timeline(year: year, month: month), availability: availability,

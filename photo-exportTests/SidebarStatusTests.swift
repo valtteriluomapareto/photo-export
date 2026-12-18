@@ -3,6 +3,28 @@ import Testing
 @testable import Photo_Export
 
 struct SidebarStatusTests {
+  @MainActor
+  @Test func activeWriteCannotCarryProgressAcrossHistoryLossOrOtherMonths() {
+    let active = ExportPlacement.timeline(year: 2026, month: 8)
+    let other = ExportPlacement.timeline(year: 2026, month: 9)
+    func history(done: Int, failed: Int = 0, reset: Int = 0) -> ExportRecordStore.SidebarHistory {
+      let counts = ExportRecordStore.MonthCounters(
+        variantStatus: [.original: [.done: done, .failed: failed]])
+      return .init(
+        generation: 1, reset: reset,
+        months: [
+          .init(year: 2026, month: 8): counts,
+          .init(year: 2026, month: 9): .zero,
+        ])
+    }
+    let previous = history(done: 2)
+    #expect(history(done: 3).supportsPartial(from: previous, active: active))
+    #expect(!history(done: 3).supportsPartial(from: previous, active: other))
+    #expect(!history(done: 1).supportsPartial(from: previous, active: active))
+    #expect(!history(done: 2, failed: 1).supportsPartial(from: previous, active: active))
+    #expect(!history(done: 3, reset: 1).supportsPartial(from: previous, active: active))
+  }
+
   @Test func countsOnlyCreditConfirmedExports() {
     #expect(SidebarStatus(.init()).count == "…")
     #expect(SidebarStatus(.init(total: 0, exported: 0)).symbol == nil)
