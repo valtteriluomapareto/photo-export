@@ -7,6 +7,7 @@ final class PhotoLibraryQueryObservations<Snapshot> {
     let query: PhotoLibraryQuery
     let revision: Int
     let owner: UUID
+    var forCount = false
   }
 
   private var consumers: [PhotoLibraryQuery: Int] = [:]
@@ -40,8 +41,21 @@ final class PhotoLibraryQueryObservations<Snapshot> {
     guard ticket.revision == revision, owners[ticket.query] == ticket.owner,
       isObserved(ticket.query)
     else { return false }
+    if ticket.forCount && snapshots[ticket.query] == nil && snapshots.count >= 1024 {
+      return false
+    }
     snapshots[ticket.query] = snapshot
     return true
+  }
+
+  /// Use the same result that supplied the count, including a real empty result.
+  /// A missing collection cannot certify an empty query. Bound additional sidebar
+  /// snapshots independently of the size of the library.
+  func countTicket(for scope: PhotoFetchScope, revision: Int) -> Ticket? {
+    let query = PhotoLibraryQuery(scope: scope)
+    var result = ticket(for: query, revision: revision)
+    result?.forCount = true
+    return result
   }
 
   func changes(_ update: (Snapshot) -> (snapshot: Snapshot, affected: Bool)) -> [PhotoLibraryQuery:
@@ -54,5 +68,26 @@ final class PhotoLibraryQueryObservations<Snapshot> {
       changed[query] = result.affected
     }
     return changed
+  }
+}
+
+/// One owner per mounted count consumer. A grid, overview and sidebar can all
+/// share the same query. Empty scopes stay observed to detect the first insertion.
+@MainActor
+final class SidebarQueryDemand {
+  private var scopes: Set<PhotoFetchScope> = []
+
+  func update(_ next: Set<PhotoFetchScope>, library: PhotoLibraryManager) {
+    for scope in scopes.subtracting(next) {
+      library.endObservingQuery(PhotoLibraryQuery(scope: scope))
+    }
+    for scope in next.subtracting(scopes) {
+      library.beginObservingQuery(PhotoLibraryQuery(scope: scope))
+    }
+    scopes = next
+  }
+
+  func clear(library: PhotoLibraryManager) {
+    update([], library: library)
   }
 }

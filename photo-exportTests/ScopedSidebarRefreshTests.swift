@@ -47,6 +47,24 @@ struct ScopedSidebarRefreshTests {
     #expect(library.coverageInventory.entry(for: june.scope) !== held)
   }
 
+  @Test func countSnapshotsObserveEmptyScopesAndRespectPredicateAndLifetime() throws {
+    let queries = PhotoLibraryQueryObservations<[String]>()
+    let filtered = PhotoLibraryQuery(scope: june.scope, mediaType: .image)
+    queries.begin(filtered)
+    #expect(queries.countTicket(for: june.scope, revision: 0) == nil)
+    queries.begin(june)
+    let obsolete = try #require(queries.countTicket(for: june.scope, revision: 0))
+    #expect(!queries.install([], for: obsolete, revision: 1))
+    #expect(queries.changes { ($0, false) }[june] == nil)
+    let ticket = try #require(queries.countTicket(for: june.scope, revision: 1))
+    #expect(queries.install([], for: ticket, revision: 1))
+    #expect(queries.changes { ($0, false) }[june] == false)
+    #expect(queries.changes { _ in (["first"], true) }[june] == true)
+    queries.end(june)
+    #expect(queries.snapshots.isEmpty)
+    queries.end(filtered)
+  }
+
   @Test func sustainedNoiseCannotStarveChangedQuery() {
     let clock = TestClock()
     let service = FakePhotoLibraryService()

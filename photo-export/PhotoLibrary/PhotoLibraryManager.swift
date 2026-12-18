@@ -50,12 +50,8 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
   /// or `flatMap` can otherwise trap in the actor-isolated bridge.
   var isAuthorizedPublisher: AnyPublisher<Bool, Never> { isAuthorizedBridge.publisher }
 
-  /// Bumps on every `photoLibraryDidChange`. Sidebar/grid views that depend on the
-  /// current PhotoKit state observe this to trigger a re-fetch — without it, a user who
-  /// renames an album or favorites/unfavorites a photo while the app is open would see
-  /// stale data until manually re-selecting. The counter doesn't carry payload; its sole
-  /// purpose is to signal that dependent views should refresh. Sidebar count tasks
-  /// restart with the revision; asset grids use `.onChange` to refresh in place.
+  /// Global barrier for authoritative library operations. Views use the exact
+  /// query revision for membership and the coalesced revision for discovery.
   var libraryRevision: Int = 0 {
     didSet {
       coverageInventory.invalidate()
@@ -629,9 +625,20 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
   nonisolated func countAssets(in scope: PhotoFetchScope) async throws -> Int {
     if let s = overrideService { return try await s.countAssets(in: scope) }
     try await requireLiveAuthorizationAsync()
+    let ticket = await MainActor.run {
+      queryObservations.countTicket(for: scope, revision: libraryRevision)
+    }
     return try await runDetached(priority: .userInitiated) {
       try Task.checkCancellation()
-      return Self.fetchResult(for: scope, options: Self.fetchOptions(for: scope))?.count ?? 0
+      guard let result = Self.fetchResult(for: scope, options: Self.fetchOptions(for: scope))
+      else { return 0 }
+      let count = result.count
+      if let ticket {
+        await MainActor.run {
+          _ = self.queryObservations.install(result, for: ticket, revision: self.libraryRevision)
+        }
+      }
+      return count
     }
   }
 
