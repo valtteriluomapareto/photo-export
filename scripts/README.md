@@ -42,7 +42,7 @@ The tool starts its filtered log subscriber before launching the supplied app wi
 settings and start the export to a **fresh disposable destination**. Reusing an already
 exported destination measures skipping. Do not delete your real export history. The tool
 never starts exports or changes settings, uploads nothing, and leaves the app open.
-Ctrl-C saves partial results and stops only its own log/caffeinate processes.
+Ctrl-C saves partial results and stops only the collector's own helpers.
 
 Capture cold and warm runs separately with `--cache-state cold` or `--cache-state warm`.
 Record run order and use the same workload, power/network conditions and settings for
@@ -95,6 +95,47 @@ scripts/perf/collect-export-measurements.sh --completion-log run-1.log run-2.log
 `scripts/perf/run-main-thread-bench.sh` runs optimized Debug samples using scratch-only
 fakes and prints `BENCH` medians; it does not establish real Photos/NAS throughput or
 staging percentages.
+
+### Live launch and Instruments diagnostics
+
+Use a trusted, prepared Release build on an unlocked Mac. Quit any running copy
+yourself first. **Launching the app can resume Auto Export with the existing
+settings, even for a launch-only check.** Check those settings before starting.
+Keep personal data private. Use fresh output folders outside the repository.
+
+```bash
+scripts/perf/collect-export-measurements.sh --app "/path/to/Photo Export.app" \
+  --launch-only --label startup --cache-state cold --output /tmp/pe-launch
+scripts/perf/collect-export-measurements.sh --app "/path/to/Photo Export.app" \
+  --trace "Time Profiler" --seconds 90 --label nas --cache-state warm --output /tmp/pe-trace
+```
+
+P01 measures the interval from requesting launch to receiving the verified measurement
+handshake. This includes log delivery. First-window, first-grid and frame timings
+remain unavailable. The app stays open. Timed Instruments launch can kill a launched
+process when the time expires, so this tool only attaches to an existing verified PID.
+
+For a trace, grant any required developer tools permissions yourself. Wait for the
+recording confirmation and choose a manual export that can commit at least one asset
+within the 10–300 second recording. The collector can continue to observe the rest
+of a longer export after recording ends. It matches the executable to the session PID,
+checks trace identity, duration bounds and overlap with a completion from the requested
+run. A recording alone cannot establish successful export or complete event delivery.
+Use an independent uninstrumented capture for throughput comparisons. Instrumented
+events keep their diagnostic flag on replay.
+
+Time Profiler reports a count of target samples across the trace. SwiftUI, Animation
+Hitches and Allocations are manual diagnostics with automatic table inventory only.
+Inspect them in Instruments. Missing metrics stay unavailable. Private `export.trace`,
+`record.log`, `toc.xml` and `samples.xml` may include device identifiers, paths and
+personal information. Never attach these to a public issue or commit them. Review even
+the summary for sensitive labels. Interrupted runs keep partial output.
+
+For P11 and real-library validation, repeat the same manual selection against separate
+local, external and NAS destinations. Separate iCloud downloads from local originals
+and record the HEIC setting, cache state, build, machine, power and network conditions.
+Repeat within each condition before proposing a device-specific budget. Do not mix
+these results with synthetic workloads or CI.
 
 ### Local P08 calibration and comparison
 
