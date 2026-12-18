@@ -135,6 +135,43 @@ or with inconsistent signs are inconclusive. These fixed sensitivity bands apply
 to P08. Small changes can pass unnoticed. Only a pass exits zero. CI runs replay and
 correctness tests only. Never use hosted timing as a CI threshold.
 
+### Local interaction scenarios
+
+```bash
+python3 -B scripts/perf/profile_journeys.py --inventory 1000 --output /tmp/pe-smoke
+python3 -B scripts/perf/profile_journeys.py --inventory 50000 --long --output /tmp/pe-long
+python3 -B scripts/perf/profile_journeys.py --inventory 500000 --output /tmp/pe-scale
+```
+
+Use the P08 setup above. Each command builds once and runs nine scenarios in order.
+The test host uses the app's views with scratch records, a fake library and shared
+synthetic image data. June always contains 120 items. Scaling the inventory varies the
+amount of metadata while holding that grid constant. This omits real photo decoding,
+network access and PhotoKit latency. The default offscreen run can work while locked.
+Use `--visible` on an unlocked desktop to show the hosted window. Neither mode measures
+displayed frames. Keep the display state and power source stable through the run.
+
+| Scenario | Evidence |
+| --- | --- |
+| P02 | Idle for one second, or a minute with `--long` |
+| P03 | Collapse and reopen a year in the native outline |
+| P04 | Switch months while May is loading and deliver May late after selecting June |
+| P05 | Scroll the grid to the end and back, checking thumbnail and preheat work |
+| P06 | Switch between Timeline and Collections using the segmented control |
+| P07 | Change the model selection three times and verify detail presentations and image requests. This excludes clicking a thumbnail |
+| P09 | Scroll during a controlled export, advancing from three to four completed items while scrolled |
+| P10 | Add one July member during June export, verify July membership and count, check for June grid reloads and report unrelated activity |
+| P12 | Repeat navigation three times, or for ten minutes with `--long`, sampling resident memory each cycle |
+
+The run verifies the 120-item export and retains build provenance, logs, scenario
+evidence in `results.json` and a readable `summary.md`. A verified run means all
+workloads completed. Review the findings even on success. P10 counts can include
+overlapping inventory work. An unrelated read alone cannot establish its cause or
+prove visible flicker. P12 reports first, last and largest sampled resident bytes for
+the entire test host, including the fixture and test framework. Investigate sustained
+growth with Allocations before attributing a leak. Elapsed times include waits and
+verification. Use P08 for paired comparisons. CI only tests the validation logic.
+
 ## CI scripts (`scripts/ci/`)
 
 These are wrappers around `xcodebuild` / signing / App Store Connect that the release workflows call. They are not meant to be run interactively unless you are reproducing a CI failure locally — they expect environment variables that the workflows inject.
