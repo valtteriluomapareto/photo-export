@@ -38,8 +38,6 @@ struct YearContentView: View {
     _counts = State(wrappedValue: TimelineSidebarCounts(service: photoLibraryService))
   }
 
-  @State private var countSource: Int?
-  @State private var countedYear: Int?
   @State private var totalCount: PhotoLibraryYearCount?
 
   var body: some View {
@@ -92,15 +90,8 @@ struct YearContentView: View {
         in: .timeline(year: year, month: nil))
       guard source == photoLibraryManager.libraryRevision, !Task.isCancelled else { return }
       totalCount = fresh.map { PhotoLibraryYearCount(year: year, count: $0) }
-      await counts.loadCounts(forYears: [year]) { loaded in
-        countedYear = loaded
-        countSource = source
-      }
+      await counts.loadCounts(forYears: [year], revision: source)
     }
-  }
-
-  private var currentCounts: Bool {
-    countedYear == year && countSource == photoLibraryManager.libraryRevision
   }
 
   private var summaryView: some View {
@@ -110,17 +101,9 @@ struct YearContentView: View {
         Text(ManualExportAvailability.loadingHistoryText)
       } else if let totalCount, totalCount.year == year {
         let total = totalCount.count
-        let months = counts.monthsWithAssets(for: year)
-        let totals = Dictionary(
-          uniqueKeysWithValues: months.compactMap { month -> (Int, Int)? in
-            guard currentCounts, let pair = counts.countsByYearMonth["\(year)-\(month)"],
-              pair.adjusted != nil
-            else { return nil }
-            return (month, pair.total)
-          })
         CoverageView(
           group: .timeline(
-            year: year, counts: totals, total: total, store: exportRecordStore,
+            year: year, months: counts.months(for: year), total: total, store: exportRecordStore,
             library: photoLibraryManager)
         ) { result in
           let label = total == 1 ? "1 photo" : "\(total) photos"
@@ -170,10 +153,8 @@ struct YearContentView: View {
               navigate(toMonth: month)
             } label: {
               let pair = counts.countsByYearMonth["\(year)-\(month)"]
-              let current =
-                currentCounts && pair?.adjusted != nil
               let group = CoverageGroup.timeline(
-                year: year, counts: [month: current ? pair?.total ?? 0 : 0], total: pair?.total,
+                year: year, months: [month: pair], total: pair?.total,
                 store: exportRecordStore, library: photoLibraryManager)
               CoverageView(group: group) { result in
                 MonthTileView(

@@ -93,7 +93,6 @@ private struct SharedAlbumsHintSection: View {
 /// Tree scans run asynchronously after a coalesced library refresh. Counts land as one
 /// coherent batch so the recursive row tree does not rebuild for each arriving album.
 struct CollectionsSidebarView: View {
-  @Environment(CollectionExportRecordStore.self) private var collectionExportRecordStore
   @Environment(PhotoLibraryManager.self) private var photoLibraryManager
 
   #if DEBUG
@@ -132,7 +131,7 @@ struct CollectionsSidebarView: View {
         Section("Albums") {
           ForEach(userCollections, id: \.id) { node in
             CollectionTreeNode(
-              descriptor: node, depth: 0, counts: batch,
+              descriptor: node, counts: batch,
               expandedFolders: $expandedFolders, selectedItems: selectionSet,
               multiSelectionCount: multiSelectionCount,
               runMultiExport: runCurrentCollectionsMultiSelectExport)
@@ -153,7 +152,7 @@ struct CollectionsSidebarView: View {
         Section("Shared Albums") {
           ForEach(sharedAlbums, id: \.id) { node in
             CollectionTreeNode(
-              descriptor: node, depth: 0, counts: batch,
+              descriptor: node, counts: batch,
               expandedFolders: $expandedFolders, selectedItems: selectionSet,
               multiSelectionCount: multiSelectionCount,
               runMultiExport: runCurrentCollectionsMultiSelectExport)
@@ -169,7 +168,6 @@ struct CollectionsSidebarView: View {
       await photoLibraryManager.libraryRefresh.loadTree()
       guard !Task.isCancelled, source == photoLibraryManager.libraryRevision else { return }
       let freshTree = photoLibraryManager.libraryRefresh.tree ?? []
-      collectionExportRecordStore.updateSidebarCollections([favoritesDescriptor] + freshTree)
       if tree != freshTree { tree = freshTree }
       await loadCountBatch(source: source)
     }
@@ -321,8 +319,8 @@ private struct CollectionCounts: Equatable {
 
 private struct CollectionTreeNode: View {
   let descriptor: PhotoCollectionDescriptor
-  let depth: Int
   let counts: CollectionCounts
+  var ancestors: Set<LibrarySelection> = []
   @Binding var expandedFolders: Set<String>
   let selectedItems: Set<LibrarySelection>
   let multiSelectionCount: Int
@@ -331,10 +329,10 @@ private struct CollectionTreeNode: View {
   @ViewBuilder var body: some View {
     switch descriptor.kind {
     case .album:
-      CollectionRow(descriptor: descriptor, counts: counts, depth: depth)
+      CollectionRow(descriptor: descriptor, counts: counts)
         .tag(LibrarySelection.album(collectionId: descriptor.localIdentifier ?? ""))
     case .sharedAlbum:
-      CollectionRow(descriptor: descriptor, counts: counts, depth: depth)
+      CollectionRow(descriptor: descriptor, counts: counts)
         .tag(LibrarySelection.sharedAlbum(collectionId: descriptor.localIdentifier ?? ""))
     case .folder:
       DisclosureGroup(
@@ -350,13 +348,15 @@ private struct CollectionTreeNode: View {
       ) {
         ForEach(descriptor.children) { child in
           CollectionTreeNode(
-            descriptor: child, depth: depth + 1, counts: counts,
+            descriptor: child, counts: counts,
+            ancestors: ancestors.union([.folder(collectionId: descriptor.localIdentifier ?? "")]),
             expandedFolders: $expandedFolders, selectedItems: selectedItems,
             multiSelectionCount: multiSelectionCount, runMultiExport: runMultiExport)
         }
       } label: {
         FolderRow(
-          descriptor: descriptor, depth: depth,
+          descriptor: descriptor, expanded: expandedFolders.contains(descriptor.id),
+          ancestors: ancestors,
           albumCount: PhotoCollectionDescriptor.albumLocalIds(in: descriptor.children).count,
           counts: counts,
           isInMultiSelection: multiSelectionCount >= 2
@@ -380,44 +380,19 @@ private struct CollectionRow: View {
 
   let descriptor: PhotoCollectionDescriptor
   @Environment(PhotoLibraryManager.self) private var library
-  @Environment(ExportManager.self) private var exportManager
   let counts: CollectionCounts
-  private var count: Int? { counts.totals[descriptor.id] }
-  var depth: Int = 0
 
   var body: some View {
     #if DEBUG
       // swiftlint:disable:next redundant_discardable_let
       let _ = bodyCounter?.record("collection-row-body:\(descriptor.id)")
     #endif
-    HStack(spacing: 8) {
-      if depth > 0 {
-        // Indent nested albums under folders so the hierarchy reads at a glance.
-        Color.clear.frame(width: CGFloat(depth) * 8, height: 1)
-      }
-      Image(systemName: CollectionsSidebarView.iconName(for: descriptor.kind))
-        .foregroundColor(descriptor.kind == .favorites ? .pink : .secondary)
-      Text(descriptor.title.isEmpty ? "Untitled" : descriptor.title)
-        .lineLimit(1)
-        .truncationMode(.tail)
-      Spacer()
-      countBadge
-    }
-    .help(tooltip)
+    SidebarCoverageRow(
+      group: counts.coverage(descriptor, store: collectionExportRecordStore, library: library),
+      title: descriptor.title.isEmpty ? "Untitled" : descriptor.title,
+      icon: CollectionsSidebarView.iconName(for: descriptor.kind)
+    )
     .accessibilityIdentifier("collection-row:\(descriptor.id)")
-  }
-
-  private var countBadge: some View {
-    CoverageBadge(
-      counts.coverage(descriptor, store: collectionExportRecordStore, library: library),
-      title: descriptor.title, manager: exportManager)
-  }
-
-  private var tooltip: String {
-    if let count {
-      return "\(descriptor.title): \(count) photos"
-    }
-    return descriptor.title
   }
 }
 
@@ -430,11 +405,11 @@ private struct FolderRow: View {
   @Environment(CollectionExportRecordStore.self) private var collectionExportRecordStore
 
   let descriptor: PhotoCollectionDescriptor
-  let depth: Int
+  let expanded: Bool
+  let ancestors: Set<LibrarySelection>
   let albumCount: Int
   @Environment(PhotoLibraryManager.self) private var library
   let counts: CollectionCounts
-  private var photoCount: Int? { counts.totals[descriptor.id] }
   /// True when this row is part of a ≥2-item selection. The context menu flips to
   /// the multi-selection action so right-click doesn't contradict the toolbar.
   let isInMultiSelection: Bool
@@ -448,18 +423,12 @@ private struct FolderRow: View {
       // swiftlint:disable:next redundant_discardable_let
       let _ = bodyCounter?.record("folder-row-body:\(descriptor.id)")
     #endif
-    HStack(spacing: 8) {
-      if depth > 0 {
-        Color.clear.frame(width: CGFloat(depth) * 8, height: 1)
-      }
-      Image(systemName: "folder").foregroundColor(.secondary)
-      Text(descriptor.title.isEmpty ? "Untitled folder" : descriptor.title)
-        .lineLimit(1)
-        .truncationMode(.tail)
-      Spacer()
-      countBadge
-    }
-    .help(tooltip)
+    SidebarCoverageRow(
+      group: counts.coverage(descriptor, store: collectionExportRecordStore, library: library),
+      title: descriptor.title.isEmpty ? "Untitled folder" : descriptor.title,
+      parent: .folder(collectionId: descriptor.localIdentifier ?? ""), expanded: expanded,
+      icon: "folder", ancestors: ancestors, albumCount: albumCount
+    )
     .accessibilityIdentifier("collection-row:\(descriptor.id)")
     .contextMenu {
       if isInMultiSelection {
@@ -489,22 +458,5 @@ private struct FolderRow: View {
       }
     }
     .exportTakeover($prompt, manager: exportManager)
-  }
-
-  private var countBadge: some View {
-    CoverageBadge(
-      counts.coverage(descriptor, store: collectionExportRecordStore, library: library),
-      title: descriptor.title.isEmpty ? "Untitled folder" : descriptor.title,
-      manager: exportManager, row: .folder)
-  }
-
-  private var tooltip: String {
-    let title = descriptor.title.isEmpty ? "Untitled folder" : descriptor.title
-    let albums = albumCount == 1 ? "1 album" : "\(albumCount) albums"
-    if let photoCount {
-      let photos = photoCount == 1 ? "1 photo" : "\(photoCount) photos"
-      return "\(title): \(albums) · \(photos)"
-    }
-    return "\(title): \(albums)"
   }
 }

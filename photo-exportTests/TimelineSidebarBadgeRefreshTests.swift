@@ -300,7 +300,7 @@ import Testing
         let before = f.counter.tasks.count
         f.library.invalidateCache()
         f.library.libraryRefresh.flush()
-        try #require(await gate.waitForEnter(count: 2))
+        try #require(await gate.waitForEnter(count: 1))
         // Invalidation precedes the clock's coalesced notification to the view.
         f.library.invalidateCache()
         await cache.invalidateAll()
@@ -372,7 +372,7 @@ import Testing
         let completionsBeforeRefresh = f.counter.count(for: "timeline-counts-loaded")
         f.library.invalidateCache()
         f.library.libraryRefresh.flush()
-        let refreshStarted = await gate.waitForEnter(count: 2)
+        let refreshStarted = await gate.waitForEnter(count: 1)
         try #require(refreshStarted)
         let refreshTasks = Array(f.counter.tasks.dropFirst(tasksBeforeRefresh))
         let capturedRefresh = !refreshTasks.isEmpty
@@ -414,7 +414,7 @@ import Testing
         let complete = NativeViewAccess.texts(identifiedBy: "timeline-year:2026", in: f.window)
         #expect(complete.contains("2026, 2 of 2 photos exported"))
         f.service.cachedCountOverride = { scope, adjusted in
-          if scope == .timeline(year: 2026, month: 9), adjusted {
+          if scope == .timeline(year: 2026, month: 9), !adjusted {
             throw CocoaError(.fileReadUnknown)
           }
           switch scope {
@@ -444,9 +444,8 @@ import Testing
       if let failure { throw failure }
     }
 
-    /// Month rows read only the in-flight placement from the progress state, so the per-asset
-    /// filename and counter writes of a run must not re-render them; a new in-flight placement
-    /// must.
+    /// Filename and counter updates leave the month alone. The shared row
+    /// observes its own placement and can update without rebuilding MonthRow.
     @Test
     func monthRowsSkipPerAssetProgressButFollowTheInFlightPlacement() async throws {
       let f = await Fixture()
@@ -474,7 +473,10 @@ import Testing
           .init(
             assetLocalIdentifier: "active",
             placement: .timeline(year: 2026, month: 9), selection: .edited))
-        #expect(await observe(in: f.window) { f.counter.count(for: key) > rows })
+        #expect(
+          await observe(in: f.window) {
+            caption("Exporting September 2026", row: "timeline-month:2026-9", in: f)
+          })
       } cleanup: {
         await f.close()
       }
@@ -527,6 +529,13 @@ import Testing
             await gate.release()
           }
           try #require(await gate.waitForEnter(count: step))
+          // Consecutive jobs keep the same active placement but change its waiting depth.
+          let snapshot = f.manager.queueCoordinator.monthState(
+            placementId: ExportPlacement.timeline(year: 2026, month: 9).id
+          ).snapshot
+          #expect(snapshot.isActive)
+          #expect(snapshot.queued == ids.count - step)
+          #expect(snapshot.individuallyQueued)
           try #require(
             await observe(in: f.window) {
               caption(
@@ -619,14 +628,10 @@ import Testing
         f.store.flushPendingNotifications()
         try await f.barrier()
         let a = ObservationProbe {
-          _ = f.store.sidebarSummary(
-            year: 2026, month: 9, totalCount: 2, adjustedCount: 0,
-            selection: .edited, livePhotosPaired: false)
+          _ = f.store.sidebarHistory(for: [.timeline(year: 2026, month: 9)])
         }
         let b = ObservationProbe {
-          _ = f.store.sidebarSummary(
-            year: 2026, month: 8, totalCount: 2, adjustedCount: 0,
-            selection: .edited, livePhotosPaired: false)
+          _ = f.store.sidebarHistory(for: [.timeline(year: 2026, month: 8)])
         }
         let bodiesA = f.counter.count(for: "timeline-month-body:2026-9")
         let bodiesB = f.counter.count(for: "timeline-month-body:2026-8")

@@ -32,13 +32,9 @@ struct RecordStoreObservationTests {
       case .timelineMonthAssets:
         _ = f.timeline.monthSummary(assets: [f.asset], selection: .edited, livePhotosPaired: false)
       case .timelineSidebar:
-        _ = f.timeline.sidebarSummary(
-          year: 2026, month: 9, totalCount: 1, adjustedCount: 0,
-          selection: .edited, livePhotosPaired: false)
+        _ = f.timeline.sidebarHistory(for: [.timeline(year: 2026, month: 9)])
       case .timelineSidebarYear:
-        _ = f.timeline.sidebarYearExportedCount(
-          year: 2026, totalCountsByMonth: [9: 1], adjustedCountsByMonth: [9: 0],
-          selection: .edited, livePhotosPaired: false)
+        _ = f.timeline.sidebarHistory(for: (1...12).map { .timeline(year: 2026, month: $0) })
       case .collectionDestination: _ = f.collections.destinationId
       case .collectionCurrentPlacement:
         _ = f.collections.currentPlacement(for: .favorites, collections: [])
@@ -266,9 +262,7 @@ struct RecordStoreObservationTests {
         if collection {
           _ = f.collections.summary(for: f.placement)
         } else {
-          _ = f.timeline.sidebarSummary(
-            year: 2026, month: 9, totalCount: 1, adjustedCount: 0, selection: .edited,
-            livePhotosPaired: false)
+          _ = f.timeline.sidebarHistory(for: [.timeline(year: 2026, month: 9)])
         }
       }
       if collection {

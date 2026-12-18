@@ -83,10 +83,13 @@ private struct FolderPane: View {
         summaryView
         Spacer()
         AutoSyncAwareExportButton(exportButtonTitle, store: .collection, scope: title) {
-          [ids = selectedAlbumIds, narrowed = hasSelection] in
+          [
+            ids = selectedAlbumIds, narrowed = hasSelection,
+            folders = selectedFolders(selectedChildIds)
+          ] in
           if narrowed {
             guard !ids.isEmpty else { return }
-            exportManager.startExportAlbums(collectionIds: ids)
+            exportManager.startExportAlbums(collectionIds: ids, folders: folders)
           } else {
             exportManager.startExportFolder(folderId: folderId)
           }
@@ -328,6 +331,7 @@ private struct FolderPane: View {
   private func contextMenuItems(for child: PhotoCollectionDescriptor) -> some View {
     let targetIds = contextMenuTargetIds(for: child)
     let albumIds = contextMenuAlbumIds(for: child)
+    let folders = selectedFolders(targetIds)
     let label = contextMenuExportLabel(albumCount: albumIds.count, child: child)
     Button(label) {
       // Promote the right-clicked tile to the selection if it wasn't already
@@ -343,7 +347,7 @@ private struct FolderPane: View {
         exportManager, store: .collection, label: label,
         scope: targetIds.count == 1 ? child.title : title
       ) {
-        exportManager.startExportAlbums(collectionIds: albumIds)
+        exportManager.startExportAlbums(collectionIds: albumIds, folders: folders)
       }
     }
     .disabled(albumIds.isEmpty || !ExportCommands.canStart(exportManager, store: .collection))
@@ -378,6 +382,10 @@ private struct FolderPane: View {
   // MARK: - Selection helpers
 
   private var hasSelection: Bool { !selectedChildIds.isEmpty }
+
+  private func selectedFolders(_ ids: Set<String>) -> [PhotoCollectionDescriptor] {
+    folder?.children.filter { $0.kind == .folder && ids.contains($0.id) } ?? []
+  }
 
   /// Album local ids covered by the current multi-selection. Selected album tiles
   /// contribute their own id; selected subfolder tiles contribute every descendant

@@ -156,32 +156,20 @@ struct YearRow: View {
 
   let year: Int
   let totalAssets: Int
-  let totalCountsByMonth: [Int: Int]
-  let adjustedCountsByMonth: [Int: Int?]
-  let source: Int?
+  let months: [Int: TimelineSidebarCounts.MonthCounts?]
+  var expanded = false
 
   var body: some View {
     #if DEBUG
       // swiftlint:disable:next redundant_discardable_let
       let _ = bodyCounter?.record("timeline-year-body:\(year)")
     #endif
-    let current =
-      source == library.libraryRevision
-      && totalCountsByMonth.allSatisfy {
-        $0.value == 0 || (adjustedCountsByMonth[$0.key] ?? nil) != nil
-      }
-    let months = Dictionary(
-      uniqueKeysWithValues: (1...12).map { ($0, current ? totalCountsByMonth[$0] ?? 0 : 0) })
     let group = CoverageGroup.timeline(
-      year: year, counts: months, total: totalAssets,
-      store: exportManager.exportRecordStore, library: library,
-      unavailable: source == library.libraryRevision
-        && (!current || months.values.reduce(0, +) != totalAssets))
-    HStack(spacing: 8) {
-      Text(verbatim: String(year))
-      Spacer()
-      CoverageBadge(group, title: String(year), manager: exportManager, row: .year)
-    }
+      year: year, months: months, total: totalAssets, store: exportManager.exportRecordStore,
+      library: library)
+    SidebarCoverageRow(
+      group: group, title: String(year), parent: .timelineYear(year: year), expanded: expanded
+    )
     .contentShape(Rectangle())
     .accessibilityElement(children: .combine)
     .accessibilityIdentifier("timeline-year:\(year)")
@@ -197,26 +185,20 @@ struct MonthRow: View {
 
   let year: Int
   let month: Int
-  let total: Int
-  let adjusted: Int?
-  let source: Int?
+  let count: TimelineSidebarCounts.MonthCounts?
 
   var body: some View {
     #if DEBUG
       // swiftlint:disable:next redundant_discardable_let
       let _ = bodyCounter?.record("timeline-month-body:\(year)-\(month)")
     #endif
-    let current = source == library.libraryRevision && adjusted != nil
     let group = CoverageGroup.timeline(
-      year: year, counts: [month: current ? total : 0], total: total,
-      store: exportManager.exportRecordStore, library: library,
-      unavailable: source == library.libraryRevision && !current)
-    HStack(spacing: 8) {
-      Text(MonthFormatting.name(for: month))
-      Spacer()
-      CoverageBadge(
-        group, title: "\(MonthFormatting.name(for: month)) \(year)", manager: exportManager)
-    }
+      year: year, months: [month: count], total: count?.total,
+      store: exportManager.exportRecordStore, library: library)
+    SidebarCoverageRow(
+      group: group, title: MonthFormatting.name(for: month),
+      scope: "\(MonthFormatting.name(for: month)) \(year)"
+    )
     .contentShape(Rectangle())
     .accessibilityIdentifier("timeline-month:\(year)-\(month)")
   }

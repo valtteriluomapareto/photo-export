@@ -63,7 +63,7 @@ enum ExportFilenamePolicy {
   }
 
   /// True when `filename`'s stem (after stripping a trailing collision suffix like ` (1)`)
-  /// ends with `_orig`. Used by the sidebar's records-only count heuristic and by the
+  /// ends with `_orig`. Used by the monthly history counters and the
   /// scanner's `_orig` parser. **Not** used by the asset-aware
   /// `isExported(asset:selection:)`, which consults `asset.hasAdjustments` directly and so
   /// doesn't need filename inspection.

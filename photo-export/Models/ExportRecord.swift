@@ -115,12 +115,8 @@ enum ExportVariantRecovery {
   /// fetch time. A known iCloud data-availability state — the still side is on disk,
   /// the motion side is genuinely absent in Photos's view.
   ///
-  /// Treated as "covered" by `ExportCompletionPolicy.isComplete` and by the
-  /// sidebar's `pairedVideoIncomplete` counter so a year doesn't peg below 100%
-  /// forever for an asset whose still IS exported. Distinct sentinel rather than
-  /// the generic "No exportable resource" so a future legitimate failure (the
-  /// resource enumeration returning nil due to a transient PhotoKit error, say)
-  /// doesn't get silently absorbed into "covered."
+  /// ExportCompletionPolicy treats this reason as covered when the still is
+  /// exported. A generic resource failure remains retryable.
   ///
   /// The planner also skips re-queueing variants in this state, so re-exports
   /// don't churn against the same missing resource. If Photos later materializes

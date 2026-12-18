@@ -173,6 +173,7 @@ RULES = [
     ("photo-export/Views/Shared/CoverTileContent.swift", ("collections",)),
     ("photo-export/Views/Shared/ThumbnailView.swift", ("preview",)),
     ("photo-export/ViewModels/AssetDetailImageLoader.swift", ("preview",)),
+    ("photo-export/ViewModels/SidebarStatus.swift", ("local", "collections", "cancel")),
     ("photo-export/Views/Settings/AutoExportSettingsView.swift",
      ("autoexport", "import", "destination")),
     ("photo-export/Views/Settings/AutoExportPresentation.swift", ("autoexport",)),

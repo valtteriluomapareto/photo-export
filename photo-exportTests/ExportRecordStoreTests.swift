@@ -247,303 +247,111 @@ struct ExportRecordStoreTests {
     #expect(store.isExported(asset: live, selection: .edited, livePhotosPaired: true))
   }
 
-  // MARK: - Sidebar approximation: cap behaviour
+  // MARK: - Asset-aware sidebar coverage
 
-  @Test func sidebarSummaryCapsOriginalOnlyContributionAtUneditedCount() async throws {
-    let tempDir = TestScratch.directory("ExportRecordStore")
-    let store = ExportRecordStore(baseDirectoryURL: tempDir)
-    await store.configureAndWait(for: "destCap")
-    let now = Date()
-    // 10 records, all `.original.done` at natural stem (post-import case where the
-    // scanner couldn't tell same-extension edits apart from originals).
-    for i in 0..<10 {
-      store.markVariantExported(
-        assetId: "asset-\(i)", variant: .original, year: 2025, month: 5,
-        relPath: "2025/05/", filename: "IMG_\(i).JPG", exportedAt: now)
+  @Test(arguments: [false, true])
+  func sidebarUsesCurrentEditsAndIgnoresFilenameSuffixes(adjusted: Bool) async throws {
+    let dir = TestScratch.directory("SidebarCurrentEdits")
+    let store = ExportRecordStore(baseDirectoryURL: dir)
+    defer {
+      store.drainSynchronously()
+      try? FileManager.default.removeItem(at: dir)
     }
-    store.drainSynchronously()
-
-    // 30 of 100 are adjusted; the cap pins original-only contribution at 70.
-    // editedDone is 0; exported = 0 + min(10, 70) = 10.
-    let summary = store.sidebarSummary(
-      year: 2025, month: 5, totalCount: 100, adjustedCount: 30,
-      selection: .edited, livePhotosPaired: false)
-    #expect(summary?.exportedCount == 10)
-  }
-
-  @Test func sidebarSummaryReturnsNilWhileAdjustedCountLoading() async throws {
-    let tempDir = TestScratch.directory("ExportRecordStore")
-    let store = ExportRecordStore(baseDirectoryURL: tempDir)
-    await store.configureAndWait(for: "destLoading")
-    let summary = store.sidebarSummary(
-      year: 2025, month: 5, totalCount: 100, adjustedCount: nil,
-      selection: .edited, livePhotosPaired: false)
-    #expect(summary == nil)
-  }
-
-  /// R2-6: documented mixed-partial overcount limitation. 10 assets, 5 currently
-  /// adjusted; 3 unedited originals exported plus 5 same-extension imports
-  /// mis-recorded as natural-stem `.original.done`. Asset-aware truth = 3, but the
-  /// records-only formula returns 5 because `min(8, 5) = 5`. Asserting the documented
-  /// over-count protects the invariant: future "fix" attempts that drop the cap or
-  /// reach for asset descriptors must update this test deliberately.
-  @Test func sidebarSummaryDocumentedMixedPartialOvercount() async throws {
-    let tempDir = TestScratch.directory("ExportRecordStore")
-    let store = ExportRecordStore(baseDirectoryURL: tempDir)
-    await store.configureAndWait(for: "destMixed")
-    let now = Date()
-    // 8 records, all `.original.done` at natural stem. 3 belong to unedited assets;
-    // 5 are same-extension edits mis-classified by an earlier import.
-    for i in 0..<8 {
+    await store.configureAndWait(for: "A")
+    let service = FakePhotoLibraryService()
+    let library = PhotoLibraryManager(overrideService: service)
+    let date = Calendar.current.date(from: DateComponents(year: 2025, month: 5, day: 15))!
+    service.assetsByYearMonth["2025-5"] = [
+      TestAssetFactory.makeAsset(id: "current", creationDate: date, hasAdjustments: adjusted),
+      TestAssetFactory.makeAsset(id: "missing", creationDate: date),
+    ]
+    for id in ["current", "removed"] {
       store.markVariantExported(
-        assetId: "asset-\(i)", variant: .original, year: 2025, month: 6,
-        relPath: "2025/06/", filename: "IMG_\(i).JPG", exportedAt: now)
+        assetId: id, variant: .original, year: 2025, month: 5,
+        relPath: "2025/05/", filename: id == "current" ? "vacation_orig.JPG" : "old.JPG",
+        exportedAt: date)
     }
-    store.drainSynchronously()
-
-    // 10 assets total, 5 adjusted → uneditedCount = 5. origOnlyAtStem = 8.
-    // exported = 0 (editedDone) + min(8, 5) = 5. Asset-aware truth would be 3.
-    let summary = store.sidebarSummary(
-      year: 2025, month: 6, totalCount: 10, adjustedCount: 5,
-      selection: .edited, livePhotosPaired: false)
-    #expect(summary?.exportedCount == 5)
+    store.flushPendingNotifications()
+    let group = CoverageGroup.timeline(
+      year: 2025, months: [5: .init(total: 2, revision: library.libraryRevision)], total: 2,
+      store: store, library: library)
+    #expect(group.result().exported == nil)
+    await group.load()
+    #expect(group.result().exported == (adjusted ? 0 : 1))
+    #expect(!group.result().complete)
+    store.markVariantExported(
+      assetId: "current", variant: .edited, year: 2025, month: 5,
+      relPath: "2025/05/", filename: "vacation.JPG", exportedAt: date)
+    store.flushPendingNotifications()
+    #expect(group.result(selection: .editedWithOriginals).exported == 1)
+    library.invalidateCache()
+    #expect(group.result().exported == nil)
   }
 
-  /// R2-7: documented `vacation_orig.JPG` undercount. The shape-only `isOrigCompanion`
-  /// excludes a record for an unedited asset whose actual filename ends with `_orig`
-  /// from `origOnlyAtStem`, so the sidebar under-counts by 1. Asserting the documented
-  /// under-count rather than the asset-aware truth — the asset-aware path remains
-  /// correct via `MonthContentView.exportSummaryView`.
-  @Test func sidebarSummaryUnderCountsForUserOrigFilename() async throws {
-    let tempDir = TestScratch.directory("ExportRecordStore")
-    let store = ExportRecordStore(baseDirectoryURL: tempDir)
-    await store.configureAndWait(for: "destUserOrig")
-    store.markVariantExported(
-      assetId: "user-orig", variant: .original, year: 2025, month: 7,
-      relPath: "2025/07/", filename: "vacation_orig.JPG", exportedAt: Date())
-    store.drainSynchronously()
-
-    // 1 asset, 0 adjusted → uneditedCount = 1. origOnlyAtStem excludes the record
-    // because `vacation_orig.JPG` matches `isOrigCompanion` shape-only.
-    let summary = store.sidebarSummary(
-      year: 2025, month: 7, totalCount: 1, adjustedCount: 0,
-      selection: .edited, livePhotosPaired: false)
-    #expect(summary?.exportedCount == 0)  // Documented under-count.
-    #expect(summary?.status == .notExported)
-  }
-
-  /// R2-8: year-scope sidebar aggregation. Sums per-month sidebarSummary results,
-  /// skips months with zero assets, propagates nil from any month whose
-  /// adjustedCount hasn't loaded.
-  @Test func sidebarYearExportedCountAggregatesAcrossMonths() async throws {
-    let tempDir = TestScratch.directory("ExportRecordStore")
-    let store = ExportRecordStore(baseDirectoryURL: tempDir)
-    await store.configureAndWait(for: "destYear")
-    let now = Date()
-    // March: 2 unedited assets, both exported.
-    store.markVariantExported(
-      assetId: "m3-a", variant: .original, year: 2025, month: 3,
-      relPath: "2025/03/", filename: "M3A.JPG", exportedAt: now)
-    store.markVariantExported(
-      assetId: "m3-b", variant: .original, year: 2025, month: 3,
-      relPath: "2025/03/", filename: "M3B.JPG", exportedAt: now)
-    // July: 1 adjusted asset, edit done.
-    store.markVariantExported(
-      assetId: "m7-a", variant: .edited, year: 2025, month: 7,
-      relPath: "2025/07/", filename: "M7A.JPG", exportedAt: now)
-    store.drainSynchronously()
-
-    let totals = [3: 2, 7: 1]
-    let adjusted: [Int: Int?] = [3: 0, 7: 1]
-    let count = store.sidebarYearExportedCount(
-      year: 2025,
-      totalCountsByMonth: totals,
-      adjustedCountsByMonth: adjusted,
-      selection: .edited, livePhotosPaired: false)
-    #expect(count == 3)
-
-    // A month whose adjustedCount is still loading contributes 0 to the total —
-    // the YearRow suppresses the badge while any populated month is nil so the
-    // user never sees this partial sum.
-    let adjustedLoading: [Int: Int?] = [3: nil, 7: 1]
-    let countWithLoading = store.sidebarYearExportedCount(
-      year: 2025,
-      totalCountsByMonth: totals,
-      adjustedCountsByMonth: adjustedLoading,
-      selection: .edited, livePhotosPaired: false)
-    #expect(countWithLoading == 1)
-  }
-
-  /// Issue #49: with the paired-video toggle off, `sidebarSummary` returns the legacy
-  /// formula's numbers unchanged. A Live Photo with `.original.done` and
-  /// `.originalPairedVideo.pending` reads as 1 of 1 exported under `.edited`. Pins
-  /// the no-regression guarantee for libraries that haven't opted in.
-  @Test func sidebarSummaryLivePhotosPairedOff_unchangedByPendingPairedVideo() async throws {
-    let tempDir = TestScratch.directory("ExportRecordStore")
-    let store = ExportRecordStore(baseDirectoryURL: tempDir)
-    await store.configureAndWait(for: "destPairOff")
-    store.markVariantExported(
-      assetId: "live", variant: .original, year: 2025, month: 8,
-      relPath: "2025/08/", filename: "IMG_0001.HEIC", exportedAt: Date())
+  @Test(arguments: [false, true])
+  func yearCoverageFollowsLivePhotoRequirements(includeOriginals: Bool) async throws {
+    let dir = TestScratch.directory("SidebarLivePhotos")
+    let store = ExportRecordStore(baseDirectoryURL: dir)
+    defer {
+      store.drainSynchronously()
+      try? FileManager.default.removeItem(at: dir)
+    }
+    await store.configureAndWait(for: "A")
+    let service = FakePhotoLibraryService()
+    let library = PhotoLibraryManager(overrideService: service)
+    let selection: ExportVersionSelection = includeOriginals ? .editedWithOriginals : .edited
+    for month in 3...4 {
+      let date = Calendar.current.date(from: DateComponents(year: 2025, month: month, day: 15))!
+      let id = "m\(month)"
+      service.assetsByYearMonth["2025-\(month)"] = [
+        TestAssetFactory.makeAsset(
+          id: id, creationDate: date, hasAdjustments: month == 3 && includeOriginals,
+          isLivePhoto: month == 3)
+      ]
+      store.markVariantExported(
+        assetId: id, variant: .original, year: 2025, month: month,
+        relPath: "2025/0\(month)/", filename: "\(id).HEIC", exportedAt: date)
+    }
+    if includeOriginals {
+      for variant in [ExportVariant.edited, .originalPairedVideo] {
+        store.markVariantExported(
+          assetId: "m3", variant: variant, year: 2025, month: 3,
+          relPath: "2025/03/", filename: variant == .edited ? "edit.JPG" : "original.MOV",
+          exportedAt: Date())
+      }
+    }
+    let paired: ExportVariant = includeOriginals ? .editedPairedVideo : .originalPairedVideo
     store.markVariantInProgress(
-      assetId: "live", variant: .originalPairedVideo, year: 2025, month: 8,
-      relPath: "2025/08/", filename: nil)
-    store.drainSynchronously()
-
-    let summary = store.sidebarSummary(
-      year: 2025, month: 8, totalCount: 1, adjustedCount: 0,
-      selection: .edited, livePhotosPaired: false)
-    #expect(summary?.exportedCount == 1)
-    #expect(summary?.status == .complete)
-  }
-
-  /// Issue #49: with the toggle on, a Live Photo whose `.original` landed but whose
-  /// `.originalPairedVideo` is still pending must NOT count as exported. The sidebar
-  /// must agree with the asset-aware `isExported(asset:selection:livePhotosPaired:)`.
-  @Test func sidebarSummaryLivePhotosPairedOn_subtractsPendingPairedVideo() async throws {
-    let tempDir = TestScratch.directory("ExportRecordStore")
-    let store = ExportRecordStore(baseDirectoryURL: tempDir)
-    await store.configureAndWait(for: "destPairOn")
-    store.markVariantExported(
-      assetId: "live", variant: .original, year: 2025, month: 8,
-      relPath: "2025/08/", filename: "IMG_0001.HEIC", exportedAt: Date())
-    store.markVariantInProgress(
-      assetId: "live", variant: .originalPairedVideo, year: 2025, month: 8,
-      relPath: "2025/08/", filename: nil)
-    store.drainSynchronously()
-
-    let summary = store.sidebarSummary(
-      year: 2025, month: 8, totalCount: 1, adjustedCount: 0,
-      selection: .edited, livePhotosPaired: true)
-    #expect(summary?.exportedCount == 0)
-    #expect(summary?.status == .notExported)
-
-    // Marking the paired video done brings the count up to 1.
-    store.markVariantExported(
-      assetId: "live", variant: .originalPairedVideo, year: 2025, month: 8,
-      relPath: "2025/08/", filename: "IMG_0001.MOV", exportedAt: Date())
-    store.drainSynchronously()
-    let done = store.sidebarSummary(
-      year: 2025, month: 8, totalCount: 1, adjustedCount: 0,
-      selection: .edited, livePhotosPaired: true)
-    #expect(done?.exportedCount == 1)
-    #expect(done?.status == .complete)
-  }
-
-  /// Long-term fix for the iCloud edge case: a Live Photo whose `.original` landed
-  /// but whose `.originalPairedVideo` is `.failed` with the
-  /// `pairedVideoUnavailableMessage` sentinel reads as fully exported under the
-  /// toggle. Photos has no motion file to give; the still is on disk; the asset is
-  /// as covered as it can be. Without this, libraries with iCloud-stuck Live
-  /// Photos pegged the sidebar below 100% permanently — see the deferred plan in
-  /// `Section A` of the project notes.
-  @Test func sidebarSummaryLivePhotosPairedOn_pairedVideoUnavailableSentinel_isCovered()
-    async throws
-  {
-    let tempDir = TestScratch.directory("ExportRecordStore")
-    let store = ExportRecordStore(baseDirectoryURL: tempDir)
-    await store.configureAndWait(for: "destPairUnavail")
-    store.markVariantExported(
-      assetId: "live", variant: .original, year: 2025, month: 8,
-      relPath: "2025/08/", filename: "IMG_0001.HEIC", exportedAt: Date())
-    store.markVariantFailed(
-      assetId: "live", variant: .originalPairedVideo,
-      error: ExportVariantRecovery.pairedVideoUnavailableMessage, reason: .pairedVideoUnavailable,
-      at: Date())
-    store.drainSynchronously()
-
-    let summary = store.sidebarSummary(
-      year: 2025, month: 8, totalCount: 1, adjustedCount: 0,
-      selection: .edited, livePhotosPaired: true)
-    #expect(summary?.exportedCount == 1)
-    #expect(summary?.status == .complete)
-  }
-
-  /// Sentinel specificity: a paired-video `.failed` with a generic message (or the
-  /// legacy "No exportable resource" string before the sentinel rename) must NOT
-  /// be treated as covered. The sidebar still subtracts the record so it reads as
-  /// incomplete. Mirrors the `ExportCompletionPolicyTests` regression guard for
-  /// the same case at the policy level.
-  @Test func sidebarSummaryLivePhotosPairedOn_genericPairedVideoFailure_isNotCovered() async throws
-  {
-    let tempDir = TestScratch.directory("ExportRecordStore")
-    let store = ExportRecordStore(baseDirectoryURL: tempDir)
-    await store.configureAndWait(for: "destPairGenericFail")
-    store.markVariantExported(
-      assetId: "live", variant: .original, year: 2025, month: 8,
-      relPath: "2025/08/", filename: "IMG_0001.HEIC", exportedAt: Date())
-    store.markVariantFailed(
-      assetId: "live", variant: .originalPairedVideo,
-      error: "disk full", at: Date())
-    store.drainSynchronously()
-
-    let summary = store.sidebarSummary(
-      year: 2025, month: 8, totalCount: 1, adjustedCount: 0,
-      selection: .edited, livePhotosPaired: true)
-    #expect(summary?.exportedCount == 0)
-  }
-
-  /// Issue #49: the `editedWithOriginals` formula uses `bothVariantsDone` plus the
-  /// natural-stem cap; the paired-video subtraction applies there too. An edited Live
-  /// Photo with `.original.done` + `.edited.done` + `.editedPairedVideo.pending` reads
-  /// as not yet exported under the toggle.
-  @Test func sidebarSummaryIncludeOriginalsLivePhotosPairedOn_subtractsPendingPairedVideo()
-    async throws
-  {
-    let tempDir = TestScratch.directory("ExportRecordStore")
-    let store = ExportRecordStore(baseDirectoryURL: tempDir)
-    await store.configureAndWait(for: "destPairOnIncl")
-    let now = Date()
-    store.markVariantExported(
-      assetId: "live", variant: .original, year: 2025, month: 9,
-      relPath: "2025/09/", filename: "IMG_0001_orig.HEIC", exportedAt: now)
-    store.markVariantExported(
-      assetId: "live", variant: .edited, year: 2025, month: 9,
-      relPath: "2025/09/", filename: "IMG_0001.HEIC", exportedAt: now)
-    store.markVariantInProgress(
-      assetId: "live", variant: .editedPairedVideo, year: 2025, month: 9,
-      relPath: "2025/09/", filename: nil)
-    store.drainSynchronously()
-
-    let summary = store.sidebarSummary(
-      year: 2025, month: 9, totalCount: 1, adjustedCount: 1,
-      selection: .editedWithOriginals, livePhotosPaired: true)
-    #expect(summary?.exportedCount == 0)
-  }
-
-  /// Issue #49: year-scope roll-up forwards the flag.
-  @Test func sidebarYearExportedCountLivePhotosPairedOn_subtractsPerMonth() async throws {
-    let tempDir = TestScratch.directory("ExportRecordStore")
-    let store = ExportRecordStore(baseDirectoryURL: tempDir)
-    await store.configureAndWait(for: "destPairYear")
-    let now = Date()
-    // March: 1 unedited asset, still exported, paired video pending.
-    store.markVariantExported(
-      assetId: "m3", variant: .original, year: 2025, month: 3,
-      relPath: "2025/03/", filename: "M3.HEIC", exportedAt: now)
-    store.markVariantInProgress(
-      assetId: "m3", variant: .originalPairedVideo, year: 2025, month: 3,
+      assetId: "m3", variant: paired, year: 2025, month: 3,
       relPath: "2025/03/", filename: nil)
-    // April: 1 unedited still without any paired-video record (a plain still).
+    store.flushPendingNotifications()
+    let year = CoverageGroup.timeline(
+      year: 2025,
+      months: [
+        3: .init(total: 1, revision: library.libraryRevision),
+        4: .init(total: 1, revision: library.libraryRevision),
+      ], total: 2, store: store, library: library)
+    await year.load()
+    func result() -> CoverageGroup.Result {
+      year.result(selection: selection, livePhotosPaired: true)
+    }
+    #expect(year.result(selection: selection, livePhotosPaired: false).complete)
+    #expect(result().exported == 1)
+    store.markVariantFailed(assetId: "m3", variant: paired, error: "disk full", at: Date())
+    store.flushPendingNotifications()
+    #expect(result().hasFailure)
+    #expect(result().exported == 1)
+    store.markVariantFailed(
+      assetId: "m3", variant: paired, error: "no motion resource",
+      reason: .pairedVideoUnavailable, at: Date())
+    store.flushPendingNotifications()
+    #expect(result().complete)
+    #expect(!result().hasFailure)
     store.markVariantExported(
-      assetId: "m4", variant: .original, year: 2025, month: 4,
-      relPath: "2025/04/", filename: "M4.JPG", exportedAt: now)
-    store.drainSynchronously()
-
-    let totals = [3: 1, 4: 1]
-    let adjusted: [Int: Int?] = [3: 0, 4: 0]
-
-    // Toggle off: both months count, total = 2.
-    let off = store.sidebarYearExportedCount(
-      year: 2025, totalCountsByMonth: totals,
-      adjustedCountsByMonth: adjusted, selection: .edited, livePhotosPaired: false)
-    #expect(off == 2)
-
-    // Toggle on: March's paired-video pending drops it from the count.
-    let on = store.sidebarYearExportedCount(
-      year: 2025, totalCountsByMonth: totals,
-      adjustedCountsByMonth: adjusted, selection: .edited, livePhotosPaired: true)
-    #expect(on == 1)
+      assetId: "m3", variant: paired, year: 2025, month: 3,
+      relPath: "2025/03/", filename: "motion.MOV", exportedAt: Date())
+    store.flushPendingNotifications()
+    #expect(result().complete)
   }
 
   /// R2-10: explicit standalone case for an unedited asset under

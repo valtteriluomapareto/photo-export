@@ -293,113 +293,68 @@ import Testing
       #expect(f.counter.count(for: changedBodyKey) - changedBodies <= 1)
     }
 
-    @Test func coalescedChildChangesLeaveNetZeroFolderBadgeQuiet() async throws {
+    @Test func historyChangesOnlyOnFirstAndLastRecord() async throws {
       let f = try await Fixture(change: .ancestorRename, notificationClock: TestClock())
       defer { f.close() }
       let stable = try #require(f.unchanged)
-      let folder = try #require(f.currentTree.first)
-      let target = try #require(folder.children.first { $0.localIdentifier == "target" })
-      let unchanged = try #require(folder.children.first { $0.localIdentifier == "stable" })
-      f.set(f.current, .done)
-      f.set(stable, .inProgress, assetId: "unchanged-asset")
-      f.records.flushPendingNotifications()
-      let folderStatus = f.records.sidebarStatus(for: folder)
-      let targetStatus = f.records.sidebarStatus(for: target)
-      let stableStatus = f.records.sidebarStatus(for: unchanged)
-      let folderProbe = ObservationProbe { _ = folderStatus.value }
-      let targetProbe = ObservationProbe { _ = targetStatus.value }
-      let stableProbe = ObservationProbe { _ = stableStatus.value }
+      let target = ObservationProbe { _ = f.records.hasSidebarHistory(for: f.current) }
+      let other = ObservationProbe { _ = f.records.hasSidebarHistory(for: stable) }
       defer {
-        folderProbe.stop()
-        targetProbe.stop()
-        stableProbe.stop()
+        target.stop()
+        other.stop()
       }
-      f.set(f.current, .inProgress)
-      f.set(stable, .done, assetId: "unchanged-asset")
-      #expect(targetStatus.value.exportedCount == 1)
-      #expect(stableStatus.value.exportedCount == 0)
+      f.set(f.current, .failed)
       f.records.flushPendingNotifications()
-      #expect(folderStatus.value.exportedCount == 1)
-      #expect(folderProbe.changeCount == 0)
-      #expect(targetStatus.value.exportedCount == 0)
-      #expect(stableStatus.value.exportedCount == 1)
-      // Each source publication replaces one equatable snapshot per changed row.
-      #expect(targetProbe.changeCount > 0 && targetProbe.changeCount <= 1)
-      #expect(stableProbe.changeCount > 0 && stableProbe.changeCount <= 1)
+      #expect(f.records.hasSidebarHistory(for: f.current))
+      #expect(target.changeCount == 1)
+      f.set(f.current, .done)
+      f.records.flushPendingNotifications()
+      f.records.remove(assetId: "changed-asset", placement: f.current)
+      f.set(f.current, .inProgress)
+      f.records.flushPendingNotifications()
+      #expect(target.changeCount == 1)
+      f.records.remove(assetId: "changed-asset", placement: f.current)
+      f.records.flushPendingNotifications()
+      #expect(!f.records.hasSidebarHistory(for: f.current))
+      #expect(target.changeCount == 2)
+      #expect(other.changeCount == 0)
     }
 
-    enum BadgeReentry: CaseIterable { case identicalTree, firstBadgeFlush }
-
-    @Test(arguments: BadgeReentry.allCases)
-    func reentrantPublicationDeliversBothPendingBadges(reentry: BadgeReentry) async throws {
+    @Test func reentrantPublicationDeliversBothHistoryChanges() async throws {
       let f = try await Fixture(change: .ancestorRename, notificationClock: TestClock())
       defer { f.close() }
       let stable = try #require(f.unchanged)
-      let folder = try #require(f.currentTree.first)
-      let target = try #require(folder.children.first { $0.localIdentifier == "target" })
-      let unchanged = try #require(folder.children.first { $0.localIdentifier == "stable" })
-      f.set(f.current, .inProgress)
-      f.set(stable, .inProgress, assetId: "unchanged-asset")
-      f.records.flushPendingNotifications()
-      f.records.updateSidebarCollections(f.currentTree)
-      let targetStatus = f.records.sidebarStatus(for: target)
-      let stableStatus = f.records.sidebarStatus(for: unchanged)
       var reentered = false
-      func reenter(placement: ExportPlacement, assetId: String) {
+      func reenter() {
         guard !reentered else { return }
         reentered = true
-        switch reentry {
-        case .identicalTree: f.records.updateSidebarCollections(f.currentTree)
-        case .firstBadgeFlush:
-          // Changing another variant preserves this badge's any-done value.
-          f.records.markVariantInProgress(
-            assetId: assetId, placement: placement, variant: .edited, filename: "EDIT.JPG")
-          f.records.flushPendingNotifications()
-        }
+        #expect(f.records.hasSidebarHistory(for: f.current))
+        #expect(f.records.hasSidebarHistory(for: stable))
+        f.set(f.current, .done)
+        f.records.flushPendingNotifications()
       }
-      let targetProbe = ObservationProbe(
-        { _ = targetStatus.value },
-        onChange: {
-          reenter(placement: f.current, assetId: "changed-asset")
-        })
-      let stableProbe = ObservationProbe(
-        { _ = stableStatus.value },
-        onChange: {
-          reenter(placement: stable, assetId: "unchanged-asset")
-        })
+      let target = ObservationProbe(
+        { _ = f.records.hasSidebarHistory(for: f.current) }, onChange: { reenter() })
+      let other = ObservationProbe(
+        { _ = f.records.hasSidebarHistory(for: stable) }, onChange: { reenter() })
       defer {
-        targetProbe.stop()
-        stableProbe.stop()
+        target.stop()
+        other.stop()
       }
-      f.set(f.current, .done)
+      f.set(f.current, .inProgress)
       f.set(stable, .done, assetId: "unchanged-asset")
       f.records.flushPendingNotifications()
       #expect(reentered)
-      #expect(targetStatus.value.exportedCount == 1)
-      #expect(stableStatus.value.exportedCount == 1)
-      #expect(targetProbe.changeCount == 1)
-      #expect(stableProbe.changeCount == 1)
-      // An unchanged later publication cannot serve as a delayed delivery for either row.
-      f.records.updateSidebarCollections(f.currentTree)
-      #expect(targetProbe.changeCount == 1)
-      #expect(stableProbe.changeCount == 1)
+      #expect(target.changeCount == 1)
+      #expect(other.changeCount == 1)
     }
 
     @Test func badgePublicationCannotRestoreHistoryAfterReentrantConfigure() async throws {
       let f = try await Fixture(change: .ancestorRename, notificationClock: TestClock())
       defer { f.close() }
-      let folder = try #require(f.currentTree.first)
-      let target = try #require(folder.children.first { $0.localIdentifier == "target" })
-      f.set(f.current, .inProgress)
-      f.records.flushPendingNotifications()
-      let folderStatus = f.records.sidebarStatus(for: folder)
-      let targetStatus = f.records.sidebarStatus(for: target)
       var reconfigured = false
       let probe = ObservationProbe(
-        {
-          _ = folderStatus.value
-          _ = targetStatus.value
-        },
+        { _ = f.records.hasSidebarHistory(for: f.current) },
         onChange: {
           guard !reconfigured else { return }
           reconfigured = true
@@ -413,31 +368,37 @@ import Testing
       #expect(f.records.state == .ready)
       #expect(f.records.recordBodies.isEmpty)
       #expect(f.records.summary(for: f.current).totalCount == 0)
-      #expect(folderStatus.value.exportedCount == 0)
-      #expect(targetStatus.value.exportedCount == 0)
-      #expect(!targetStatus.value.hasPlacement)
+      #expect(!f.records.hasSidebarHistory(for: f.current))
       #expect(f.records.currentGridPlacement(for: f.selection, collections: f.currentTree) == nil)
     }
 
-    @Test func replacingSidebarTreeReleasesRemovedBadgesAndUpdatesCurrentPaths() async throws {
+    @Test func identicalPlacementInAnotherDestinationRechecksCoverage() async throws {
       let f = try await Fixture(change: .rename, notificationClock: TestClock())
       defer { f.close() }
-      let current = try #require(f.currentTree.first)
-      f.set(f.old, .done)
-      f.set(f.current, .inProgress)
+      let album = try #require(f.currentTree.first)
+      func group() -> CoverageGroup {
+        .collection(album, counts: [album.id: 1], store: f.records, library: f.library)
+      }
+      f.set(f.current, .done)
       f.records.flushPendingNotifications()
-      f.records.updateSidebarCollections([current])
-      var status: CollectionExportRecordStore.SidebarStatus? = f.records.sidebarStatus(for: current)
-      weak var released = status
-      let historical = PhotoCollectionDescriptor(
-        id: current.id, localIdentifier: current.localIdentifier, title: "Old", kind: .album,
-        pathComponents: [], children: [])
-      f.records.updateSidebarCollections([historical])
-      #expect(f.records.sidebarStatus(for: historical) === status)
-      #expect(status?.value.exportedCount == 1)
-      status = nil
-      f.records.updateSidebarCollections([])
-      #expect(released == nil)
+      let first = group()
+      await first.load()
+      #expect(first.result().complete)
+      try await f.records.flush()
+      await f.records.configureAndWait(for: "B")
+      f.set(f.current, .failed)
+      f.records.flushPendingNotifications()
+      let second = group()
+      await second.load()
+      #expect(second.result().hasFailure)
+      #expect(second.result().exported == 0)
+      try await f.records.flush()
+      await f.records.configureAndWait(for: "A")
+      f.records.flushPendingNotifications()
+      let restored = group()
+      await restored.load()
+      #expect(restored.result().complete)
+      #expect(!restored.result().hasFailure)
     }
 
     private func summary(_ value: String, in f: Fixture) -> Bool {
@@ -477,18 +438,21 @@ import Testing
       #expect(
         await observe(in: f.window) { summary(exported ? "1 of 1 photo" : "0 of 1 photo", in: f) },
         sourceLocation: sourceLocation)
+      let failed = currentExists && !exported
       if let id = f.sidebarFolderId {
+        let partial = failed ? "1 of 2 photos exported, export failed" : "1 of 2 photos exported"
         #expect(
           await observe(in: f.window) {
             folderSummary(exported ? "2/2" : "1/2", in: f)
               && badge(
-                exported ? "2 of 2 photos exported" : "1 of 2 photos exported", id: id, in: f)
+                exported ? "2 of 2 photos exported" : partial, id: id, in: f)
           }, sourceLocation: sourceLocation)
       } else {
         let id = f.current.kind == .sharedAlbum ? "shared:target" : "album:target"
+        let incomplete = failed ? "0 of 1 photo exported, export failed" : "1"
         #expect(
           await observe(in: f.window) {
-            badge(exported ? "1 of 1 photo exported" : "1", id: id, in: f)
+            badge(exported ? "1 of 1 photo exported" : incomplete, id: id, in: f)
           }, sourceLocation: sourceLocation)
       }
     }

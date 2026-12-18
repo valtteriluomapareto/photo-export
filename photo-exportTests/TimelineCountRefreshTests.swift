@@ -7,153 +7,88 @@ import Testing
 @MainActor
 @Suite(.timeLimit(.minutes(2)))
 struct TimelineCountRefreshTests {
-  @Test func oldCountsCannotRestoreCompleteBadgeAfterNewPhotoArrives() async throws {
-    let service = FakePhotoLibraryService()
-    service.cachedCountOverride = { scope, adjusted in
-      scope == .timeline(year: 2025, month: 1) && !adjusted ? 1 : 0
+  @Test func emptyMonthMustBeCurrentBeforeYearCanBeComplete() async throws {
+    let dir = TestScratch.directory("SidebarEmptyMonth")
+    let store = ExportRecordStore(baseDirectoryURL: dir)
+    defer {
+      store.drainSynchronously()
+      try? FileManager.default.removeItem(at: dir)
     }
-    let loader = TimelineSidebarCounts(service: service)
-    await loader.loadCounts(forYears: [2025])
-    let root = TestScratch.directory("TimelineCountRefresh")
-    defer { try? FileManager.default.removeItem(at: root) }
-    let store = ExportRecordStore(baseDirectoryURL: root)
-    defer { store.drainSynchronously() }
     await store.configureAndWait(for: "A")
-    store.markVariantExported(
-      assetId: "old", variant: .original, year: 2025, month: 1,
-      relPath: "2025/01/", filename: "old.jpg", exportedAt: Date())
-    func summary() -> MonthStatusSummary? {
-      store.sidebarSummary(
-        year: 2025, month: 1, totalCount: loader.assetCountsByYearMonth["2025-1"] ?? 0,
-        adjustedCount: loader.adjustedCountsByYearMonth["2025-1"],
-        selection: .edited, livePhotosPaired: false)
+    let service = FakePhotoLibraryService()
+    let library = PhotoLibraryManager(overrideService: service)
+    let date = Calendar.current.date(from: DateComponents(year: 2025, month: 1, day: 12))!
+    service.assetsByYearMonth["2025-1"] = [
+      TestAssetFactory.makeAsset(id: "one", creationDate: date)
+    ]
+    store.markExported(
+      assetId: "one", year: 2025, month: 1, relPath: "2025/01/",
+      filename: "one.jpg", exportedAt: date)
+    store.flushPendingNotifications()
+    let revision = library.libraryRevision
+    func year(_ february: TimelineSidebarCounts.MonthCounts?) -> CoverageGroup {
+      .timeline(
+        year: 2025, months: [1: .init(total: 1, revision: revision), 2: february],
+        total: 1, store: store, library: library)
     }
-    #expect(summary()?.exportedCount == 1)
-    let oldGate = AsyncCheckpoint()
-    service.cachedCountOverride = { scope, adjusted in
-      guard scope == .timeline(year: 2025, month: 1) else { return 0 }
-      await oldGate.enter()
-      return adjusted ? 1 : 1
-    }
-    let old = Task { await loader.loadCounts(forYears: [2025, 2024]) }
-    await oldGate.waitForEnter(count: 2)
-    #expect(loader.monthsWithAssets(for: 2025) == [1])
-    #expect(summary()?.exportedCount == 1, "keep the previous coherent badge during refresh")
-    #expect(summary()?.totalCount == 1)
-    let freshGate = AsyncCheckpoint()
-    service.cachedCountOverride = { scope, adjusted in
-      guard scope == .timeline(year: 2025, month: 1) else { return 0 }
-      if adjusted {
-        await freshGate.enter()
-        return 0
-      }
-      return 2
-    }
-    let fresh = Task { await loader.loadCounts(forYears: [2025]) }
-    await freshGate.waitForEnter(count: 1)
-    #expect(summary()?.totalCount == 1)
-    await freshGate.releaseAll()
-    await fresh.value
-    #expect(summary()?.exportedCount == 1)
-    #expect(summary()?.totalCount == 2)
-    await oldGate.releaseAll()
-    await old.value
-    #expect(summary()?.exportedCount == 1)
-    #expect(summary()?.totalCount == 2)
-    #expect(loader.adjustedCountsByYearMonth["2025-1"] == 0)
-    #expect(loader.assetCountsByYearMonth["2024-1"] == nil)
+    let complete = year(.init(total: 0, revision: revision))
+    await complete.load()
+    #expect(complete.result().complete)
+    #expect(year(nil).result().exported == nil)
+    let stale = year(.init(total: 0, revision: revision - 1)).result()
+    #expect(stale.exported == nil)
+    #expect(!stale.unavailable)
+    let failed = year(.init(total: 0, revision: revision, failed: true)).result()
+    #expect(failed.unavailable)
+    #expect(!failed.complete)
+    #expect(year(.init(total: 0, revision: revision)).result().complete)
   }
 
-  @Test(arguments: [true, false])
-  func loadedPairStaysVisibleUntilBothFreshCountsArrive(totalFirst: Bool) async throws {
+  @Test func lateRefreshCannotReplaceNewerCounts() async throws {
     let service = FakePhotoLibraryService()
-    service.cachedCountOverride = { _, adjusted in adjusted ? 0 : 1 }
     let loader = TimelineSidebarCounts(service: service)
-    await loader.loadCounts(forYears: [2025])
-    let totalGate = AsyncCheckpoint()
-    let adjustedGate = AsyncCheckpoint()
-    let responses = AsyncStream<Bool>.makeStream()
-    var iterator = responses.stream.makeAsyncIterator()
-    service.cachedCountOverride = { scope, adjusted in
-      guard scope == .timeline(year: 2025, month: 1) else { return adjusted ? 0 : 1 }
-      await (adjusted ? adjustedGate : totalGate).enter()
-      responses.continuation.yield(adjusted)
-      return adjusted ? 1 : 2
-    }
-    let initial = loader.countsByYearMonth
-    let subscription = ObservedValues { loader.countsByYearMonth }
-    func observed() -> [String] {
-      ([initial] + subscription.values).map {
-        "\($0["2025-1"]?.total ?? -1):\($0["2025-1"]?.adjusted ?? -1)"
-      }
-    }
-    let refresh = Task { await loader.loadCounts(forYears: [2025]) }
-    var failure: Error?
-    do {
-      let totalStarted = await totalGate.waitForEnter(count: 1)
-      let adjustedStarted = await adjustedGate.waitForEnter(count: 1)
-      try #require(totalStarted && adjustedStarted)
-      #expect(loader.assetCountsByYearMonth["2025-1"] == 1)
-      #expect(loader.adjustedCountsByYearMonth["2025-1"] == 0)
-      await (totalFirst ? totalGate : adjustedGate).releaseAll()
-      // The first fake request returns before the other may return. Every emitted
-      // consumer snapshot (including any delayed delivery) must remain coherent.
-      #expect(await iterator.next() == !totalFirst)
-      #expect(loader.assetCountsByYearMonth["2025-1"] == 1)
-      #expect(loader.adjustedCountsByYearMonth["2025-1"] == 0)
-      #expect(observed() == ["1:0"])
-    } catch { failure = error }
-    await totalGate.releaseAll()
-    await adjustedGate.releaseAll()
-    await refresh.value
-    #expect(loader.assetCountsByYearMonth["2025-1"] == 2)
-    #expect(loader.adjustedCountsByYearMonth["2025-1"] == 1)
-    #expect(observed() == ["1:0", "2:1"])
-    withExtendedLifetime(subscription) {}
-    if let failure { throw failure }
-  }
-
-  @Test(arguments: [true, false])
-  func invalidatedCountWorkRetainsLoadedPairAndCanRecover(cancelAdjusted: Bool) async throws {
-    let service = FakePhotoLibraryService()
-    service.cachedCountOverride = { _, adjusted in adjusted ? 0 : 1 }
-    let loader = TimelineSidebarCounts(service: service)
-    await loader.loadCounts(forYears: [2025])
-    let initial = loader.countsByYearMonth
-    let subscription = ObservedValues { loader.countsByYearMonth }
-    let cache = CollectionCountCache()
+    service.cachedCountOverride = { _, _ in 1 }
+    await loader.loadCounts(forYears: [2025], revision: 1)
     let gate = AsyncCheckpoint()
-    service.cachedCountOverride = { scope, adjusted in
-      guard scope == .timeline(year: 2025, month: 1) else { return adjusted ? 0 : 1 }
-      if adjusted == cancelAdjusted {
-        return try await cache.count(for: "held") {
-          await gate.enter()
-          return adjusted ? 1 : 2
-        }
-      }
-      return adjusted ? 1 : 2
+    service.cachedCountOverride = { scope, _ in
+      if scope == .timeline(year: 2025, month: 1) { await gate.enter() }
+      return 1
     }
-    let refresh = Task { await loader.loadCounts(forYears: [2025]) }
-    try await withCleanup {
-      try #require(await gate.waitForEnter(count: 1))
-      await cache.invalidateAll()
-      await gate.releaseAll()
-      await refresh.value
-      #expect(loader.countsByYearMonth == initial)
-      #expect(subscription.values.isEmpty)
-      #expect(loader.lastError == nil)
-      service.cachedCountOverride = { scope, adjusted in
-        guard scope == .timeline(year: 2025, month: 1) else { return adjusted ? 0 : 1 }
-        return adjusted ? 1 : 2
+    let old = Task { await loader.loadCounts(forYears: [2025, 2024], revision: 2) }
+    await gate.waitForEnter(count: 1)
+    #expect(loader.countsByYearMonth["2025-1"] == .init(total: 1, revision: 1))
+    service.cachedCountOverride = { _, _ in 2 }
+    await loader.loadCounts(forYears: [2025], revision: 3)
+    await gate.releaseAll()
+    await old.value
+    #expect(loader.countsByYearMonth["2025-1"] == .init(total: 2, revision: 3))
+    #expect(loader.countsByYearMonth["2024-1"] == nil)
+  }
+
+  @Test func invalidatedMonthRetainsOnlyItsOldRevisionAndCanRecover() async throws {
+    let service = FakePhotoLibraryService()
+    let loader = TimelineSidebarCounts(service: service)
+    service.cachedCountOverride = { _, _ in 1 }
+    await loader.loadCounts(forYears: [2025], revision: 1)
+    let gate = AsyncCheckpoint()
+    let cache = CollectionCountCache()
+    service.cachedCountOverride = { scope, _ in
+      guard scope == .timeline(year: 2025, month: 1) else { return 2 }
+      return try await cache.count(for: "January") {
+        await gate.enter()
+        return 2
       }
-      await loader.loadCounts(forYears: [2025])
-      #expect(loader.countsByYearMonth["2025-1"] == .init(total: 2, adjusted: 1))
-      #expect(loader.lastError == nil)
-    } cleanup: {
-      await gate.releaseAll()
-      await refresh.value
-      withExtendedLifetime(subscription) {}
     }
+    let refresh = Task { await loader.loadCounts(forYears: [2025], revision: 2) }
+    await gate.waitForEnter(count: 1)
+    await cache.invalidateAll()
+    await gate.releaseAll()
+    await refresh.value
+    #expect(loader.countsByYearMonth["2025-1"] == .init(total: 1, revision: 1))
+    #expect(loader.countsByYearMonth["2025-2"] == .init(total: 2, revision: 2))
+    service.cachedCountOverride = { _, _ in 2 }
+    await loader.loadCounts(forYears: [2025], revision: 3)
+    #expect(loader.countsByYearMonth["2025-1"] == .init(total: 2, revision: 3))
   }
 
   @Test func identicalRefreshDoesNotPublish() async {
@@ -163,95 +98,67 @@ struct TimelineCountRefreshTests {
     await loader.loadCounts(forYears: [2025])
     let probe = ObservationProbe {
       _ = loader.countsByYearMonth
-      _ = loader.lastError
     }
     await loader.loadCounts(forYears: [2025])
     #expect(probe.changeCount == 0)
   }
 
-  @Test(arguments: [true, false])
-  func currentFailureInvalidatesOnlyAffectedMonthAndCanRecover(totalFails: Bool) async {
+  @Test(arguments: [0, 1])
+  func currentFailureInvalidatesOnlyAffectedMonthAndCanRecover(previous: Int) async {
     let service = FakePhotoLibraryService()
-    service.cachedCountOverride = { _, adjusted in adjusted ? 0 : 1 }
+    service.cachedCountOverride = { _, _ in previous }
     let loader = TimelineSidebarCounts(service: service)
-    await loader.loadCounts(forYears: [2025])
-    service.cachedCountOverride = { scope, adjusted in
-      if scope == .timeline(year: 2025, month: 1), adjusted != totalFails {
-        throw CocoaError(.fileReadUnknown)
-      }
-      return adjusted ? 1 : 2
+    await loader.loadCounts(forYears: [2025], revision: 1)
+    service.cachedCountOverride = { scope, _ in
+      if scope == .timeline(year: 2025, month: 1) { throw CocoaError(.fileReadUnknown) }
+      return 2
     }
-    await loader.loadCounts(forYears: [2025])
-    #expect(loader.assetCountsByYearMonth["2025-1"] == (totalFails ? 1 : 2))
-    #expect(loader.adjustedCountsByYearMonth["2025-1"] == nil)
-    #expect(loader.assetCountsByYearMonth["2025-2"] == 2)
-    #expect(loader.adjustedCountsByYearMonth["2025-2"] == 1)
-    #expect(loader.lastError != nil)
-    service.cachedCountOverride = { _, adjusted in adjusted ? 1 : 2 }
-    await loader.loadCounts(forYears: [2025])
-    #expect(loader.assetCountsByYearMonth["2025-1"] == 2)
-    #expect(loader.adjustedCountsByYearMonth["2025-1"] == 1)
-    #expect(loader.lastError == nil)
+    await loader.loadCounts(forYears: [2025], revision: 2)
+    #expect(loader.countsByYearMonth["2025-1"] == .init(total: previous, revision: 2, failed: true))
+    #expect(loader.countsByYearMonth["2025-2"] == .init(total: 2, revision: 2))
+    service.cachedCountOverride = { _, _ in 3 }
+    await loader.loadCounts(forYears: [2025], revision: 3)
+    #expect(loader.countsByYearMonth["2025-1"] == .init(total: 3, revision: 3))
   }
 
   @Test func obsoleteErrorCannotReplaceNewerSuccessfulRefresh() async throws {
     let service = FakePhotoLibraryService()
     let gate = AsyncCheckpoint()
-    service.cachedCountOverride = { _, adjusted in
+    service.cachedCountOverride = { _, _ in
       await gate.enter()
-      if adjusted { throw CocoaError(.fileReadUnknown) }
-      return 1
+      throw CocoaError(.fileReadUnknown)
     }
     let loader = TimelineSidebarCounts(service: service)
     let old = Task { await loader.loadCounts(forYears: [2025]) }
     var failure: Error?
     do {
-      let started = await gate.waitForEnter(count: 24)
+      let started = await gate.waitForEnter(count: 12)
       try #require(started)
       service.cachedCountOverride = { _, adjusted in adjusted ? 1 : 2 }
       await loader.loadCounts(forYears: [2025])
     } catch { failure = error }
     await gate.releaseAll()
     await old.value
-    #expect(loader.assetCountsByYearMonth["2025-1"] == 2)
-    #expect(loader.adjustedCountsByYearMonth["2025-1"] == 1)
-    #expect(loader.lastError == nil)
+    #expect(loader.countsByYearMonth["2025-1"] == .init(total: 2, revision: 0))
     if let failure { throw failure }
-  }
-
-  @Test func totalFailureDoesNotPairOldTotalWithFreshAdjustedCount() async {
-    let service = FakePhotoLibraryService()
-    service.cachedCountOverride = { _, adjusted in adjusted ? 0 : 1 }
-    let loader = TimelineSidebarCounts(service: service)
-    await loader.loadCounts(forYears: [2025])
-    service.cachedCountOverride = { _, adjusted in
-      if !adjusted { throw CocoaError(.fileReadUnknown) }
-      return 0
-    }
-    await loader.loadCounts(forYears: [2025])
-    #expect(loader.assetCountsByYearMonth["2025-1"] == 1)
-    #expect(loader.adjustedCountsByYearMonth["2025-1"] == nil)
-    #expect(loader.lastError != nil)
   }
 
   @Test func resetAndCancellationRejectNonCooperativeLateWritesAndErrors() async {
     for reset in [true, false] {
       let gate = AsyncCheckpoint()
       let service = FakePhotoLibraryService()
-      service.cachedCountOverride = { _, adjusted in
+      service.cachedCountOverride = { scope, _ in
         await gate.enter()
-        if adjusted { throw CocoaError(.fileReadUnknown) }
+        if scope == .timeline(year: 2025, month: 1) { throw CocoaError(.fileReadUnknown) }
         return 9
       }
       let loader = TimelineSidebarCounts(service: service)
       let task = Task { await loader.loadCounts(forYears: [2025, 2024]) }
-      await gate.waitForEnter(count: 24)
+      await gate.waitForEnter(count: 12)
       if reset { loader.reset() } else { task.cancel() }
       await gate.releaseAll()
       await task.value
       #expect(loader.assetCountsByYearMonth.isEmpty)
-      #expect(loader.adjustedCountsByYearMonth.isEmpty)
-      #expect(loader.lastError == nil)
     }
   }
 }

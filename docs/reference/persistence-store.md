@@ -305,16 +305,15 @@ adjusted asset whose `original` is `done` and whose `edited` failed with reason
   return the record; callers read `variants` directly, including the paired-video keys.
 - `monthSummary(assets:selection:livePhotosPaired:)` counts the loaded assets for which
   `isExported` holds.
-- `sidebarSummary(year:month:totalCount:adjustedCount:selection:livePhotosPaired:)`
-  approximates the count for sidebar rows without loaded `AssetDescriptor`s, from
-  per-month record counters. It returns nil until `adjustedCount` is known. The exported
-  count is `editedDone + min(origOnlyAtStem, uneditedCount) + fallbackCovered` for the
-  `edited` selection and `bothDone + min(origOnlyAtStem, uneditedCount)` for
-  `editedWithOriginals`. With pairing on, records with an incomplete paired video (not
-  `done` and not `pairedVideoUnavailable`) are then subtracted. `origOnlyAtStem` counts
-  records whose `original` is `done` at a non-`_orig` filename and whose `edited` is not
-  `done`. The `uneditedCount` cap keeps natural-stem `original` records of now-adjusted
-  assets from counting past the number of assets that could be original-only.
+- The sidebar and year tiles use `CoverageGroup` to match current Photos members
+  against the destination's records under the current export settings. `CoverageIndex`
+  rechecks changed asset IDs and rebuilds when membership or settings change.
+  Month totals carry their Photos revision. A stale or failed read can retain a
+  navigation total but cannot establish completion. While membership reloads, a
+  Timeline row can keep a partial label if its total, settings and history still match.
+- Collection rows observe whether their resolved placement has any history, including
+  failed records. Folder coverage combines child placements, so the same photo in two
+  albums counts once in each.
 
 ## Error Handling
 

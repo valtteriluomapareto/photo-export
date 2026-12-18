@@ -4,29 +4,7 @@ import Testing
 
 @testable import Photo_Export
 
-/// Tests for the TimelineSidebarCounts loader (introduced to fix issue #20:
-/// collapsed-year progress badges don't update during exports).
-///
-/// The bug: `TimelineSidebarView` populated `assetCountsByYearMonth` /
-/// `adjustedCountsByYearMonth` lazily — only when a year was expanded
-/// (`computeMonthsWithAssets(for:)`) and only when each `MonthRow` rendered
-/// (`loadAdjustedCount`). For collapsed years, both dicts were empty for that
-/// year's months, so `YearRow.sidebarYearExportedCount` and `yearTotal()`
-/// returned 0 / nil and the badge rendered nothing.
-///
-/// The fix moves the dicts into a dedicated `@MainActor` `ObservableObject`
-/// (`TimelineSidebarCounts`) that fans out async fetches for every year × month
-/// using the existing cached count APIs. As each fetch lands, the @Published
-/// dicts update and the YearRow re-renders.
-///
-/// These tests pin the loader's contract:
-/// - `loadCounts(forYears:)` populates totals + adjusted for each (year, month).
-/// - The loader uses the cached APIs (so concurrent calls dedup via
-///   `CollectionCountCache`).
-/// - Empty months end up with `total == 0`.
-/// - The `monthsWithAssets(for:)` helper derives the per-year non-empty months
-///   from the loaded totals (replaces the old `computeMonthsWithAssets`).
-/// - Errors during fetch don't crash; counts that succeed still land.
+/// Collapsed years need all twelve totals, including empty months.
 @MainActor
 struct TimelineSidebarCountsTests {
 
@@ -46,7 +24,7 @@ struct TimelineSidebarCountsTests {
 
   // MARK: - Single year, populated
 
-  @Test func loadCountsPopulatesTotalsAndAdjustedForOneYear() async throws {
+  @Test func loadCountsPopulatesTotalsForOneYear() async throws {
     let svc = FakePhotoLibraryService()
     svc.assetsByYearMonth["2025-1"] = [
       makeAsset(id: "a", year: 2025, month: 1), makeAsset(id: "b", year: 2025, month: 1),
@@ -65,9 +43,6 @@ struct TimelineSidebarCountsTests {
     #expect(loader.assetCountsByYearMonth["2025-2"] == 0)
     #expect(loader.assetCountsByYearMonth["2025-12"] == 0)
 
-    #expect(loader.adjustedCountsByYearMonth["2025-1"] == 0)
-    #expect(loader.adjustedCountsByYearMonth["2025-3"] == 1)
-    #expect(loader.adjustedCountsByYearMonth["2025-2"] == 0)
   }
 
   // MARK: - Multiple years (the actual bug fix)
@@ -103,8 +78,6 @@ struct TimelineSidebarCountsTests {
     #expect(loader.assetCountsByYearMonth["2024-6"] == 1)
     #expect(loader.assetCountsByYearMonth["2024-7"] == 1)
     #expect(loader.assetCountsByYearMonth["2025-3"] == 1)
-    #expect(loader.adjustedCountsByYearMonth["2024-7"] == 1)
-    #expect(loader.adjustedCountsByYearMonth["2024-6"] == 0)
   }
 
   // MARK: - monthsWithAssets helper
@@ -159,7 +132,7 @@ struct TimelineSidebarCountsTests {
 
   // MARK: - reset()
 
-  /// `reset()` clears both dicts so a re-load (e.g. after auth revoke +
+  /// `reset()` clears all months so a re-load (e.g. after auth revoke +
   /// re-grant) starts from scratch. The view calls this on the auth-flip-false
   /// branch to avoid leaking stale counts into the next session.
   @Test func resetClearsAllState() async throws {
@@ -171,12 +144,9 @@ struct TimelineSidebarCountsTests {
     let loader = TimelineSidebarCounts(service: svc)
     await loader.loadCounts(forYears: [2025])
     #expect(!loader.assetCountsByYearMonth.isEmpty)
-    #expect(!loader.adjustedCountsByYearMonth.isEmpty)
 
     loader.reset()
     #expect(loader.assetCountsByYearMonth.isEmpty)
-    #expect(loader.adjustedCountsByYearMonth.isEmpty)
-    #expect(loader.lastError == nil)
   }
 
   // MARK: - Selection-prioritized order
@@ -201,6 +171,19 @@ struct TimelineSidebarCountsTests {
 
   // MARK: - Observation
 
+  @Test func loadingTwoYearsNeverScansForAdjustments() async {
+    let service = FakePhotoLibraryService()
+    var totalReads = 0
+    var adjustedReads = 0
+    service.cachedCountOverride = { _, adjusted in
+      if adjusted { adjustedReads += 1 } else { totalReads += 1 }
+      return 1
+    }
+    await TimelineSidebarCounts(service: service).loadCounts(forYears: [2026, 2025])
+    #expect(totalReads == 24)
+    #expect(adjustedReads == 0)
+  }
+
   /// The sidebar and year pane own the loader as `@State`, which builds a new one on every
   /// view init and keeps only the first, so building one must not touch the library.
   @Test func initMakesNoServiceCalls() async {
@@ -213,7 +196,7 @@ struct TimelineSidebarCountsTests {
   }
 
   /// `YearRow`, `MonthRow` and the year tiles render from `countsByYearMonth`: each month
-  /// lands its total, then its pair, and an identical refresh or a second reset changes
+  /// publishes its total once, and an identical refresh or a second reset changes
   /// nothing and must not re-render them.
   @Test func countReadersAreNotifiedPerLandedValueOnly() async {
     let service = FakePhotoLibraryService()
@@ -224,27 +207,17 @@ struct TimelineSidebarCountsTests {
       _ = loader.monthsWithAssets(for: 2025)
     }
     await loader.loadCounts(forYears: [2025])
-    #expect(probe.changeCount == 24)
+    #expect(probe.changeCount == 12)
     await loader.loadCounts(forYears: [2025])
-    #expect(probe.changeCount == 24)
+    #expect(probe.changeCount == 12)
     loader.reset()
-    #expect(probe.changeCount == 25)
+    #expect(probe.changeCount == 13)
     loader.reset()
-    #expect(probe.changeCount == 25)
+    #expect(probe.changeCount == 13)
   }
 
-  /// `countsByYearMonth` is written by hand around its bridge, so a wrong key path would notify
-  /// `lastError`'s readers instead of the counts'.
-  @Test func countsWriteNotifiesOnlyItsOwnReaders() async {
-    let service = FakePhotoLibraryService()
-    service.cachedCountOverride = { scope, adjusted in
-      scope == .timeline(year: 2025, month: 1) && !adjusted ? 1 : 0
-    }
-    let loader = TimelineSidebarCounts(service: service)
-    let counts = ObservationProbe { _ = loader.countsByYearMonth }
-    let lastError = ObservationProbe { _ = loader.lastError }
-    await loader.loadCounts(forYears: [2025])
-    #expect(counts.changeCount > 0)
-    #expect(lastError.changeCount == 0)
-  }
+}
+
+extension TimelineSidebarCounts {
+  var assetCountsByYearMonth: [String: Int] { countsByYearMonth.mapValues(\.total) }
 }

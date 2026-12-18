@@ -196,6 +196,18 @@ struct SidebarMultiSelectTests {
     #expect(
       Set(h.manager.pendingJobs.map(\.assetLocalIdentifier)) == ["y26m3-a", "y26m7-a", "y24m5-a"])
     #expect(Set(h.manager.pendingJobs.map { $0.placement.kind }) == [.timeline])
+    for job in h.manager.pendingJobs {
+      let snapshot = h.manager.queueCoordinator.monthState(placementId: job.placement.id).snapshot
+      let wholeYear = job.placement.timelineYearMonth?.year == 2026
+      #expect(snapshot.groups[.timelineYear(year: 2026)] == (wholeYear ? 1 : nil))
+      #expect(snapshot.individuallyQueued == !wholeYear)
+    }
+    h.manager.cancelAndClear()
+    #expect(
+      h.manager.queueCoordinator.monthState(
+        placementId: ExportPlacement.timeline(year: 2026, month: 3).id
+      ).snapshot.groups.isEmpty)
+
   }
 
   /// Empty buckets must not enqueue any work, must surface the "no items" message,
@@ -401,6 +413,51 @@ struct SidebarMultiSelectTests {
     #expect(h.manager.pendingJobs.count == 2)
     #expect(Set(h.manager.pendingJobs.map(\.assetLocalIdentifier)) == ["a1", "b1"])
     #expect(Set(h.manager.pendingJobs.map { $0.placement.kind }) == [.album])
+    for job in h.manager.pendingJobs {
+      let snapshot = h.manager.queueCoordinator.monthState(placementId: job.placement.id).snapshot
+      #expect(snapshot.individuallyQueued == (job.assetLocalIdentifier == "a1"))
+      #expect(
+        snapshot.groups[.folder(collectionId: "F1")] == (job.assetLocalIdentifier == "b1" ? 1 : nil)
+      )
+    }
+
+  }
+
+  @Test func nestedClocksFollowTheRequestAndPauseOnlyTheNextAlbum() async throws {
+    let h = await makeHarness()
+    defer { cleanupHarness(h) }
+    let first = seedAlbum(h.photoLib, localId: "A", ids: ["a"], pathComponents: ["Outer", "Inner"])
+    let second = seedAlbum(
+      h.photoLib, localId: "B", ids: ["b"], pathComponents: ["Outer", "Inner"])
+    let inner = PhotoCollectionDescriptor(
+      id: "folder:i", localIdentifier: "i", title: "Inner", kind: .folder,
+      pathComponents: ["Outer"], children: [first, second])
+    let outer = PhotoCollectionDescriptor(
+      id: "folder:o", localIdentifier: "o", title: "Outer", kind: .folder,
+      pathComponents: [], children: [inner])
+    h.photoLib.collectionTree = [outer]
+    let root = LibrarySelection.folder(collectionId: "o")
+    let child = LibrarySelection.folder(collectionId: "i")
+    let manager = h.manager
+    manager.queueCoordinator.pause()
+    manager.startExportFolder(folderId: "o")
+    for task in manager.currentPreparationTasks { await task.value }
+    let placements = manager.pendingJobs.map(\.placement)
+    try #require(placements.count == 2)
+    func activity(_ items: [ExportPlacement], _ parent: LibrarySelection?, expanded: Bool = false)
+      -> SidebarStatus.Activity
+    {
+      SidebarQueue(items, manager: manager, parent: parent, expanded: expanded, ancestors: [root])
+        .activity
+    }
+    #expect(activity(placements, root, expanded: true) == .queued)
+    #expect(activity(placements, child) == .paused)
+    #expect(activity([placements[0]], nil) == .paused)
+    #expect(activity([placements[1]], nil) == .idle)
+    #expect(activity([placements[1]], child) == .idle)
+    #expect(activity(placements, child, expanded: true) == .idle)
+    manager.cancelAndClear()
+    #expect(activity(placements, root) == .idle)
   }
 
   // MARK: - Issue #67 item 4 follow-ups

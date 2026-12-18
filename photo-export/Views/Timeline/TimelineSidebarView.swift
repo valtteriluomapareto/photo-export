@@ -3,7 +3,7 @@ import SwiftUI
 /// Timeline years/months sidebar, hosted beside the content pane by `LibraryRootView`.
 /// Keeping the sidebar separate lets Timeline and Collections share the split view.
 ///
-/// Per-(year, month) total + adjusted counts are owned by `TimelineSidebarCounts`,
+/// Per-(year, month) totals are owned by `TimelineSidebarCounts`,
 /// which fans out async fetches for every year on appear so that **collapsed years'
 /// progress badges populate too**. Selection is bridged out through
 /// `selectionSet: Binding<Set<LibrarySelection>>` so the root can preserve multi-selection
@@ -22,7 +22,6 @@ struct TimelineSidebarView: View {
   @State private var years: [Int] = []
   @State private var expandedYears: Set<Int> = []
   @State private var assetCountsByYear: [Int: Int] = [:]
-  @State private var sourceByYear: [Int: Int] = [:]
   @State private var counts: TimelineSidebarCounts
 
   init(
@@ -56,9 +55,7 @@ struct TimelineSidebarView: View {
               MonthRow(
                 year: year,
                 month: month,
-                total: counts.countsByYearMonth["\(year)-\(month)"]?.total ?? 0,
-                adjusted: counts.countsByYearMonth["\(year)-\(month)"]?.adjusted,
-                source: sourceByYear[year]
+                count: counts.countsByYearMonth["\(year)-\(month)"]
               )
               .tag(LibrarySelection.timelineMonth(year: year, month: month))
             }
@@ -66,8 +63,8 @@ struct TimelineSidebarView: View {
             YearRow(
               year: year,
               totalAssets: assetCountsByYear[year] ?? 0,
-              totalCountsByMonth: monthTotals(for: year),
-              adjustedCountsByMonth: adjustedMonths(for: year), source: sourceByYear[year]
+              months: counts.months(for: year),
+              expanded: expandedYears.contains(year)
             )
             // Year row is selectable so multi-select can target whole years.
             // The DisclosureGroup chevron continues to drive expansion; this
@@ -87,7 +84,6 @@ struct TimelineSidebarView: View {
         expandedYears.removeAll()
         assetCountsByYear.removeAll()
         counts.reset()
-        sourceByYear = [:]
       }
     }
   }
@@ -136,15 +132,9 @@ struct TimelineSidebarView: View {
       expandedYears.insert(year)
       preferredYear = year
     }
-    // Fan out per-month total + adjusted count fetches for every year. Lands
-    // progressively via observed updates on `counts` — collapsed years'
-    // badges populate as their data arrives. The current year (if selected)
-    // goes first so its data is ready by the time the user might expand it.
     let yearsCopy = years
     let task = Task { [counts] in
-      await counts.loadCounts(forYears: yearsCopy, preferredYear: preferredYear) { year in
-        if sourceByYear[year] != source { sourceByYear[year] = source }
-      }
+      await counts.loadCounts(forYears: yearsCopy, preferredYear: preferredYear, revision: source)
       #if DEBUG
         bodyCounter?.record("timeline-counts-loaded")
       #endif
@@ -152,21 +142,5 @@ struct TimelineSidebarView: View {
     #if DEBUG
       bodyCounter?.recordTask(task)
     #endif
-  }
-
-  private func monthTotals(for year: Int) -> [Int: Int] {
-    var map: [Int: Int] = [:]
-    for month in 1...12 {
-      map[month] = counts.countsByYearMonth["\(year)-\(month)"]?.total ?? 0
-    }
-    return map
-  }
-
-  private func adjustedMonths(for year: Int) -> [Int: Int?] {
-    var map: [Int: Int?] = [:]
-    for month in 1...12 {
-      map[month] = counts.countsByYearMonth["\(year)-\(month)"]?.adjusted
-    }
-    return map
   }
 }

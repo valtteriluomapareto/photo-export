@@ -117,29 +117,37 @@ final class CoverageIndex {
     @ObservationIgnored weak var entry: CoverageInventory.Entry?
     @ObservationIgnored var settings: ExportSettingsSnapshot?
     @ObservationIgnored var covered: Set<String> = []
+    @ObservationIgnored var failed: Set<String> = []
     @ObservationIgnored var dirty: Set<String> = []
     var revision = 0
 
     func update(
       entry: CoverageInventory.Entry, members: [String: AssetDescriptor],
-      settings: ExportSettingsSnapshot, matches: (AssetDescriptor) -> Bool
-    ) -> Int {
+      settings: ExportSettingsSnapshot, status: (AssetDescriptor) -> AssetExportStatus.State
+    ) -> (exported: Int, hasFailure: Bool) {
       _ = revision
+      func insert(_ member: AssetDescriptor) {
+        switch status(member) {
+        case .complete: covered.insert(member.id)
+        case .failed: failed.insert(member.id)
+        default: break
+        }
+      }
       if self.entry !== entry || self.settings != settings {
         self.entry = entry
         self.settings = settings
-        covered = Set(members.values.compactMap { matches($0) ? $0.id : nil })
+        covered.removeAll()
+        failed.removeAll()
+        for member in members.values { insert(member) }
       } else {
         for id in dirty {
-          if let member = members[id], matches(member) {
-            covered.insert(id)
-          } else {
-            covered.remove(id)
-          }
+          covered.remove(id)
+          failed.remove(id)
+          if let member = members[id] { insert(member) }
         }
       }
       dirty.removeAll(keepingCapacity: true)
-      return covered.count
+      return (covered.count, !failed.isEmpty)
     }
 
     func invalidate(_ ids: Set<String>) {
@@ -166,16 +174,16 @@ final class CoverageIndex {
     }
   }
 
-  func exported(
+  func coverage(
     entry: CoverageInventory.Entry, placement: ExportPlacement,
-    settings: ExportSettingsSnapshot, matches: (AssetDescriptor) -> Bool
-  ) -> Int? {
+    settings: ExportSettingsSnapshot, status: (AssetDescriptor) -> AssetExportStatus.State
+  ) -> (exported: Int, hasFailure: Bool)? {
     guard let members = entry.members else { return nil }
     let count = counts[placement.id]?.value ?? Count()
     if entry.count !== count {
       entry.count = count
       counts[placement.id] = Slot(value: count)
     }
-    return count.update(entry: entry, members: members, settings: settings, matches: matches)
+    return count.update(entry: entry, members: members, settings: settings, status: status)
   }
 }

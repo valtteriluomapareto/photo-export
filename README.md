@@ -43,7 +43,9 @@ Automatic retry times show when a file becomes eligible. After stopping a manual
 
 Use **Retry** in **Settings → Export Issues** to retry just the failed file. To retry a Live Photo video, enable **Export Live Photos as paired image + video** in **Settings → Advanced**. You can also retry failed files from a photo or an export summary. This works with Auto Export off and keeps successful copies in place. A successful retry clears the previous automatic retry for that file. Retrying both parts of a Live Photo together counts as one item per location. Settings shows the retry result separately from other exports in the queue.
 
-A sidebar checkmark means the current photos meet your export settings in the history for this destination. A blue dot beside a sidebar total means some items have been exported. Hover for the exact count. Unchanged Timeline rows keep that indicator while Photos refreshes. **Queued** shows how many are waiting to export. The app checks files on disk separately.
+The sidebar shows each row’s total. A count like **44 / 728** means 44 items have been exported. A checkmark means all items meet the current export settings for this destination. The app checks files on disk separately.
+
+Look at the right edge for a clock (queued), an arrow (exporting) or a pause icon. When you queue a whole year or folder, one clock covers the group. Expand it to see which month or album is exporting.
 
 In a month or album, a blue dot marks a photo that still needs exporting. Completed thumbnails have no status badge. Select a thumbnail to see which files were saved for that month or album, which are queued, and what still needs exporting. **Show in Finder** looks for saved copies under their recorded filenames. If only some files are accessible, Finder opens those files and Photo Export reports how many it found.
 
