@@ -23,6 +23,7 @@ import Testing
     }
 
     private struct Host: View {
+      @State private var sidebarNavigation = SidebarNavigation()
       let service: FakePhotoLibraryService
       let manager: ExportManager
       let counter: BodyInvalidationCounter
@@ -30,12 +31,14 @@ import Testing
       @State private var selection: Set<LibrarySelection> = [.timelineMonth(year: 2026, month: 9)]
 
       var body: some View {
-        TimelineSidebarView(selectionSet: $selection, photoLibraryService: service)
-          .overlay(alignment: .topLeading) { ProgressProbe() }
-          .overlay { TickProbe(tick: tick, counter: counter) }
-          .overlay(alignment: .bottomLeading) {
-            ExportManagerRenderProbe(manager: manager, counter: counter)
-          }
+        TimelineSidebarView(
+          selectionSet: $selection, photoLibraryService: service, navigation: sidebarNavigation
+        )
+        .overlay(alignment: .topLeading) { ProgressProbe() }
+        .overlay { TickProbe(tick: tick, counter: counter) }
+        .overlay(alignment: .bottomLeading) {
+          ExportManagerRenderProbe(manager: manager, counter: counter)
+        }
       }
     }
 

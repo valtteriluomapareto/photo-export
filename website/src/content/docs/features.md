@@ -25,7 +25,7 @@ Photo Export can keep an external drive (or any folder) automatically in sync wi
 
 ## Library browsing
 
-- Two sidebar sections via a Timeline / Collections segmented control
+- Switch between **Timeline** and **Collections** above the sidebar. Each section remembers its scroll position and expanded years or folders while the window stays open.
   - **Timeline**: year/month tree with asset counts and per-month export status
   - **Collections**: Favorites plus the user's albums and folders, grouped by Photos hierarchy
 - Sidebar totals show the number of items in each row. **44 / 728** means 44 items have been exported out of 728. A checkmark appears when the current photos meet the selected destination’s export settings, including any required originals, JPEGs and Live Photo videos. Unchanged months and albums keep their progress during Photos updates. The active month and its year keep their last verified partial counts while Photos refreshes. The grid keeps its progress and queue counts visible during the check. You can add new items once the check finishes. If a change could affect completion, the checkmark disappears until Photo Export verifies the updated items. Disk checks happen separately.

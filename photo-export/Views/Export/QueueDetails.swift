@@ -64,7 +64,7 @@ struct QueueDetails: View {
     let details = [group.title, activity, scan, group.outcomes, group.outputHelp]
       .filter { !$0.isEmpty }.joined(separator: "\n")
     return HStack(spacing: 10) {
-      group.symbol.accessibilityHidden(true)
+      group.symbol.frame(width: 16).accessibilityHidden(true)
       Text(group.title).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
       Spacer(minLength: 0)
       Text(group.status).foregroundStyle(group.hasWarning ? Color.orange : .secondary)
@@ -80,6 +80,16 @@ struct QueueDetails: View {
     .help(details)
     .accessibilityElement(children: .combine)
     .accessibilityValue(details)
+  }
+}
+
+// Keep the popover row's conditional view type small on the Debug stack.
+private struct QueueActivityIcon: View {
+  var body: some View {
+    Image(systemName: "arrow.up.circle.fill")
+      .symbolRenderingMode(.palette)
+      .foregroundStyle(.white, .blue)
+      .font(.system(size: 16, weight: .semibold))
   }
 }
 
@@ -105,7 +115,7 @@ extension QueueReceipt.Group {
       case .complete, .covered, .ownComplete:
         Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
       case .exporting, .scanning:
-        Image(systemName: "arrow.up.circle.fill").foregroundStyle(Color.accentColor)
+        QueueActivityIcon()
       case .paused:
         Image(systemName: "pause.circle.fill").foregroundStyle(.secondary)
       default:

@@ -108,8 +108,11 @@ struct CollectionsSidebarView: View {
   /// environment object, so queue and progress publications don't re-run this body.
   let exportManager: ExportManager
 
-  @State private var tree: [PhotoCollectionDescriptor] = []
-  @State private var expandedFolders: Set<String> = []
+  // A failed discovery still shows Favorites. Only a successful tree (even
+  // an empty one) has enough information to clamp a saved scroll position.
+  @State private var loadedTree: [PhotoCollectionDescriptor]?
+  private var tree: [PhotoCollectionDescriptor] { loadedTree ?? [] }
+  let navigation: SidebarNavigation
   /// Keep initial view inputs value-only. Allocating fresh reference identities
   /// whenever an observing parent rebuilds can invalidate the entire List.
   /// Install the session after the first tree read so Favorites and albums
@@ -126,6 +129,7 @@ struct CollectionsSidebarView: View {
       // swiftlint:disable:next redundant_discardable_let
       let _ = bodyCounter?.record("collections-sidebar")
     #endif
+    @Bindable var navigation = navigation
     let batch = session?.batch ?? CollectionCounts()
     List(selection: collectionSelection) {
       Section("Favorites") {
@@ -142,7 +146,7 @@ struct CollectionsSidebarView: View {
           ForEach(userCollections, id: \.id) { node in
             CollectionTreeNode(
               descriptor: node, counts: batch,
-              expandedFolders: $expandedFolders, selectedItems: selectionSet,
+              expandedFolders: $navigation.expandedFolders, selectedItems: selectionSet,
               multiSelectionCount: multiSelectionCount,
               runMultiExport: runCurrentCollectionsMultiSelectExport)
           }
@@ -163,7 +167,7 @@ struct CollectionsSidebarView: View {
           ForEach(sharedAlbums, id: \.id) { node in
             CollectionTreeNode(
               descriptor: node, counts: batch,
-              expandedFolders: $expandedFolders, selectedItems: selectionSet,
+              expandedFolders: $navigation.expandedFolders, selectedItems: selectionSet,
               multiSelectionCount: multiSelectionCount,
               runMultiExport: runCurrentCollectionsMultiSelectExport)
           }
@@ -172,6 +176,7 @@ struct CollectionsSidebarView: View {
         SharedAlbumsHintSection()
       }
     }
+    .background(SidebarScroll(position: navigation.collections) { loadedTree != nil })
     .navigationTitle("Photo Export")
     .task(id: photoLibraryManager.libraryRefresh.revision) {
       let source = photoLibraryManager.libraryRefresh.treeSource
@@ -179,8 +184,8 @@ struct CollectionsSidebarView: View {
       guard !Task.isCancelled, source == photoLibraryManager.libraryRefresh.treeSource else {
         return
       }
-      let freshTree = photoLibraryManager.libraryRefresh.tree ?? []
-      if tree != freshTree { tree = freshTree }
+      let freshTree = photoLibraryManager.libraryRefresh.tree
+      if loadedTree != freshTree { loadedTree = freshTree }
       if session == nil { session = Session() }
       if let version = session?.batch.treeRevision, version.value != source {
         version.value = source

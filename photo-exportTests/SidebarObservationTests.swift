@@ -24,6 +24,7 @@ import Testing
     /// Its counter key confirms this parent rendered before child-body silence checks.
     @MainActor
     private struct CollectionsHost: View {
+      @State private var sidebarNavigation = SidebarNavigation()
       let manager: ExportManager
       let collections: CollectionExportRecordStore
       @Binding var selectionSet: Set<LibrarySelection>
@@ -33,12 +34,14 @@ import Testing
         // swiftlint:disable:next redundant_discardable_let
         let _ = counter.record(
           "collections-host:\(manager.queueCount):\(collections.mutationCounter)")
-        CollectionsSidebarView(selectionSet: $selectionSet, exportManager: manager)
+        CollectionsSidebarView(
+          selectionSet: $selectionSet, exportManager: manager, navigation: sidebarNavigation)
       }
     }
 
     @MainActor
     private struct Host: View {
+      @State private var sidebarNavigation = SidebarNavigation()
       let manager: ExportManager
       let collections: CollectionExportRecordStore
       let service: FakePhotoLibraryService
@@ -48,7 +51,8 @@ import Testing
       var body: some View {
         HStack {
           TimelineSidebarView(
-            selectionSet: $timelineSelection, photoLibraryService: service
+            selectionSet: $timelineSelection, photoLibraryService: service,
+            navigation: sidebarNavigation
           ).frame(width: 260)
           CollectionsHost(
             manager: manager, collections: collections, selectionSet: $collectionSelection,
@@ -60,12 +64,15 @@ import Testing
     }
 
     private struct StaticCollectionsHost: View {
+      @State private var sidebarNavigation = SidebarNavigation()
       let manager: ExportManager
       let counter: BodyInvalidationCounter
       @State private var selection: Set<LibrarySelection> = []
       var body: some View {
         HStack {
-          CollectionsSidebarView(selectionSet: $selection, exportManager: manager).frame(width: 260)
+          CollectionsSidebarView(
+            selectionSet: $selection, exportManager: manager, navigation: sidebarNavigation
+          ).frame(width: 260)
           ExportManagerRenderProbe(manager: manager, counter: counter)
         }
       }

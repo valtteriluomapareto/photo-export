@@ -19,6 +19,7 @@ import Testing
 
     @MainActor
     private struct Host: View {
+      @State private var sidebarNavigation = SidebarNavigation()
       let service: FakePhotoLibraryService
       let manager: ExportManager
       let selection: LibrarySelection
@@ -36,8 +37,10 @@ import Testing
       var body: some View {
         HStack(alignment: .top) {
           if showsSidebar {
-            CollectionsSidebarView(selectionSet: $sidebarSelection, exportManager: manager)
-              .frame(width: 260)
+            CollectionsSidebarView(
+              selectionSet: $sidebarSelection, exportManager: manager, navigation: sidebarNavigation
+            )
+            .frame(width: 260)
           }
           if showsCollectionPane {
             CollectionContentView(
