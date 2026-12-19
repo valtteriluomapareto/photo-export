@@ -279,7 +279,7 @@ final class AppCore {
       try record.write(to: file, options: .atomic)
     } catch {
       Logger.app(.screenshot).error(
-        "Could not write the screenshot window file: \(error.localizedDescription, privacy: .public)"
+        "Could not write the screenshot window file: \(error.localizedDescription, privacy: .private)"
       )
     }
   }

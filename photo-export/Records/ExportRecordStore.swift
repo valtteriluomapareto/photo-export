@@ -266,7 +266,7 @@ final class ExportRecordStore {
         guard jsonl === file, loadGeneration == generation, recordsEpoch == epoch else { return }
         try await file.checkpoint(storedRecords)
       } catch {
-        logger.error("History checkpoint failed: \(error.localizedDescription, privacy: .public)")
+        logger.error("History checkpoint failed: \(error.localizedDescription, privacy: .private)")
       }
     }
   }
@@ -512,7 +512,7 @@ final class ExportRecordStore {
       // initializing empty. `resetHistory()` is the path that renames the file out
       // of the way after the user chooses recovery in RecordStoreAlertHost.
       logger.error(
-        "Timeline records snapshot at \(ticket.file.snapshotURL.path, privacy: .public) failed to decode; store transitioning to .failed."
+        "Timeline records snapshot at \(ticket.file.snapshotURL.path, privacy: .private) failed to decode; store transitioning to .failed."
       )
       setState(.failed)
     case .loaded(let prepared):
@@ -646,7 +646,7 @@ final class ExportRecordStore {
           self.changeNotifier.notifyNow()
         }
       } catch {
-        logger.error("History reset failed: \(String(describing: error), privacy: .public)")
+        logger.error("History reset failed: \(String(describing: error), privacy: .private)")
       }
     }
     await operation?.value
@@ -1511,7 +1511,7 @@ final class ExportRecordStore {
     if !fileManager.fileExists(atPath: url.path) {
       do { try fileManager.createDirectory(at: url, withIntermediateDirectories: true) } catch {
         logger.error(
-          "Failed to create store directory: \(String(describing: error), privacy: .public)"
+          "Failed to create store directory: \(String(describing: error), privacy: .private)"
         )
       }
     }

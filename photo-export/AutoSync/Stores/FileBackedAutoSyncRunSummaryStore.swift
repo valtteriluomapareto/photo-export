@@ -32,7 +32,7 @@ final class FileBackedAutoSyncRunSummaryStore: AutoSyncRunSummaryStore {
       return try JSONDecoder().decode(ExportRunSummary.self, from: data)
     } catch {
       logger.error(
-        "Failed to decode run summary at \(url.path, privacy: .public): \(error.localizedDescription, privacy: .public). Returning nil; next save will overwrite."
+        "Failed to decode run summary at \(url.path, privacy: .private): \(error.localizedDescription, privacy: .private). Returning nil; next save will overwrite."
       )
       return nil
     }

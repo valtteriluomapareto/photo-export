@@ -143,7 +143,7 @@ struct ExportPlacementResolver {
     }
     if matches.count > 1 {
       logger.warning(
-        "Found \(matches.count) \(kind.rawValue, privacy: .public) placements matching collection \(collectionId, privacy: .public) with displayPathHash \(displayPathHash, privacy: .public); picking latest createdAt"
+        "Found \(matches.count) \(kind.rawValue, privacy: .private) placements matching collection \(collectionId, privacy: .private) with displayPathHash \(displayPathHash, privacy: .private); picking latest createdAt"
       )
     }
     return matches.max(by: { $0.createdAt < $1.createdAt })

@@ -54,7 +54,7 @@ final class AssetDetailImageLoader {
     }
     state = State(assetId: assetId, image: retainedImage, isLoading: assetId != nil)
     guard let assetId else { return }
-    Self.logger.debug("Preview start id: \(assetId, privacy: .public)")
+    Self.logger.debug("Preview start id: \(assetId, privacy: .private)")
     do {
       let cancelled = OSAllocatedUnfairLock(initialState: false)
       let image = try await withTaskCancellationHandler {
@@ -74,7 +74,7 @@ final class AssetDetailImageLoader {
         return
       }
       state = State(assetId: assetId, image: image)
-      Self.logger.debug("Preview loaded id: \(assetId, privacy: .public)")
+      Self.logger.debug("Preview loaded id: \(assetId, privacy: .private)")
     } catch {
       guard activeRequest == request, isCurrent() else { return }
       guard !Task.isCancelled, !(error is CancellationError) else {
@@ -87,7 +87,7 @@ final class AssetDetailImageLoader {
           "Failed to load image: \(error.localizedDescription) Select another photo, then return to retry."
       )
       Self.logger.error(
-        "Preview failed id: \(assetId, privacy: .public): \(error.localizedDescription, privacy: .public)"
+        "Preview failed id: \(assetId, privacy: .private): \(error.localizedDescription, privacy: .private)"
       )
     }
   }

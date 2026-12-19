@@ -412,9 +412,9 @@ struct BackupScanner {
         if assetsByYearMonth[k] == nil {
           try Task.checkCancellation()
           await progress(.readingPhotosLibrary)
-          let assets =
-            (try? await collectAssets(in: .timeline(year: y, month: m), from: photoLibraryService))
-            ?? []
+          // A missing neighbor could turn an ambiguous match into a false unique match.
+          let assets = try await collectAssets(
+            in: .timeline(year: y, month: m), from: photoLibraryService)
           assetsByYearMonth[k] = assets
           // Build fingerprints once — this is the only resource call site
           fingerprintsByYearMonth[k] = await cache.fingerprints(

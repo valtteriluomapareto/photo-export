@@ -224,7 +224,7 @@ final class ImportCoordinator: ObservableObject {
           }
           if hasHistory, !found {
             self.logger.info(
-              "Import skipped: none of the export history's files are in \(rootURL.path, privacy: .public)"
+              "Import skipped: none of the export history's files are in \(rootURL.path, privacy: .private)"
             )
             self.previousBackupMissing = true
             self.finishOwnedImport(operationID)
@@ -291,7 +291,7 @@ final class ImportCoordinator: ObservableObject {
             guard self.isCurrentImport(operationID, generation: importGen) else { return }
           } else {
             self.logger.warning(
-              "Album history isn't ready (state=\(String(describing: collectionStore.state), privacy: .public)); importing the timeline only"
+              "Album history isn't ready (state=\(String(describing: collectionStore.state), privacy: .private)); importing the timeline only"
             )
             collectionsSkipped = true
           }
@@ -439,7 +439,7 @@ final class ImportCoordinator: ObservableObject {
       } catch {
         guard self.isCurrentImport(operationID, generation: importGen) else { return }
         self.logger.error(
-          "Import failed: \(error.localizedDescription, privacy: .public)")
+          "Import failed: \(error.localizedDescription, privacy: .private)")
         self.finishOwnedImport(operationID, error: "Import failed: \(error.localizedDescription)")
       }
     }
@@ -455,7 +455,7 @@ final class ImportCoordinator: ObservableObject {
     let state = host.exportRecordStore.state
     guard state == .ready else {
       logger.error(
-        "Cannot import: timeline record store state=\(String(describing: state), privacy: .public) (need .ready)"
+        "Cannot import: timeline record store state=\(String(describing: state), privacy: .private) (need .ready)"
       )
       return false
     }

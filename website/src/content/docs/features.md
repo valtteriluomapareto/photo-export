@@ -88,7 +88,7 @@ verified the new copies; importing the old backup does not separate those mixed 
 
 ### Files already at the destination
 
-Existing files are never overwritten. When a name is taken, the export is written as
+Existing files are never overwritten. Temporary file cleanup leaves directories intact, even if a folder has the same name as a temporary file from an older version. When a name is taken, the export is written as
 `IMG_0001 (1).JPG`, then `(2)`, and so on. A name that an exported item still records counts
 as taken even if you deleted its file, so another photo with the same filename does not take
 it. **File → Import Existing Backup…** clears records whose files are gone, and the next
@@ -274,6 +274,7 @@ If the folder can’t be verified, including on some network shares, choose **St
 ## Existing backup import
 
 - Rebuild local export state from an existing backup folder via **File → Import Existing Backup...** (Cmd+Shift+I). Failed imports, including failures saving history partway through, stop progress with an error and Close/Retry controls. Reconnect or reselect an unavailable folder; resolve export-history alerts before retrying
+- If Photos can’t read a month during matching, the import stops before updating either history. Restore access and choose **Retry**.
 - Five-stage process: scan backup folder, read Photos library, match files, rebuild state, reconcile against disk
 - The reconcile step **prunes records for files that no longer exist** at the destination. Cancelled or superseded scans discard their results; switching destinations cannot apply an old scan to the replacement destination’s history, and newer record changes are preserved
 - Rebuilds Favorites, album and shared-album history from the folders under `Collections/` too, so exporting those collections again skips files already there. Folders of albums renamed, moved or deleted in Photos since they were exported are reported and left in place

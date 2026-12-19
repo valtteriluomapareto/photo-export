@@ -105,9 +105,16 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
   private let logger = Logger.app(.photos)
 
   /// Errors that can occur in the Photo Library Manager
-  enum PhotoLibraryError: Error {
+  enum PhotoLibraryError: LocalizedError {
     case authorizationDenied
     case assetUnavailable
+
+    var errorDescription: String? {
+      switch self {
+      case .authorizationDenied: PhotosAccessGuidance.message
+      case .assetUnavailable: nil
+      }
+    }
   }
 
   /// Long-lived cache of PHAsset objects keyed by `localIdentifier`. Populated
@@ -449,7 +456,7 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
     if bundleDict?["NSPhotoLibraryUsageDescription"] == nil {
       logger.warning("NSPhotoLibraryUsageDescription not found in Info.plist")
       logger.warning(
-        "Available keys: \(bundleDict?.keys.joined(separator: ", ") ?? "none", privacy: .public)")
+        "Available keys: \(bundleDict?.keys.joined(separator: ", ") ?? "none", privacy: .private)")
     } else {
       logger.debug("Found NSPhotoLibraryUsageDescription in Info.plist")
     }

@@ -154,9 +154,9 @@ def completion_log_summary(name, lines, cache_state):
             raise ValueError("invalid completion timestamp") from error
         identity = re.search(r".* asset: (.+)$", line.rstrip())
         if not identity or not identity[1].strip():
-            raise ValueError("missing asset identifier; capture a current app build")
+            raise ValueError("missing asset identifier. Capture numeric events with --app")
         if identity[1] == "<private>":
-            raise ValueError("private asset identifier; use the public completion log")
+            raise ValueError("private asset identifier. Capture numeric events with --app")
         stamps.append(stamp)
         identifiers.add(identity[1])
     if not stamps:

@@ -112,7 +112,7 @@ final class AppLifecycleCoordinator: ObservableObject {
   func clearMigrationConflictAfterReconcile() {
     guard let conflict = migrationConflict else { return }
     log.info(
-      "Resolving migration conflict by GC'ing legacy \(conflict.legacyId, privacy: .public); new \(conflict.newId, privacy: .public) remains."
+      "Resolving migration conflict by GC'ing legacy \(conflict.legacyId, privacy: .private); new \(conflict.newId, privacy: .private) remains."
     )
     gcLegacyState(conflict.legacyId)
     migrationConflict = nil
@@ -166,7 +166,7 @@ final class AppLifecycleCoordinator: ObservableObject {
   func apply(destination: DestinationIdentitySnapshot) {
     if destination.id == currentDestination.id {
       log.debug(
-        "Same-id destination assignment (\(destination.id ?? "nil", privacy: .public)); skipping cancel/reconfigure"
+        "Same-id destination assignment (\(destination.id ?? "nil", privacy: .private)); skipping cancel/reconfigure"
       )
       // Update the fingerprint snapshot anyway so downstream code sees the freshest live
       // metadata — but only if the snapshot actually differs. Skipping the assignment when
@@ -179,7 +179,7 @@ final class AppLifecycleCoordinator: ObservableObject {
       return
     }
     log.info(
-      "Destination id changed: \(self.currentDestination.id ?? "nil", privacy: .public) → \(destination.id ?? "nil", privacy: .public)"
+      "Destination id changed: \(self.currentDestination.id ?? "nil", privacy: .private) → \(destination.id ?? "nil", privacy: .private)"
     )
     // Same-id case is filtered by the early return above; the `(nil, nil)` branch is
     // therefore defensive (would only fire if some future caller bypasses that check).

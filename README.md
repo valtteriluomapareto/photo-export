@@ -11,7 +11,7 @@ Requires **macOS 15 or later** on Apple silicon or Intel. Both editions have the
 ## Make your first backup
 
 1. Open Photo Export and grant it access to Photos.
-2. Choose a writable folder. If it already contains a Photo Export backup, use [File → Import Existing Backup](https://valtteriluomapareto.github.io/photo-export/export-icloud-photos/#rebuilding-state-from-an-existing-backup) to rebuild progress first.
+2. Choose a writable folder. If it already contains a Photo Export backup, use [File → Import Existing Backup](https://valtteriluomapareto.github.io/photo-export/export-icloud-photos/#rebuilding-state-from-an-existing-backup) to rebuild progress first. If Photos access is interrupted while matching files, restore access and choose **Retry**.
 3. In **Timeline**, select a month and click **Export Month**. Open the result in Finder. Choose **Export All** when you’re ready for the whole library.
 
 In **Collections**, choose Favorites or an album to export it separately. For example, exporting a month, Favorites and a nested album into the same folder can produce this layout.
@@ -71,7 +71,7 @@ Photo Export saves media files. It doesn’t recreate a Photos library or its ed
 
 ## Privacy and file safety
 
-Photo Export reads your library through Apple’s PhotoKit. It doesn’t change your Photos library, upload your photos, or ask for your Apple Account password. Existing backup files are never overwritten. [Privacy](https://valtteriluomapareto.github.io/photo-export/privacy/) · [How file matching works](https://valtteriluomapareto.github.io/photo-export/features/#files-already-at-the-destination)
+Photo Export reads your library through Apple’s PhotoKit. It doesn’t change your Photos library, upload your photos, or ask for your Apple Account password. Existing backup files are never overwritten. Temporary file cleanup leaves folders and their contents intact. Photo Export marks filenames, paths and asset identifiers as private in macOS logs. [Privacy](https://valtteriluomapareto.github.io/photo-export/privacy/) · [How file matching works](https://valtteriluomapareto.github.io/photo-export/features/#files-already-at-the-destination)
 
 ## Help and development
 

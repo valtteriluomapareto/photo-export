@@ -336,7 +336,7 @@ final class PhotoLibraryPersistentChangeAdapter: NSObject, StartablePhotoLibrary
         pendingFollowUp?.merge(trigger, at: observedAt)
       }
       logger.debug(
-        "Catch-up: trigger=\(trigger.displayLabel, privacy: .public) arrived while in flight; coalesced (pending=\(self.pendingFollowUp?.trigger.displayLabel ?? "nil", privacy: .public))"
+        "Catch-up: trigger=\(trigger.displayLabel, privacy: .private) arrived while in flight; coalesced (pending=\(self.pendingFollowUp?.trigger.displayLabel ?? "nil", privacy: .private))"
       )
       return
     }
@@ -360,7 +360,7 @@ final class PhotoLibraryPersistentChangeAdapter: NSObject, StartablePhotoLibrary
         trigger: trigger.displayLabel,
         result: .capturedBaseline)
       logger.info(
-        "Catch-up: captured baseline token (no prior token); trigger=\(trigger.displayLabel, privacy: .public)"
+        "Catch-up: captured baseline token (no prior token); trigger=\(trigger.displayLabel, privacy: .private)"
       )
       return
     }
@@ -373,7 +373,7 @@ final class PhotoLibraryPersistentChangeAdapter: NSObject, StartablePhotoLibrary
     let signposter = Self.signposter
     inFlightCatchUp = true
     logger.info(
-      "Catch-up: dispatching off-main fetch (trigger=\(trigger.displayLabel, privacy: .public))"
+      "Catch-up: dispatching off-main fetch (trigger=\(trigger.displayLabel, privacy: .private))"
     )
 
     Task.detached(priority: .utility) {
@@ -463,7 +463,7 @@ final class PhotoLibraryPersistentChangeAdapter: NSObject, StartablePhotoLibrary
     if let follow = pendingFollowUp {
       pendingFollowUp = nil
       logger.debug(
-        "Catch-up: draining coalesced follow-up (trigger=\(follow.trigger.displayLabel, privacy: .public))"
+        "Catch-up: draining coalesced follow-up (trigger=\(follow.trigger.displayLabel, privacy: .private))"
       )
       fetchAndEmit(trigger: follow.trigger, observedAt: follow.observedAt)
     }
@@ -512,7 +512,7 @@ final class PhotoLibraryPersistentChangeAdapter: NSObject, StartablePhotoLibrary
       signposter.endInterval("FetchPersistentChanges", fetchInterval)
       let mapped = Self.mapFetchError(error)
       logger.error(
-        "Catch-up: fetchPersistentChanges failed in \(Int(Date().timeIntervalSince(fetchStart) * 1000))ms: \(error.localizedDescription, privacy: .public) → \(String(describing: mapped), privacy: .public)"
+        "Catch-up: fetchPersistentChanges failed in \(Int(Date().timeIntervalSince(fetchStart) * 1000))ms: \(error.localizedDescription, privacy: .private) → \(String(describing: mapped), privacy: .private)"
       )
       return .fetchError(mapped: mapped, rebaseToken: library.currentChangeToken)
     }
@@ -567,7 +567,7 @@ final class PhotoLibraryPersistentChangeAdapter: NSObject, StartablePhotoLibrary
 
     if detailsFailures > 0 {
       logger.error(
-        "Catch-up: per-change detail fetches failed (count=\(detailsFailures, privacy: .public)); rebasing token"
+        "Catch-up: per-change detail fetches failed (count=\(detailsFailures)); rebasing token"
       )
       return .detailsUnavailable(
         failureCount: detailsFailures, rebaseToken: library.currentChangeToken)

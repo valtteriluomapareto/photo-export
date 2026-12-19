@@ -268,7 +268,7 @@ final class JSONLRecordFile<Snapshot: Codable & Sendable, LogOp: Codable & Senda
     if let error = raw.snapshotError {
       ioFailure = error
       logger.error(
-        "Failed to read snapshot at \(snapshotURL.path, privacy: .public): \(String(describing: error), privacy: .public)"
+        "Failed to read snapshot at \(snapshotURL.path, privacy: .private): \(String(describing: error), privacy: .private)"
       )
     } else if let data = raw.snapshotData {
       do {
@@ -279,7 +279,7 @@ final class JSONLRecordFile<Snapshot: Codable & Sendable, LogOp: Codable & Senda
       } catch {
         snapshotStatus = .corrupt
         logger.error(
-          "Failed to decode snapshot at \(snapshotURL.path, privacy: .public): \(String(describing: error), privacy: .public)"
+          "Failed to decode snapshot at \(snapshotURL.path, privacy: .private): \(String(describing: error), privacy: .private)"
         )
       }
     }
@@ -290,7 +290,7 @@ final class JSONLRecordFile<Snapshot: Codable & Sendable, LogOp: Codable & Senda
       needsLogSeparator = nil
       ioFailure = error
       logger.error(
-        "Failed to read log at \(logURL.path, privacy: .public): \(String(describing: error), privacy: .public)"
+        "Failed to read log at \(logURL.path, privacy: .private): \(String(describing: error), privacy: .private)"
       )
     } else if let fileData = raw.logData {
       needsLogSeparator = !fileData.isEmpty && fileData.last != 0x0A
@@ -310,7 +310,7 @@ final class JSONLRecordFile<Snapshot: Codable & Sendable, LogOp: Codable & Senda
           ops.append(op)
         } catch {
           logger.error(
-            "Skipping malformed log line in \(logURL.path, privacy: .public): \(String(describing: error), privacy: .public)"
+            "Skipping malformed log line in \(logURL.path, privacy: .private): \(String(describing: error), privacy: .private)"
           )
         }
       }
@@ -347,7 +347,7 @@ final class JSONLRecordFile<Snapshot: Codable & Sendable, LogOp: Codable & Senda
       opData = try encoder.encode(op)
     } catch {
       logger.error(
-        "Failed to encode log op for \(self.logURL.path, privacy: .public): \(String(describing: error), privacy: .public)"
+        "Failed to encode log op for \(self.logURL.path, privacy: .private): \(String(describing: error), privacy: .private)"
       )
       ioFailureState.fail(error)
       deliverPendingFailure()
@@ -375,7 +375,7 @@ final class JSONLRecordFile<Snapshot: Codable & Sendable, LogOp: Codable & Senda
         try Self.appendLogLine(data: lineData, to: logURL, logIO: logIO)
       } catch {
         logger.error(
-          "Failed to append log line to \(logURL.path, privacy: .public): \(String(describing: error), privacy: .public)"
+          "Failed to append log line to \(logURL.path, privacy: .private): \(String(describing: error), privacy: .private)"
         )
         ioFailureState.fail(error)
         Task { @MainActor [weak self] in

@@ -58,6 +58,8 @@ class ThroughputFromLogTests(unittest.TestCase):
                 result = self.run_parser(text=text)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(error, result.stderr)
+                if error in ("missing asset identifier", "private asset identifier"):
+                    self.assertIn("--app", result.stderr)
                 self.assertNotIn("median", result.stdout)
 
     def test_offsets_are_normalized_across_completion_lines(self):

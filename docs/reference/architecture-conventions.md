@@ -441,7 +441,9 @@ old-operation state writes after that publication. Scope release still waits for
 Cancelling the import reaches the detached backup scan, which stops before its next directory
 entry, file entry or `videos/` check.
 Retry preserves timeline-only compatibility when the collection store is unconfigured, but waits
-for recovery if either history store has failed. Scanner matching error propagation is unchanged.
+for recovery if either history store has failed. A failed Photos read for a Timeline month or either neighbor aborts matching before adoption
+or reconciliation in either store. Empty months are valid. A failed Same Folder check keeps
+the verification hold until a successful retry or an explicit folder decision.
 An import started while either history is `.loading` (right after a destination change) claims
 `isImporting` at once, so exports stay held, then waits for both stores to settle and rechecks
 its UUID, generation and both stores' destination; a destination change abandons it. A timeline
@@ -462,8 +464,8 @@ use a side-file derived from that attempt's stage. Physical producers may outliv
 Task cancellation: cleanup removes only their own stages, producer errors recheck
 generation before reaching outcome recording, and HEIC materialization rechecks before
 starting conversion. Callers also recheck after exporter awaits and before failure/fallback
-mutations. The legacy fixed `.tmp` sweep remains for older builds; unique crash leftovers
-are not automatically scavenged. Staging paths never determine final filenames.
+mutations. Cleanup uses a nonrecursive unlink, including for the legacy fixed `.tmp` name.
+A directory at that name must survive. Unique crash leftovers are not automatically scavenged. Staging paths never determine final filenames.
 
 The final move never replaces an existing file. `FileIOService.moveItemAtomically` refuses an
 existing destination with `Export` code 2 ("Destination already exists"), which classifies as a
@@ -906,6 +908,15 @@ Scanner enumeration/type errors within recognized backup paths throw before bulk
 or reconciliation; genuinely absent optional videos folders are accepted. A later failure
 can follow successful matched imports or reconciliation of the other store: there is no
 rollback across stores or import stages.
+
+### Diagnostic log privacy
+
+Mark filenames, paths, identifiers, error text and state payloads `.private` in
+unified logs. Keep action names in the literal message. Counts, durations and
+numeric error codes can use normal numeric interpolation. SwiftLint flags explicit
+`privacy: .public` in app code. The opt-in `ExportMeasurements` stream needs one
+reviewed exception for the local collector. Keep that schema limited to fixed event
+labels, ephemeral session and run IDs, asset ordinals, flags, counts and timings.
 
 ## Host protocol pattern
 
