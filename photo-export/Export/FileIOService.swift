@@ -358,7 +358,11 @@ struct FileIOService: FileSystemService, AtomicFileReplacing {
   }
 
   func removeItem(at url: URL) throws {
-    try FileManager.default.removeItem(at: url)
+    let code = url.withUnsafeFileSystemRepresentation { path -> Int32 in
+      guard let path else { return EINVAL }
+      return Darwin.unlink(path) == 0 ? 0 : errno
+    }
+    guard code == 0 else { throw Self.posixError(code, url) }
   }
 
   func copyItem(from src: URL, to dst: URL) throws {

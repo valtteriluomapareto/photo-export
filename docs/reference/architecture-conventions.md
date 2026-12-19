@@ -464,8 +464,8 @@ use a side-file derived from that attempt's stage. Physical producers may outliv
 Task cancellation: cleanup removes only their own stages, producer errors recheck
 generation before reaching outcome recording, and HEIC materialization rechecks before
 starting conversion. Callers also recheck after exporter awaits and before failure/fallback
-mutations. The legacy fixed `.tmp` sweep remains for older builds; unique crash leftovers
-are not automatically scavenged. Staging paths never determine final filenames.
+mutations. Cleanup uses a nonrecursive unlink, including for the legacy fixed `.tmp` name.
+A directory at that name must survive. Unique crash leftovers are not automatically scavenged. Staging paths never determine final filenames.
 
 The final move never replaces an existing file. `FileIOService.moveItemAtomically` refuses an
 existing destination with `Export` code 2 ("Destination already exists"), which classifies as a

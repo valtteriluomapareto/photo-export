@@ -57,6 +57,7 @@ protocol FileSystemService: Sendable {
   func openForReading(
     at url: URL, bypassingCache: Bool, destinationIO: any DestinationIOExecuting
   ) throws -> any FileReadHandle
+  /// Unlink a file or the link itself. Never remove a directory or traverse its contents.
   func removeItem(at url: URL) throws
   /// Copies a file from `src` to `dst`. On APFS volumes (typical for the user's chosen
   /// destination), `FileManager.copyItem(at:to:)` performs copy-on-write at the

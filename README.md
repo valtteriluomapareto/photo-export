@@ -71,7 +71,7 @@ Photo Export saves media files. It doesn’t recreate a Photos library or its ed
 
 ## Privacy and file safety
 
-Photo Export reads your library through Apple’s PhotoKit. It doesn’t change your Photos library, upload your photos, or ask for your Apple Account password. Existing backup files are never overwritten. [Privacy](https://valtteriluomapareto.github.io/photo-export/privacy/) · [How file matching works](https://valtteriluomapareto.github.io/photo-export/features/#files-already-at-the-destination)
+Photo Export reads your library through Apple’s PhotoKit. It doesn’t change your Photos library, upload your photos, or ask for your Apple Account password. Existing backup files are never overwritten. Temporary file cleanup leaves folders and their contents intact. [Privacy](https://valtteriluomapareto.github.io/photo-export/privacy/) · [How file matching works](https://valtteriluomapareto.github.io/photo-export/features/#files-already-at-the-destination)
 
 ## Help and development
 

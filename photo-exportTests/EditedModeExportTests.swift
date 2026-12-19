@@ -273,6 +273,37 @@ struct EditedModeExportTests {
 
   // MARK: - Stale .tmp cleanup
 
+  @Test func legacyTempDirectorySurvivesExport() async throws {
+    let (manager, photoLib, dest, _, _, store) = await makeTestHarness()
+    defer { dest.cleanup() }
+    manager.versionSelection = .edited
+
+    let asset = TestAssetFactory.makeAsset(
+      id: "legacy-directory",
+      creationDate: Calendar.current.date(from: DateComponents(year: 2025, month: 12, day: 15))!,
+      hasAdjustments: false)
+    let resource = TestAssetFactory.makeResource(type: .photo, originalFilename: "IMG_0001.JPG")
+    photoLib.assetsByYearMonth["2025-12"] = [asset]
+    photoLib.resourcesByAssetId[asset.id] = [resource]
+
+    let month = try dest.urlForMonth(year: 2025, month: 12, createIfNeeded: true)
+    let output = month.appendingPathComponent("IMG_0001.JPG")
+    let folder = month.appendingPathComponent("IMG_0001.JPG.tmp", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    let marker = folder.appendingPathComponent("keep.txt")
+    let contents = Data("unrelated file".utf8)
+    try contents.write(to: marker)
+
+    manager.startExportMonth(year: 2025, month: 12)
+    await manager.waitForQueueDrained()
+
+    #expect(store.exportInfo(assetId: asset.id)?.variants[.original]?.status == .done)
+    #expect(
+      try Data(contentsOf: output)
+        == FakeAssetResourceWriter.content(for: resource, assetId: asset.id))
+    #expect(try Data(contentsOf: marker) == contents)
+  }
+
   @Test func staleTempFileIsRemovedBeforeWrite() async throws {
     let (manager, photoLib, dest, _, _, _) = await makeTestHarness()
     defer { dest.cleanup() }

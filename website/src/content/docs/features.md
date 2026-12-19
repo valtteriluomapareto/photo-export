@@ -88,7 +88,7 @@ verified the new copies; importing the old backup does not separate those mixed 
 
 ### Files already at the destination
 
-Existing files are never overwritten. When a name is taken, the export is written as
+Existing files are never overwritten. Temporary file cleanup leaves directories intact, even if a folder has the same name as a temporary file from an older version. When a name is taken, the export is written as
 `IMG_0001 (1).JPG`, then `(2)`, and so on. A name that an exported item still records counts
 as taken even if you deleted its file, so another photo with the same filename does not take
 it. **File → Import Existing Backup…** clears records whose files are gone, and the next
