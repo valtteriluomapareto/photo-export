@@ -89,6 +89,58 @@ struct CollectionImportFlowTests {
     await h.cleanup()
   }
 
+  @Test(arguments: [false, true])
+  func failedTimelineReadPreservesBothHistoriesUntilRetry(adjacent: Bool) async throws {
+    let h = try await makeScenario("TimelineReadFailure")
+    let date = Fixture.date(1)
+    let month = Calendar.current.dateComponents([.year, .month], from: date)
+    let primary = PhotoFetchScope.timeline(year: month.year!, month: month.month!)
+    let batch = try #require(h.library.assetsByYearMonth["\(month.year!)-\(month.month!)"])
+    if adjacent {
+      // A file from the previous history lets Same Folder proceed to matching.
+      h.timeline.markVariantExported(
+        assetId: "both", variant: .original, year: month.year!, month: month.month!,
+        relPath: "\(month.year!)/" + String(format: "%02d/", month.month!),
+        filename: "IMG_0001.JPG", exportedAt: date)
+    }
+    let before = h.historyBytes()
+    h.library.progressiveStreamOverride = { scope in
+      guard case .timeline = scope, (scope != primary) == adjacent else { return nil }
+      return AsyncThrowingStream { continuation in
+        if adjacent {
+          continuation.finish(throwing: PhotoLibraryManager.PhotoLibraryError.authorizationDenied)
+        } else {
+          continuation.yield(batch)
+          continuation.finish(throwing: CocoaError(.fileReadUnknown))
+        }
+      }
+    }
+
+    if adjacent {
+      h.manager.startImportForConfirmedSameFolder()
+      await h.manager.waitForImportCompletion()
+    } else {
+      await h.importBackup()
+    }
+    #expect(h.manager.importError != nil)
+    if adjacent {
+      #expect(h.manager.importError?.contains(PhotosAccessGuidance.message) == true)
+    }
+    #expect(h.manager.importResult == nil)
+    #expect(!h.manager.isImporting)
+    #expect(h.manager.importCoordinator.requiresHistoryCheck == adjacent)
+    #expect(h.historyBytes() == before)
+
+    h.library.progressiveStreamOverride = nil
+    await h.importBackup()
+    #expect(h.manager.importError == nil)
+    #expect(!h.manager.importCoordinator.requiresHistoryCheck)
+    #expect(h.manager.importResult?.matchedCount == 1)
+    #expect(h.manager.importResult?.collectionMatchedCount == 2)
+    #expect(h.manager.importResult?.prunedRecords == 2)
+    await h.cleanup()
+  }
+
   @Test func albumFetchFailureFailsTheImportWithoutChanges() async throws {
     let h = try await makeScenario("CollectionImportAlbumFailure")
     h.library.fetchAssetsErrorByAlbumId["rome"] = CocoaError(.fileReadUnknown)

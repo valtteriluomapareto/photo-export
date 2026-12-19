@@ -441,7 +441,9 @@ old-operation state writes after that publication. Scope release still waits for
 Cancelling the import reaches the detached backup scan, which stops before its next directory
 entry, file entry or `videos/` check.
 Retry preserves timeline-only compatibility when the collection store is unconfigured, but waits
-for recovery if either history store has failed. Scanner matching error propagation is unchanged.
+for recovery if either history store has failed. A failed Photos read for a Timeline month or either neighbor aborts matching before adoption
+or reconciliation in either store. Empty months are valid. A failed Same Folder check keeps
+the verification hold until a successful retry or an explicit folder decision.
 An import started while either history is `.loading` (right after a destination change) claims
 `isImporting` at once, so exports stay held, then waits for both stores to settle and rechecks
 its UUID, generation and both stores' destination; a destination change abandons it. A timeline
