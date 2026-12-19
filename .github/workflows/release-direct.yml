@@ -4,10 +4,11 @@ on:
   push:
     tags:
       - 'v*'
-  # Weekly signed, notarized dry run of main to catch certificate, credential and
-  # Apple-side drift early; release candidates get their own dispatched dry run.
+  # Monthly signed, notarized dry run of main to catch certificate, credential and
+  # Apple-side drift; release candidates get their own dispatched dry run. Off
+  # Monday mornings, when hosted macOS runners are often unavailable.
   schedule:
-    - cron: '23 6 * * 1'
+    - cron: '23 3 1 * *'
   workflow_dispatch:
     inputs:
       dry_run:
