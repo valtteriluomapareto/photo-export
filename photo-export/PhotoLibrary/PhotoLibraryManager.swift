@@ -456,7 +456,7 @@ final class PhotoLibraryManager: NSObject, PhotoLibraryService, PHAssetCacheCont
     if bundleDict?["NSPhotoLibraryUsageDescription"] == nil {
       logger.warning("NSPhotoLibraryUsageDescription not found in Info.plist")
       logger.warning(
-        "Available keys: \(bundleDict?.keys.joined(separator: ", ") ?? "none", privacy: .public)")
+        "Available keys: \(bundleDict?.keys.joined(separator: ", ") ?? "none", privacy: .private)")
     } else {
       logger.debug("Found NSPhotoLibraryUsageDescription in Info.plist")
     }

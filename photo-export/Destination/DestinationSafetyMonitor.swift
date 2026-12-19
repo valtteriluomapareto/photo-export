@@ -98,7 +98,7 @@ final class DestinationSafetyMonitor: ObservableObject {
         return !contents.isEmpty
       } catch {
         log.warning(
-          "Safety scan failed at \(scopedURL.path, privacy: .public): \(error.localizedDescription, privacy: .public)"
+          "Safety scan failed at \(scopedURL.path, privacy: .private): \(error.localizedDescription, privacy: .private)"
         )
         return false
       }
@@ -138,10 +138,10 @@ final class DestinationSafetyMonitor: ObservableObject {
     guard let id = currentIdentity.stableId, verdict.stableId == id else { return }
     do {
       try confirmationStore.confirm(destinationId: id)
-      log.info("User confirmed destination \(id, privacy: .public)")
+      log.info("User confirmed destination \(id, privacy: .private)")
     } catch {
       log.error(
-        "Failed to persist safety confirmation for \(id, privacy: .public): \(error.localizedDescription, privacy: .public)"
+        "Failed to persist safety confirmation for \(id, privacy: .private): \(error.localizedDescription, privacy: .private)"
       )
     }
     verdict = Verdict(stableId: id, needsConfirmation: false)

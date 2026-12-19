@@ -75,7 +75,7 @@ final class LoginItemController {
       log.info("Registered for login items")
     } catch {
       log.error(
-        "Failed to register login item: \(error.localizedDescription, privacy: .public)"
+        "Failed to register login item: \(error.localizedDescription, privacy: .private)"
       )
     }
     refresh()
@@ -91,7 +91,7 @@ final class LoginItemController {
       log.info("Unregistered login item")
     } catch {
       log.error(
-        "Failed to unregister login item: \(error.localizedDescription, privacy: .public)"
+        "Failed to unregister login item: \(error.localizedDescription, privacy: .private)"
       )
     }
     refresh()

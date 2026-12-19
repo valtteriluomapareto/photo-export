@@ -252,7 +252,7 @@ final class AutoSyncManager: ObservableObject {
           dirty = fallback
           failedDirtyStateDestinationIds.insert(newId)
           log.error(
-            "Dirty metadata could not be loaded; retaining full reconciliation: \(error.localizedDescription, privacy: .public)"
+            "Dirty metadata could not be loaded; retaining full reconciliation: \(error.localizedDescription, privacy: .private)"
           )
         }
         dispatch(.destinationDirtyStateLoaded(destinationId: newId, dirtyState: dirty))
@@ -400,7 +400,7 @@ final class AutoSyncManager: ObservableObject {
   private func process(_ event: AutoSyncEvent) {
     guard let environment else {
       log.error(
-        "dispatch called before attach — dropping event \(String(describing: event), privacy: .public)"
+        "dispatch called before attach — dropping event \(String(describing: event), privacy: .private)"
       )
       return
     }
@@ -475,7 +475,7 @@ final class AutoSyncManager: ObservableObject {
         } catch {
           failedDirtyStateDestinationIds.insert(destinationId)
           log.error(
-            "Failed to persist dirty state for \(destinationId, privacy: .public): \(error.localizedDescription, privacy: .public)"
+            "Failed to persist dirty state for \(destinationId, privacy: .private): \(error.localizedDescription, privacy: .private)"
           )
         }
 
@@ -492,7 +492,7 @@ final class AutoSyncManager: ObservableObject {
           try environment.runSummaryStore.save(summary, destinationId: destinationId)
         } catch {
           log.error(
-            "Failed to persist run summary for \(destinationId, privacy: .public): \(error.localizedDescription, privacy: .public)"
+            "Failed to persist run summary for \(destinationId, privacy: .private): \(error.localizedDescription, privacy: .private)"
           )
         }
 
@@ -576,7 +576,7 @@ final class AutoSyncManager: ObservableObject {
       return (recovering ? saved.mergingRecovery(cached ?? .empty) : saved, true)
     } catch {
       retryStateRecoveryDestinationIds.insert(destinationId)
-      log.error("Retry metadata recovery pending: \(error.localizedDescription, privacy: .public)")
+      log.error("Retry metadata recovery pending: \(error.localizedDescription, privacy: .private)")
       // Invalid readable bytes can be preserved by save preflight. An unreadable
       // baseline must be loaded successfully before any replacement is allowed.
       return (cached ?? .empty, error is AutoSyncMetadataCorruption)
@@ -591,7 +591,7 @@ final class AutoSyncManager: ObservableObject {
       return true
     } catch {
       retryStateRecoveryDestinationIds.insert(destinationId)
-      log.error("Retry metadata save failed: \(error.localizedDescription, privacy: .public)")
+      log.error("Retry metadata save failed: \(error.localizedDescription, privacy: .private)")
       return false
     }
   }

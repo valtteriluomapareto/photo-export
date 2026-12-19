@@ -647,7 +647,7 @@ final class ExportDestinationManager: ObservableObject, EjectDestination {
     -> Bool
   {
     logger.info(
-      "User selected export folder: \(url.path, privacy: .public) (decision: \(String(describing: decision), privacy: .public))"
+      "User selected export folder: \(url.path, privacy: .private) (decision: \(String(describing: decision), privacy: .private))"
     )
     // Save the new bookmark FIRST. Only once it succeeds do we mutate persisted identity —
     // otherwise a failed save on a `.newDestination` pick would have already dropped the *old*
@@ -801,7 +801,7 @@ final class ExportDestinationManager: ObservableObject, EjectDestination {
       return true
     } catch {
       logger.error(
-        "Failed to create bookmark: \(String(describing: error), privacy: .public)")
+        "Failed to create bookmark: \(String(describing: error), privacy: .private)")
       return false
     }
   }
@@ -840,7 +840,7 @@ final class ExportDestinationManager: ObservableObject, EjectDestination {
 
     } catch {
       logger.error(
-        "Failed to restore bookmark: \(String(describing: error), privacy: .public)")
+        "Failed to restore bookmark: \(String(describing: error), privacy: .private)")
       invalidateValidation()
       isValidating = false
       selectedFolderURL = nil

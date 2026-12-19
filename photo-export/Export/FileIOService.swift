@@ -68,7 +68,7 @@ struct FileIOService: FileSystemService, AtomicFileReplacing {
     guard status == 0 else {
       let code = errno
       logger.debug(
-        "getattrlist failed for \(directory.path, privacy: .public): errno \(code, privacy: .public)"
+        "getattrlist failed for \(directory.path, privacy: .private): errno \(code)"
       )
       return false
     }
@@ -97,7 +97,7 @@ struct FileIOService: FileSystemService, AtomicFileReplacing {
     let isFirst = unsupportedVolumesLogged.withLock { $0.insert(device).inserted }
     guard isFirst else { return }
     logger.notice(
-      "Exclusive rename rejected in \(folder.path, privacy: .public) (errno \(code, privacy: .public)); checking, then moving on this volume"
+      "Exclusive rename rejected in \(folder.path, privacy: .private) (errno \(code)); checking, then moving on this volume"
     )
   }
 
@@ -127,7 +127,7 @@ struct FileIOService: FileSystemService, AtomicFileReplacing {
       try mutableURL.setResourceValues(values)
     } catch {
       Self.logger.error(
-        "Failed setting URLResourceValues timestamps: \(error.localizedDescription, privacy: .public)"
+        "Failed setting URLResourceValues timestamps: \(error.localizedDescription, privacy: .private)"
       )
     }
     do {
@@ -138,7 +138,7 @@ struct FileIOService: FileSystemService, AtomicFileReplacing {
         ], ofItemAtPath: url.path)
     } catch {
       Self.logger.error(
-        "Failed setting FileManager attributes timestamps: \(error.localizedDescription, privacy: .public)"
+        "Failed setting FileManager attributes timestamps: \(error.localizedDescription, privacy: .private)"
       )
     }
   }
@@ -187,14 +187,14 @@ struct FileIOService: FileSystemService, AtomicFileReplacing {
         Self.noteUnsupportedExclusiveRename(in: folder, code: code)
       default:
         Self.logger.error(
-          "Exclusive rename failed in \(folder.path, privacy: .public): errno \(code, privacy: .public)"
+          "Exclusive rename failed in \(folder.path, privacy: .private): errno \(code)"
         )
         throw NSError(
           domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [NSFilePathErrorKey: dst.path])
       }
     } else {
       Self.logger.debug(
-        "No exclusive rename on the volume of \(folder.path, privacy: .public); checking, then moving"
+        "No exclusive rename on the volume of \(folder.path, privacy: .private); checking, then moving"
       )
     }
     if fm.fileExists(atPath: dst.path) {

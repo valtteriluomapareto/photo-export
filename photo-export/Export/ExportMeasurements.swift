@@ -82,6 +82,8 @@ final class ExportMeasurements {
     session: String,
     now: @escaping @MainActor () -> UInt64 = { DispatchTime.now().uptimeNanoseconds },
     emit: @escaping @MainActor (String) -> Void = { message in
+      // Opt-in profiler reads numeric events and ephemeral IDs, never library identifiers.
+      // swiftlint:disable:next private_log_data
       logger.info("\(message, privacy: .public)")
     }
   ) {

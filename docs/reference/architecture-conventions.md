@@ -909,6 +909,15 @@ or reconciliation; genuinely absent optional videos folders are accepted. A late
 can follow successful matched imports or reconciliation of the other store: there is no
 rollback across stores or import stages.
 
+### Diagnostic log privacy
+
+Mark filenames, paths, identifiers, error text and state payloads `.private` in
+unified logs. Keep action names in the literal message. Counts, durations and
+numeric error codes can use normal numeric interpolation. SwiftLint flags explicit
+`privacy: .public` in app code. The opt-in `ExportMeasurements` stream needs one
+reviewed exception for the local collector. Keep that schema limited to fixed event
+labels, ephemeral session and run IDs, asset ordinals, flags, counts and timings.
+
 ## Host protocol pattern
 
 Collaborators that need cancellation inject `ExportQueueCoordinator` directly.

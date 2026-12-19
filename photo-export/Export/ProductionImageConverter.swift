@@ -78,12 +78,12 @@ struct ProductionImageConverter: ImageConverter {
       resolvedColorSpace = sourceColorSpace
     } else if let p3 = CGColorSpace(name: CGColorSpace.displayP3) {
       logger.debug(
-        "Source colorspace nil for \(sourceURL.lastPathComponent, privacy: .public); using Display P3 fallback"
+        "Source colorspace nil for \(sourceURL.lastPathComponent, privacy: .private); using Display P3 fallback"
       )
       resolvedColorSpace = p3
     } else {
       logger.debug(
-        "Source colorspace nil and Display P3 unavailable for \(sourceURL.lastPathComponent, privacy: .public); using device RGB"
+        "Source colorspace nil and Display P3 unavailable for \(sourceURL.lastPathComponent, privacy: .private); using device RGB"
       )
       resolvedColorSpace = CGColorSpaceCreateDeviceRGB()
     }
@@ -99,7 +99,7 @@ struct ProductionImageConverter: ImageConverter {
         of: image, to: destURL, colorSpace: resolvedColorSpace, options: options)
     } catch {
       logger.error(
-        "HEIC→JPEG conversion failed for \(sourceURL.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)"
+        "HEIC→JPEG conversion failed for \(sourceURL.lastPathComponent, privacy: .private): \(error.localizedDescription, privacy: .private)"
       )
       throw error
     }

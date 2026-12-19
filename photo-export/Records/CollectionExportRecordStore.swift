@@ -290,7 +290,7 @@ final class CollectionExportRecordStore {
             version: Constants.snapshotVersion, placements: storedPlacements,
             records: storedRecordBodies))
       } catch {
-        logger.error("History checkpoint failed: \(error.localizedDescription, privacy: .public)")
+        logger.error("History checkpoint failed: \(error.localizedDescription, privacy: .private)")
       }
     }
   }
@@ -536,7 +536,7 @@ final class CollectionExportRecordStore {
       setState(.persistenceFailed)
     case .corrupt:
       logger.error(
-        "Collection records snapshot at \(ticket.file.snapshotURL.path, privacy: .public) failed to decode; store transitioning to .failed."
+        "Collection records snapshot at \(ticket.file.snapshotURL.path, privacy: .private) failed to decode; store transitioning to .failed."
       )
       setState(.failed)
     case .loaded(let prepared):
@@ -803,7 +803,7 @@ final class CollectionExportRecordStore {
           self.changeNotifier.notifyNow()
         }
       } catch {
-        logger.error("History reset failed: \(String(describing: error), privacy: .public)")
+        logger.error("History reset failed: \(String(describing: error), privacy: .private)")
       }
     }
     await operation?.value
@@ -1013,7 +1013,7 @@ final class CollectionExportRecordStore {
       if let saved = placements[batch.placement.id] {
         guard saved.relativePath == batch.placement.relativePath else {
           logger.warning(
-            "Skipped importing \(variantCount) variants for \(saved.id, privacy: .public): its saved folder differs from the folder they were found in"
+            "Skipped importing \(variantCount) variants for \(saved.id, privacy: .private): its saved folder differs from the folder they were found in"
           )
           rejected += variantCount
           continue
@@ -1632,7 +1632,7 @@ final class CollectionExportRecordStore {
   private func accept(_ placement: ExportPlacement) -> Bool {
     if placement.kind == .timeline {
       logger.error(
-        "CollectionExportRecordStore received a .timeline placement \(placement.id, privacy: .public); routing bug — drop and ignore. Timeline placements belong in ExportRecordStore."
+        "CollectionExportRecordStore received a .timeline placement \(placement.id, privacy: .private); routing bug — drop and ignore. Timeline placements belong in ExportRecordStore."
       )
       return false
     }
@@ -1715,7 +1715,7 @@ final class CollectionExportRecordStore {
       // placement must never enter the collection store, even via log replay.
       if placement.kind == .timeline {
         logger.error(
-          "Skipping .timeline placement \(placementId, privacy: .public) on apply; collection store does not hold timeline placements."
+          "Skipping .timeline placement \(placementId, privacy: .private) on apply; collection store does not hold timeline placements."
         )
         return
       }
@@ -1729,7 +1729,7 @@ final class CollectionExportRecordStore {
       // observable but doesn't corrupt the store.
       guard placements[placementId] != nil else {
         logger.error(
-          "Skipping upsertRecord for unknown placementId \(placementId, privacy: .public) (assetId=\(assetId, privacy: .public)); placement metadata missing."
+          "Skipping upsertRecord for unknown placementId \(placementId, privacy: .private) (assetId=\(assetId, privacy: .private)); placement metadata missing."
         )
         return
       }
@@ -1819,7 +1819,7 @@ final class CollectionExportRecordStore {
     if !fileManager.fileExists(atPath: url.path) {
       do { try fileManager.createDirectory(at: url, withIntermediateDirectories: true) } catch {
         logger.error(
-          "Failed to create collection store directory: \(String(describing: error), privacy: .public)"
+          "Failed to create collection store directory: \(String(describing: error), privacy: .private)"
         )
       }
     }

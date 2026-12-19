@@ -102,11 +102,11 @@ struct FinalNamePlanner: Sendable {
       let storedName = try fileSystem.storedName(at: candidate)
       if FilenameKey.sameName(storedName, candidate.lastPathComponent) { return storedName }
       Self.logger.notice(
-        "\(candidate.lastPathComponent, privacy: .public) is stored as \(storedName, privacy: .public); not adopted"
+        "\(candidate.lastPathComponent, privacy: .private) is stored as \(storedName, privacy: .private); not adopted"
       )
     } catch {
       Self.logger.notice(
-        "No stored name for \(candidate.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)"
+        "No stored name for \(candidate.lastPathComponent, privacy: .private): \(error.localizedDescription, privacy: .private)"
       )
     }
     return nil
@@ -188,7 +188,7 @@ struct FinalNamePlanner: Sendable {
 
   private static func logNotCompared(_ candidate: URL, _ error: Error) {
     logger.notice(
-      "Could not compare with \(candidate.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)"
+      "Could not compare with \(candidate.lastPathComponent, privacy: .private): \(error.localizedDescription, privacy: .private)"
     )
   }
 

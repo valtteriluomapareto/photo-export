@@ -238,7 +238,7 @@ final class VariantExporter {
         sentinelMessage: errMsg, reason: reason, category: .resourceMissing, at: Date(),
         retry: job.retry)
       logger.error(
-        "No \(variant.rawValue, privacy: .public) byte source for id: \(descriptor.id, privacy: .public)"
+        "No \(variant.rawValue, privacy: .private) byte source for id: \(descriptor.id, privacy: .private)"
       )
       return nil
     }
@@ -371,7 +371,7 @@ final class VariantExporter {
           try checkOwnership(context, placement: job.placement)
           didCopyFromReuseSource = true
           logger.debug(
-            "Reused \(sourceURL.lastPathComponent, privacy: .public) from \(sourceRelPath, privacy: .public) for id: \(descriptor.id, privacy: .public) variant: \(variant.rawValue, privacy: .public)"
+            "Reused \(sourceURL.lastPathComponent, privacy: .private) from \(sourceRelPath, privacy: .private) for id: \(descriptor.id, privacy: .private) variant: \(variant.rawValue, privacy: .private)"
           )
         } catch {
           try checkOwnership(context, placement: job.placement)
@@ -390,7 +390,7 @@ final class VariantExporter {
             // PhotoKit re-export. We do NOT mutate the stale record — that placement's
             // corruption surfaces on its next export run.
             logger.warning(
-              "Reuse-source missing for id: \(descriptor.id, privacy: .public) (\(error.localizedDescription, privacy: .public)); falling back to PhotoKit"
+              "Reuse-source missing for id: \(descriptor.id, privacy: .private) (\(error.localizedDescription, privacy: .private)); falling back to PhotoKit"
             )
           } else {
             // Destination-side error: out of space, permission denied, etc. Don't retry
@@ -429,7 +429,7 @@ final class VariantExporter {
                 throw error
               }
               logger.error(
-                "Render failed for id: \(descriptor.id, privacy: .public) variant: \(variant.rawValue, privacy: .public) error: \(String(describing: error), privacy: .public)"
+                "Render failed for id: \(descriptor.id, privacy: .private) variant: \(variant.rawValue, privacy: .private) error: \(String(describing: error), privacy: .private)"
               )
               throw EditedResourceUnavailableError()
             }
@@ -467,7 +467,7 @@ final class VariantExporter {
                 throw error
               }
               logger.error(
-                "HEIC→JPEG conversion failed for id: \(descriptor.id, privacy: .public) variant: \(variant.rawValue, privacy: .public) error: \(String(describing: error), privacy: .public)"
+                "HEIC→JPEG conversion failed for id: \(descriptor.id, privacy: .private) variant: \(variant.rawValue, privacy: .private) error: \(String(describing: error), privacy: .private)"
               )
               throw EditedResourceUnavailableError()
             }
@@ -507,7 +507,7 @@ final class VariantExporter {
       inFlight = nil
       measurement?.committed()
       logger.info(
-        "Exported \(committedName, privacy: .public) variant: \(variant.rawValue, privacy: .public) -> \(destDir.path, privacy: .public) asset: \(descriptor.id, privacy: .public)"
+        "Exported \(committedName, privacy: .private) variant: \(variant.rawValue, privacy: .private) -> \(destDir.path, privacy: .private) asset: \(descriptor.id, privacy: .private)"
       )
       return pinned == nil ? slot.chosenStem(forFilename: committedName) : groupStem
     }
@@ -718,7 +718,7 @@ final class VariantExporter {
         if case .adopt = commit {
           effects?.adopted = true
           logger.info(
-            "Adopted existing identical \(filename, privacy: .public) for id: \(descriptor.id, privacy: .public) variant: \(variant.rawValue, privacy: .public)"
+            "Adopted existing identical \(filename, privacy: .private) for id: \(descriptor.id, privacy: .private) variant: \(variant.rawValue, privacy: .private)"
           )
         } else {
           effects?.wrote = true
@@ -728,7 +728,7 @@ final class VariantExporter {
         guard case .suffix = slot.policy else { throw error }
         collision = error
         logger.notice(
-          "\(commit.recordedName, privacy: .public) was taken before its commit (attempt \(attempt, privacy: .public)) for id: \(descriptor.id, privacy: .public)"
+          "\(commit.recordedName, privacy: .private) was taken before its commit (attempt \(attempt)) for id: \(descriptor.id, privacy: .private)"
         )
       }
     }

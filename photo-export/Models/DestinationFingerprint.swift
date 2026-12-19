@@ -240,7 +240,7 @@ extension DestinationFingerprint {
       values = try resolved.resourceValues(forKeys: keys)
     } catch {
       log.error(
-        "Failed to read URLResourceValues for \(resolved.path, privacy: .public): \(error.localizedDescription, privacy: .public)"
+        "Failed to read URLResourceValues for \(resolved.path, privacy: .private): \(error.localizedDescription, privacy: .private)"
       )
       return nil
     }

@@ -87,7 +87,7 @@ extension AutoSyncFailureCategory {
     else { return outer }
     let classified = category(domain: cause.domain, code: cause.code)
     logger.debug(
-      "Classified \(nsError.domain, privacy: .public):\(nsError.code, privacy: .public) by its POSIX cause errno \(cause.code, privacy: .public) as \(classified.rawValue, privacy: .public)"
+      "Classified \(nsError.domain, privacy: .private):\(nsError.code) by its POSIX cause errno \(cause.code) as \(classified.rawValue, privacy: .private)"
     )
     return classified
   }

@@ -876,12 +876,12 @@ final class ExportManager {
     guard !recovery.isHolding else { return false }
     guard activeRunContext?.source != .autoSync || !hasActiveExportWork else { return false }
     guard !isImporting else {
-      logger.warning("\(logTag, privacy: .public) ignored: import in progress")
+      logger.warning("\(logTag, privacy: .private) ignored: import in progress")
       return false
     }
     guard !previousBackupMissing, !importCoordinator.requiresHistoryCheck else {
       logger.warning(
-        "\(logTag, privacy: .public) ignored: waiting for a decision about the export folder")
+        "\(logTag, privacy: .private) ignored: waiting for a decision about the export folder")
       return false
     }
     let ready = scope == .timeline ? canExportTimeline : canExportCollection
@@ -891,7 +891,7 @@ final class ExportManager {
         ? String(describing: exportRecordStore.state)
         : String(describing: collectionExportRecordStore.state)
       logger.error(
-        "\(logTag, privacy: .public) ignored: \(String(describing: scope), privacy: .public) store state=\(state, privacy: .public) (need .ready)"
+        "\(logTag, privacy: .private) ignored: \(String(describing: scope), privacy: .private) store state=\(state, privacy: .private) (need .ready)"
       )
       return false
     }
@@ -1281,7 +1281,7 @@ final class ExportManager {
       } catch {
         guard self.ownsRequest(request) else { return .finished }
         self.logger.error(
-          "\(logTag, privacy: .public) failed: \(String(describing: error), privacy: .public)"
+          "\(logTag, privacy: .private) failed: \(String(describing: error), privacy: .private)"
         )
         self.noteManualPreparationFailure(
           "Some requested photos could not be scanned. Try exporting again.")
@@ -1545,7 +1545,7 @@ final class ExportManager {
       previouslyShared: shared)
     try throwIfCancelledOrStale(gen)
     logger.info(
-      "Enqueued \(newJobs.count) assets for export to \(placement.relativePath, privacy: .public)"
+      "Enqueued \(newJobs.count) assets for export to \(placement.relativePath, privacy: .private)"
     )
     return newJobs.isEmpty ? .alreadyComplete : .enqueued(newJobs.count)
   }
@@ -2066,7 +2066,7 @@ final class ExportManager {
       // The AutoSync reducer never starts a run while one is active. If that breaks, leave
       // the active run alone; AutoSync records this as a failed run but keeps pending work.
       logger.fault(
-        "runExport \(context.runId, privacy: .public) rejected: run \(active.runId, privacy: .public) is active; AutoSync may report a failed run but keeps pending work"
+        "runExport \(context.runId, privacy: .private) rejected: run \(active.runId, privacy: .private) is active; AutoSync may report a failed run but keeps pending work"
       )
       return ExportRunSummary(
         context: context, endedAt: Date(),
@@ -2237,7 +2237,7 @@ final class ExportManager {
   private func handleScanFailure(_ message: String, scope: String, error: Error) {
     noteManualPreparationFailure(message)
     logger.error(
-      "Failed to enqueue \(scope, privacy: .public) export: \(String(describing: error), privacy: .public)"
+      "Failed to enqueue \(scope, privacy: .private) export: \(String(describing: error), privacy: .private)"
     )
   }
 
@@ -2346,7 +2346,7 @@ final class ExportManager {
           assetId: job.assetLocalIdentifier, placement: job.placement, variant: .original,
           sentinelMessage: "Asset not found", reason: nil, category: .assetMissing, at: Date())
         logger.error(
-          "Asset not found for id: \(job.assetLocalIdentifier, privacy: .public)")
+          "Asset not found for id: \(job.assetLocalIdentifier, privacy: .private)")
         return nil
       }
       let descriptor = metadata.descriptor
@@ -2381,7 +2381,7 @@ final class ExportManager {
       }
       if missing.isEmpty {
         logger.debug(
-          "All required variants already .done for id: \(descriptor.id, privacy: .public)")
+          "All required variants already .done for id: \(descriptor.id, privacy: .private)")
         return nil
       }
 
@@ -2401,13 +2401,13 @@ final class ExportManager {
       }
       intendedVariant = firstEligibleVariant
       logger.debug(
-        "Export begin id: \(descriptor.id, privacy: .public) type: \(descriptor.mediaType.rawValue) hasAdjustments: \(descriptor.hasAdjustments) dims: \(descriptor.pixelWidth)x\(descriptor.pixelHeight)"
+        "Export begin id: \(descriptor.id, privacy: .private) type: \(descriptor.mediaType.rawValue) hasAdjustments: \(descriptor.hasAdjustments) dims: \(descriptor.pixelWidth)x\(descriptor.pixelHeight)"
       )
 
       guard let scopedURL = exportDestination.beginScopedAccess() else {
         throw ExportDestinationManager.ExportDestinationError.scopeAccessDenied
       }
-      logger.debug("Begin scoped access for: \(scopedURL.path, privacy: .public)")
+      logger.debug("Begin scoped access for: \(scopedURL.path, privacy: .private)")
       defer { exportDestination.endScopedAccess(for: scopedURL) }
 
       // Every job's placement carries its
@@ -2441,7 +2441,7 @@ final class ExportManager {
       let resources = metadata.resources
       let resourceSummary = resources.map { "\($0.type.rawValue):\($0.originalFilename)" }.joined(
         separator: ", ")
-      logger.debug("Asset resources: \(resourceSummary, privacy: .public)")
+      logger.debug("Asset resources: \(resourceSummary, privacy: .private)")
 
       // Synthesize an `ExportRecord` shape for the existing-stem inheritance logic below
       // (which today only accepts `ExportRecord?`). Collection placements don't have
@@ -2615,7 +2615,7 @@ final class ExportManager {
           try variantExporter.checkOwnership(destinationContext, placement: job.placement)
           try job.retry?.check()
           logger.error(
-            "Variant \(variant.rawValue, privacy: .public) failed for id: \(descriptor.id, privacy: .public) error: \(String(describing: error), privacy: .public)"
+            "Variant \(variant.rawValue, privacy: .private) failed for id: \(descriptor.id, privacy: .private) error: \(String(describing: error), privacy: .private)"
           )
           effects.failures.insert(variant)
           let failure = await recordVariantFailed(
@@ -2656,7 +2656,7 @@ final class ExportManager {
     } catch let error where error is CancellationError || error is RecoveryScope.ChangedFolder {
       effects.cancelled = true
       logger.info(
-        "Export cancelled for id: \(job.assetLocalIdentifier, privacy: .public)")
+        "Export cancelled for id: \(job.assetLocalIdentifier, privacy: .private)")
       if let inFlight, self.isCurrent(gen),
         recordStoreRouter.destinationId(for: job.placement) == job.request.destinationID
       {
@@ -2666,7 +2666,7 @@ final class ExportManager {
     } catch {
       guard self.isCurrent(gen) else { return nil }
       logger.error(
-        "Export failed for id: \(job.assetLocalIdentifier, privacy: .public) error: \(String(describing: error), privacy: .public)"
+        "Export failed for id: \(job.assetLocalIdentifier, privacy: .private) error: \(String(describing: error), privacy: .private)"
       )
       // Prefer the actual in-flight variant. Directory/access failures can precede
       // byte production; attribute those to the intended required variant rather
@@ -2734,7 +2734,7 @@ final class ExportManager {
         from: resources, mediaType: descriptor.mediaType)
     else {
       logger.info(
-        "Edited fallback skipped: no original-side resource for id: \(descriptor.id, privacy: .public)"
+        "Edited fallback skipped: no original-side resource for id: \(descriptor.id, privacy: .private)"
       )
       return nil
     }
@@ -2770,7 +2770,7 @@ final class ExportManager {
         reason: .editedUnavailableOriginalBackedUp,
         category: .resourceMissing, at: Date())
       logger.info(
-        "Edited fallback wrote original for id: \(descriptor.id, privacy: .public) stem: \(stem, privacy: .public)"
+        "Edited fallback wrote original for id: \(descriptor.id, privacy: .private) stem: \(stem, privacy: .private)"
       )
     } catch {
       guard !(error is RecoveryScope.ChangedFolder), isCurrent(gen), !Task.isCancelled,
@@ -2780,7 +2780,7 @@ final class ExportManager {
         return nil
       }
       logger.error(
-        "Edited fallback failed for id: \(descriptor.id, privacy: .public) error: \(String(describing: error), privacy: .public)"
+        "Edited fallback failed for id: \(descriptor.id, privacy: .private) error: \(String(describing: error), privacy: .private)"
       )
       // `exportSingleVariant` records `.inProgress` for `.original` before the
       // atomic move; if the move (or any later step) throws, that
@@ -2908,7 +2908,7 @@ final class ExportManager {
       defer { progressState.endSourceUpdates() }
       guard isCurrent(gen) else { return }
       logger.error(
-        "Stopping export because progress could not be saved: \(error.localizedDescription, privacy: .public)"
+        "Stopping export because progress could not be saved: \(error.localizedDescription, privacy: .private)"
       )
       guard ownsRequest(request) else { return }
       request.captureFailures(effects, asset: job.assetLocalIdentifier, placement: job.placement)

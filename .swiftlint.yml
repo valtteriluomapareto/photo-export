@@ -30,6 +30,14 @@ disabled_rules:
   - trailing_comma
   - closure_parameter_position
 
+custom_rules:
+  private_log_data:
+    included: '.*photo-export/.*\.swift$'
+    name: "Public log data"
+    regex: 'privacy\s*:\s*\.public\b'
+    message: "Keep user data private. Review public logging exceptions for content-free metrics."
+    severity: error
+
 # Common thresholds
 line_length:
   # CI runs SwiftLint with `--strict`, which upgrades warnings into hard

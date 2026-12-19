@@ -81,10 +81,11 @@ scripts/perf/collect-export-measurements.sh --replay /capture/events.ndjson \
   --session <UUID-from-results.json> --label local --cache-state cold --output /new/replay
 ```
 
-Replay legacy completion logs through the same tool, one file per export run. Their
-staging, HEIC setting and main-thread counts are unavailable; the raw identifiers and
-paths in those logs are not copied into the output. Capture compact logs in UTC and
-isolate each run's `VariantExporter` completion lines using its start/end times.
+Use `--app` for new runs. Current builds mark asset identifiers private in macOS logs.
+`--completion-log` can still replay older captures that already contain identifiers.
+Supply one UTC compact log per run with that run's `VariantExporter` completion lines.
+Staging, HEIC setting and main-thread counts are unavailable for legacy captures.
+The report omits the original identifiers and paths.
 
 ```bash
 scripts/perf/collect-export-measurements.sh --completion-log run-1.log run-2.log \
