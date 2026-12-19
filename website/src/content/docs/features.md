@@ -63,7 +63,7 @@ Photo Export can keep an external drive (or any folder) automatically in sync wi
 - Handles both images and videos, including edits made in Photos
 - When an export finishes with **Details** open, the result appears in the same panel. Press Escape to close it.
 - VoiceOver announces the current group, progress milestones, pauses and results. Focus the destination menu to hear the full backup path.
-- The bottom bar keeps the processed count in place as filenames change. In **Details**, hover over the active row for the current file, download or render activity and remaining count. A photo or video counts once per location, even when it produces several files. Processed items include failures.
+- The bottom bar keeps the processed count in place and shows the month or album before the filename. In **Details**, hover over the active row for the full filename, download or render activity and remaining count. A photo or video counts once per location, even when it produces several files. Processed items include failures.
 - **Details** shows up to six selections at a time under the destination name. It follows the active selection until you scroll. Reopen the panel to follow again. Rows in Details and Last Export are read-only. Hover over a row for the requested settings. Tab moves between controls and skips the rows. It separates newly exported items, files already present, previously recorded exports, failures and unfinished work. A partially saved item counts as one failure. Where two requests share work, the first owns it.
 - A stopped scan can leave more items undiscovered. The unfinished count covers only jobs already found. A successful result stays visible while you read its details.
 

@@ -230,6 +230,25 @@ import Testing
       #expect(size.height <= 52 * visible)
     }
 
+    @Test
+    func longFilenameKeepsQueueContextAndControlsAccessible() async throws {
+      let f = await Fixture()
+      defer { f.close() }
+      let progress = ExportProgressState(clock: TestClock())
+      let filename = String(repeating: "trip-", count: 40) + ".MOV"
+      progress.currentJobPlacement = .timeline(year: 2026, month: 1)
+      progress.currentAssetFilename = filename
+      progress.totalJobsEnqueued = 2
+      f.show(initialSize: CGSize(width: 900, height: 100), progress: progress)
+      try await f.renderBarrier()
+      let window = try #require(f.window)
+      #expect(contains("January 2026, Currently exporting \(filename)", in: f))
+      #expect(contains("Export queue · 0 of 2 items", in: f))
+      for control in ["Details", "Pause export", "Stop Queue…"] {
+        #expect(NativeViewAccess.button(control, in: window) != nil)
+      }
+    }
+
     @Test(arguments: [CGFloat(900), 1000, 1360])
     func queueHeightStaysStableAsFilesAndActivityChange(width: CGFloat) async {
       let f = await Fixture()

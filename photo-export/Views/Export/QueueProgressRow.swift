@@ -211,9 +211,19 @@ struct QueueProgressRow: View {
       }
       .foregroundStyle(.secondary)
     } else if !subtitle.isEmpty || !snapshot.activity.isEmpty {
-      ViewThatFits(in: .horizontal) {
-        Text(subtitle.isEmpty ? snapshot.activity : subtitle).fixedSize()
-        Text(group.isEmpty ? name : group).lineLimit(1).truncationMode(.middle)
+      let text = subtitle.isEmpty ? snapshot.activity : subtitle
+      Group {
+        if snapshot.phase == .paused {
+          ViewThatFits(in: .horizontal) {
+            Text(text).fixedSize()
+            Text(group.isEmpty ? name : group).lineLimit(1).truncationMode(.middle)
+          }
+        } else {
+          // Keep the group first without measuring two alternatives on every file change.
+          Text(text)
+            .lineLimit(1)
+            .truncationMode(group.isEmpty || name.isEmpty ? .middle : .tail)
+        }
       }
       .accessibilityLabel(
         [group, snapshot.activity].filter { !$0.isEmpty }.joined(separator: ", ")
