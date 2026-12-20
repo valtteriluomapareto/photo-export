@@ -5,9 +5,12 @@ import Testing
 @testable import Photo_Export
 
 struct ImportPresentationTests {
+  enum RecoveryCase: CaseIterable { case album, skipped, noMatch }
+
   @MainActor
-  @Test(.timeLimit(.minutes(2)), arguments: [false, true])
-  func recoveryReportsAlbumFilesOrExplainsSkippedHistory(skipAlbums: Bool) async throws {
+  @Test(.timeLimit(.minutes(2)), arguments: RecoveryCase.allCases)
+  func recoveryShowsTheActualResult(scenario: RecoveryCase) async throws {
+    let skipAlbums = scenario == .skipped
     let h = await CollectionImportHarness("AlbumRecovery")
     let folder = ExportDestinationManager(
       skipRestore: true, userDefaults: TestScratch.defaults("AlbumRecovery"))
@@ -20,7 +23,7 @@ struct ImportPresentationTests {
       let date = Fixture.date(1)
       let asset = h.addAsset("a", "PHOTO.JPG", date: date)
       h.library.collectionTree = [Fixture.album("trip", "Trip")]
-      h.library.assetsByAlbumLocalId["trip"] = [asset]
+      h.library.assetsByAlbumLocalId["trip"] = scenario == .noMatch ? [] : [asset]
       if skipAlbums {
         await h.collections.configureAndWait(for: nil)
         let year = Calendar.current.component(.year, from: date)
@@ -53,9 +56,15 @@ struct ImportPresentationTests {
       await gate.releaseAll()
       try #require(await observe(in: window) { NativeViewAccess.button("Done", in: window) != nil })
       #expect(completions == 1)
-      #expect(h.manager.importResult?.collectionMatchedCount == (skipAlbums ? 0 : 1))
+      #expect(h.manager.importResult?.collectionMatchedCount == (scenario == .album ? 1 : 0))
       let text = NativeViewAccess.texts(in: window).joined(separator: " ")
-      #expect(text.contains("1 file matched"))
+      #expect(!text.contains("no export records"))
+      if scenario == .noMatch {
+        #expect(text.contains("0 files matched"))
+        #expect(!text.contains("Progress restored"))
+      } else {
+        #expect(text.contains("1 file matched"))
+      }
       if skipAlbums {
         #expect(text.contains(ImportPresentation.collectionsSkippedGuidance))
       } else {

@@ -69,7 +69,19 @@ struct DestinationRecordRecoveryView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      header
+      if case .succeeded(let report) = phase {
+        if mode == .orphanedProgress
+          && (report.collectionsSkipped || ImportPresentation.matchedFiles(report) == 0)
+        {
+          Label("Rebuild finished", systemImage: "info.circle").font(.headline)
+        } else {
+          Label(succeededTitle, systemImage: "checkmark.seal.fill")
+            .foregroundStyle(.green)
+            .font(.headline)
+        }
+      } else {
+        header
+      }
       Divider()
       content
       Spacer(minLength: 0)
@@ -264,47 +276,42 @@ struct DestinationRecordRecoveryView: View {
 
   private func succeededContent(_ report: ImportReport) -> some View {
     let matched = ImportPresentation.matchedFiles(report)
-    return VStack(alignment: .leading, spacing: 8) {
-      Label(succeededTitle, systemImage: "checkmark.seal.fill")
-        .foregroundStyle(.green)
-        .font(.headline)
-      VStack(alignment: .leading, spacing: 4) {
-        Text(matched == 1 ? "1 file matched to Photos" : "\(matched) files matched to Photos")
-        if report.unmatchedCount > 0 {
-          Text(
-            report.unmatchedCount == 1
-              ? "1 Timeline file had no match and was left in place."
-              : "\(report.unmatchedCount) Timeline files had no match and were left in place."
-          )
-          .foregroundStyle(.secondary)
-        }
-        if report.collectionsSkipped {
-          Text(ImportPresentation.collectionsSkippedGuidance)
-            .foregroundStyle(.orange)
-        }
-        if !report.unrecognizedCollectionFolders.isEmpty {
-          let folders = report.unrecognizedCollectionFolders
-          Text("Unlinked album folders (\(folders.count))")
-          let caption = ImportPresentation.unlinkedFoldersCaption(folders)
-          Text(caption)
-            .lineLimit(4)
-            .help(caption)
-            .foregroundStyle(.secondary)
-        }
-        if report.prunedRecords > 0 {
-          Text(
-            report.prunedRecords == 1
-              ? "1 stale record pruned" : "\(report.prunedRecords) stale records pruned"
-          )
-          .foregroundStyle(.secondary)
-        }
-        if mode == .migrationConflict {
-          Text("Legacy state directory has been removed.")
-            .foregroundStyle(.secondary)
-        }
+    return VStack(alignment: .leading, spacing: 6) {
+      Text(matched == 1 ? "1 file matched to Photos" : "\(matched) files matched to Photos")
+      if report.unmatchedCount > 0 {
+        Text(
+          report.unmatchedCount == 1
+            ? "1 Timeline file had no match and was left in place."
+            : "\(report.unmatchedCount) Timeline files had no match and were left in place."
+        )
+        .foregroundStyle(.secondary)
       }
-      .font(.callout)
+      if report.collectionsSkipped {
+        Text(ImportPresentation.collectionsSkippedGuidance)
+          .foregroundStyle(.orange)
+      }
+      if !report.unrecognizedCollectionFolders.isEmpty {
+        let folders = report.unrecognizedCollectionFolders
+        Text("Unlinked album folders (\(folders.count))")
+        let caption = ImportPresentation.unlinkedFoldersCaption(folders)
+        Text(caption)
+          .lineLimit(4)
+          .help(caption)
+          .foregroundStyle(.secondary)
+      }
+      if report.prunedRecords > 0 {
+        Text(
+          report.prunedRecords == 1
+            ? "1 stale record pruned" : "\(report.prunedRecords) stale records pruned"
+        )
+        .foregroundStyle(.secondary)
+      }
+      if mode == .migrationConflict {
+        Text("Legacy state directory has been removed.")
+          .foregroundStyle(.secondary)
+      }
     }
+    .font(.callout)
     .frame(width: 432, alignment: .leading)
   }
 
