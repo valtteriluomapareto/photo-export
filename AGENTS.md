@@ -102,6 +102,9 @@ candidate Photos validation requirements before creating and pushing a tag.
 
 ### YAGNI review triage
 
+Every Pragmatic Developer reviewer must apply the [YAGNI review requirement](CONTRIBUTING.md#pull-requests)
+to each plan and implementation they review.
+
 Use the [YAGNI skill](.claude/skills/yagni/SKILL.md) to weigh review findings, question a
 requirement or audit a change for removals. Invoke `$yagni` in Codex or `/yagni` in Claude
 Code. It recommends changes without editing files. Its stopping rule applies only to

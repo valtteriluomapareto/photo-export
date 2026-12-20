@@ -313,6 +313,12 @@ different flow. Keep PRs focused; an unrelated PR still needs its own review and
 current-head checks. If reviewer agents are unavailable, report the limitation
 instead of presenting self-review as the requested independent review.
 
+Every Pragmatic Developer review must use the [local YAGNI skill](.claude/skills/yagni/SKILL.md).
+This applies to plan and implementation reviews, including the single-reviewer
+performance path below. Include the trigger, evidence, likelihood × impact and
+recommendation for each finding in the review. The skill’s stopping rule applies
+only to optional rounds. Required reviews, tests and CI still apply.
+
 ### Small count-gated performance PRs
 
 The following exception applies only when **all** of these are true:
