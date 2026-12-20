@@ -37,12 +37,22 @@ struct OnboardingControlTests {
     }
   }
 
-  @MainActor private final class Scope { var allowed = true }
+  @MainActor private final class Scope {
+    var allowed = true
+    var released: [URL] = []
+  }
 
   private final class Probe: DestinationValidationProbing {
     let status = LockedBox(ExportDestinationStatus.ready)
+    let held = LockedBox<URL?>(nil)
+    let entered = LockedBox(false)
+    let release = DispatchSemaphore(value: 0)
 
     func inspect(_ url: URL) -> DestinationValidationResult {
+      if held.value == url {
+        entered.mutate { $0 = true }
+        release.wait()
+      }
       let result = status.value
       return DestinationValidationResult(
         isAvailable: result != .unreachable, isWritable: result == .ready, status: result,
@@ -68,7 +78,8 @@ struct OnboardingControlTests {
             volumeRootPath: "/", relativePathFromVolumeRoot: $0.path, standardizedPath: $0.path)
         },
         bookmarkSaver: { _ in true }, volumeNotificationCenter: NotificationCenter(),
-        validationScopeAcquirer: { [scope] _ in scope.allowed }, validationScopeReleaser: { _ in },
+        validationScopeAcquirer: { [scope] _ in scope.allowed },
+        validationScopeReleaser: { [scope] url in scope.released.append(url) },
         validationProbe: probe)
       try FileManager.default.createDirectory(at: h.dest.rootURL, withIntermediateDirectories: true)
       await destination.persistSelectionAndWait(h.dest.rootURL)
@@ -236,6 +247,40 @@ struct OnboardingControlTests {
     try #require(await observe(in: f.window) { f.choices.skipped == 1 })
     for task in f.h.manager.currentPreparationTasks { await task.value }
     #expect(f.h.manager.totalJobsEnqueued == 1 && f.h.manager.convertHEICToJPEG)
+  }
+
+  @Test func changingFolderDoesNotWaitForAnOldStartCheck() async throws {
+    let f = try await Fixture()
+    defer {
+      f.probe.release.signal()
+      f.close()
+    }
+    let old = try #require(f.destination.selectedFolderURL)
+    f.scope.released.removeAll()
+    f.probe.held.mutate { $0 = old }
+    try await press("Start Export", in: f.window)
+    try #require(await observe { f.probe.entered.value })
+    let checking = f.destination.exportUnavailableHelp
+    try #require(
+      await observe(in: f.window) {
+        NativeViewAccess.containsText(checking, in: f.window)
+      })
+    let replacement = TestScratch.directory("Replacement")
+    await f.destination.persistSelectionAndWait(replacement)
+    try #require(f.destination.canExportNow && f.destination.selectedFolderURL == replacement)
+    try #require(
+      await observe(in: f.window) {
+        !NativeViewAccess.containsText(checking, in: f.window)
+      })
+    try #require(
+      NativeViewAccess.button("Start Export", in: f.window)?.isAccessibilityEnabled?() == true)
+    #expect(f.choices.skipped == 0)
+    try await press("Start Export", in: f.window)
+    try #require(await observe(in: f.window) { f.choices.skipped == 1 })
+    f.probe.release.signal()
+    try #require(await observe(in: f.window) { f.scope.released.contains(old) })
+    for task in f.h.manager.currentPreparationTasks { await task.value }
+    #expect(f.choices.skipped == 1 && f.h.manager.totalJobsEnqueued == 1)
   }
 
   @Test func unavailableHistoryExplainsTheBlockAndStillAllowsSkip() async throws {

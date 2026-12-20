@@ -105,6 +105,7 @@ struct OnboardingExportActions: View {
 
   var body: some View {
     let blocker = startBlocker
+    let checkingCurrentFolder = pendingValidation == exportDestinationManager.validationGeneration
     VStack(spacing: 10) {
       if let blocker {
         Text(blocker)
@@ -124,7 +125,7 @@ struct OnboardingExportActions: View {
           .exportTakeover($prompt, manager: exportManager)
           .buttonStyle(.borderedProminent)
           .accessibilityIdentifier("onboarding-export-primary")
-          .disabled(!hasDestination || blocker != nil || pendingValidation != nil)
+          .disabled(!hasDestination || blocker != nil || checkingCurrentFolder)
           .help(blocker ?? "")
       }
     }
