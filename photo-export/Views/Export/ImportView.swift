@@ -178,7 +178,7 @@ struct ImportView: View {
   // MARK: - Result View
 
   private func resultView(_ report: ImportReport) -> some View {
-    let recognized = report.matchedCount + report.collectionMatchedCount
+    let recognized = ImportPresentation.matchedFiles(report)
     return VStack(spacing: 16) {
       Image(systemName: recognized > 0 ? "checkmark.circle.fill" : "info.circle.fill")
         .font(.system(size: 36))
@@ -203,7 +203,9 @@ struct ImportView: View {
 
       if recognized > 0 {
         Text(
-          "The app now recognizes \(recognized) previously exported files. Future exports will skip these files."
+          recognized == 1
+            ? "The app recognizes one previously exported file. Future exports will skip it."
+            : "The app now recognizes \(recognized) previously exported files. Future exports will skip these files."
         )
         .font(.caption)
         .foregroundColor(.secondary)
