@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import Photo_Export
@@ -29,6 +31,37 @@ struct WhatsNewStateTests {
     #expect(state.shouldShow == true)
     #expect(state.isFirstLaunch == true)
     #expect(state.lastSeenVersion == nil)
+  }
+
+  @Test(.timeLimit(.minutes(2)))
+  func welcomeDistinguishesPaneActionsFromTheToolbarBatch() async throws {
+    let state = WhatsNewState(userDefaults: makeDefaults(), bundle: .main)
+    let window = HostedViewHarness.makeWindow(
+      contentRect: NSRect(x: -10000, y: -10000, width: 520, height: 600), styleMask: [.borderless])
+    defer {
+      window.orderOut(nil)
+      window.contentView = nil
+      window.close()
+    }
+    window.contentView = NSHostingView(
+      rootView: WhatsNewView(state: state).environment(\.accessibilityEnabled, true))
+    window.orderFront(nil)
+    try #require(
+      await observe(in: window) {
+        NativeViewAccess.containsText("Welcome to Photo Export", in: window)
+      })
+    // SwiftUI can omit a ScrollView's descendants from accessibilityChildren.
+    let content = try #require(window.contentView)
+    let texts = stride(from: window.frame.minY, to: window.frame.maxY, by: 10).flatMap { y in
+      let point = NSPoint(x: window.frame.midX, y: y)
+      guard let hit = content.accessibilityHitTest(point) as AnyObject? else { return [String]() }
+      return NativeViewAccess.texts(in: hit)
+    }
+    let text = texts.joined(separator: " ")
+    #expect(text.contains("Export Album") && text.contains("Export Favorites"))
+    #expect(text.contains("above the grid"))
+    #expect(text.contains("Export All Albums") && text.contains("Favorites and all your albums"))
+    #expect(text.contains("Export Shared Album") && text.contains("skips shared albums"))
   }
 
   @Test func sameVersionAfterMarkAsSeenDoesNotShowAgain() {
