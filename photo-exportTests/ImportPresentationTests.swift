@@ -1,8 +1,75 @@
+import AppKit
+import SwiftUI
 import Testing
 
 @testable import Photo_Export
 
 struct ImportPresentationTests {
+  @MainActor
+  @Test(.timeLimit(.minutes(2)), arguments: [false, true])
+  func recoveryReportsAlbumFilesOrExplainsSkippedHistory(skipAlbums: Bool) async throws {
+    let h = await CollectionImportHarness("AlbumRecovery")
+    let folder = ExportDestinationManager(
+      skipRestore: true, userDefaults: TestScratch.defaults("AlbumRecovery"))
+    folder.configureForScreenshotMode()
+    let window = HostedViewHarness.makeWindow(
+      contentRect: NSRect(x: -10000, y: -10000, width: 480, height: 400), styleMask: [.borderless])
+    let gate = AsyncCheckpoint()
+    try await withCleanup {
+      typealias Fixture = CollectionBackupFixture
+      let date = Fixture.date(1)
+      let asset = h.addAsset("a", "PHOTO.JPG", date: date)
+      h.library.collectionTree = [Fixture.album("trip", "Trip")]
+      h.library.assetsByAlbumLocalId["trip"] = [asset]
+      if skipAlbums {
+        await h.collections.configureAndWait(for: nil)
+        let year = Calendar.current.component(.year, from: date)
+        let month = Calendar.current.component(.month, from: date)
+        h.library.fetchAssetsCheckpointByYear[year] = gate
+        h.library.assetsByYearMonth["\(year)-\(month)"] = [asset]
+        try Fixture.plant(
+          at: h.root, String(format: "%04d/%02d/", year, month), "PHOTO.JPG", date: date)
+      } else {
+        h.library.fetchAssetsCheckpointByAlbumId["trip"] = gate
+      }
+      try Fixture.plant(at: h.root, "Collections/Albums/Trip/", "PHOTO.JPG", date: date)
+      try Fixture.plant(at: h.root, "Collections/Albums/Old/", "OLD.JPG", date: Fixture.date(2))
+
+      var completions = 0
+      window.contentView = NSHostingView(
+        rootView: DestinationRecordRecoveryView(
+          mode: .orphanedProgress, onRebuildComplete: { completions += 1 }, onUseAsIs: nil
+        ).environment(h.manager).environmentObject(folder).environment(\.accessibilityEnabled, true)
+      )
+      window.orderFront(nil)
+      let rebuild = "Rebuild Records from Destination"
+      try #require(
+        await observe(in: window) { NativeViewAccess.button(rebuild, in: window) != nil })
+      let button = try #require(NativeViewAccess.button(rebuild, in: window))
+      _ = button.accessibilityPerformPress?()
+      try #require(await gate.waitForEnter(count: 1))
+      try #require(
+        await observe(in: window) { NativeViewAccess.button(rebuild, in: window) == nil })
+      await gate.releaseAll()
+      try #require(await observe(in: window) { NativeViewAccess.button("Done", in: window) != nil })
+      #expect(completions == 1)
+      #expect(h.manager.importResult?.collectionMatchedCount == (skipAlbums ? 0 : 1))
+      let text = NativeViewAccess.texts(in: window).joined(separator: " ")
+      #expect(text.contains("1 file matched"))
+      if skipAlbums {
+        #expect(text.contains(ImportPresentation.collectionsSkippedGuidance))
+      } else {
+        #expect(text.contains("Old") && text.contains("left as they are"))
+      }
+    } cleanup: {
+      await gate.releaseAll()
+      window.orderOut(nil)
+      window.contentView = nil
+      window.close()
+      await h.cleanup()
+    }
+  }
+
   @Test func retryRequiresTimelineAndDestinationButAllowsUnreadyCollectionWithoutRecovery() {
     func canRetry(
       destination: Bool = true, timeline: RecordStoreState = .ready,
@@ -22,6 +89,21 @@ struct ImportPresentationTests {
     #expect(!canRetry(collections: .persistenceFailed))
     #expect(!canRetry(importing: true))
     #expect(!canRetry(active: true))
+  }
+
+  @Test func matchedFilesCountEachPlacementAndExcludeUnmatchedFiles() {
+    func matches(timeline: Int, albums: Int, skipped: Bool = false) -> Int {
+      let report = ImportReport(
+        matchedCount: timeline, ambiguousCount: 1, unmatchedCount: 2, totalScanned: timeline + 3,
+        collectionFilesScanned: albums + 1, collectionMatchedCount: albums,
+        collectionsSkipped: skipped)
+      return ImportPresentation.matchedFiles(report)
+    }
+    #expect(matches(timeline: 0, albums: 0) == 0)
+    #expect(matches(timeline: 3, albums: 0) == 3)
+    #expect(matches(timeline: 0, albums: 2) == 2)
+    #expect(matches(timeline: 3, albums: 2) == 5)
+    #expect(matches(timeline: 3, albums: 0, skipped: true) == 3)
   }
 
   @Test func reportRowsKeepTimelineCollectionsAmbiguitiesAndPruningDistinct() {

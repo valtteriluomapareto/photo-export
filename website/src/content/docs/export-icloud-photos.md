@@ -102,6 +102,8 @@ Long failure details wrap to the content column’s width so recovery guidance s
 
 ## Rebuilding state from an existing backup
 
+Import and destination recovery count matched files across Timeline, Favorites, albums and shared albums. A photo saved in two locations counts as two files. Recovery flags unlinked folders and leaves their files in place. If album history was unavailable, resolve the export history alert and import again.
+
 If you reinstall the app, switch builds, or restore your data on a new Mac, **File → Import Existing Backup…** rebuilds local export state from disk. It scans the destination, matches files to your Photos library, and adopts what's already there as exported. As part of the same step, it **prunes records for files that are no longer on disk** — for example if you deleted a folder, recreated it empty under the same name, or removed individual exports. Matched files retain their actual year/month folder, even when a timezone change or a Photos date adjustment places the asset in an adjacent month. The next export skips the imported asset instead of creating another copy in its current Photos month.
 
 If Photos can’t read a month or one of its neighboring months during matching, the import stops before adopting files or pruning history. Restore Photos access if needed, then choose **Retry**. A month that Photos successfully reads as empty is valid.
