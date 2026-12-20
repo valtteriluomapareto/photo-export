@@ -39,10 +39,22 @@ struct OnboardingControlTests {
 
   @MainActor private final class Scope { var allowed = true }
 
+  private final class Probe: DestinationValidationProbing {
+    let status = LockedBox(ExportDestinationStatus.ready)
+
+    func inspect(_ url: URL) -> DestinationValidationResult {
+      let result = status.value
+      return DestinationValidationResult(
+        isAvailable: result != .unreachable, isWritable: result == .ready, status: result,
+        fingerprint: nil)
+    }
+  }
+
   @MainActor private final class Fixture {
     let h: ExportManagerHarness
     let destination: ExportDestinationManager
     let scope: Scope
+    let probe = Probe()
     let choices = Choices()
     let window: NSWindow
     init() async throws {
@@ -56,7 +68,8 @@ struct OnboardingControlTests {
             volumeRootPath: "/", relativePathFromVolumeRoot: $0.path, standardizedPath: $0.path)
         },
         bookmarkSaver: { _ in true }, volumeNotificationCenter: NotificationCenter(),
-        validationScopeAcquirer: { [scope] _ in scope.allowed }, validationScopeReleaser: { _ in })
+        validationScopeAcquirer: { [scope] _ in scope.allowed }, validationScopeReleaser: { _ in },
+        validationProbe: probe)
       try FileManager.default.createDirectory(at: h.dest.rootURL, withIntermediateDirectories: true)
       await destination.persistSelectionAndWait(h.dest.rootURL)
       h.manager.queueCoordinator.pause()
@@ -115,6 +128,7 @@ struct OnboardingControlTests {
     #expect(f.choices.originals && f.choices.convert)
     #expect(f.h.manager.pendingJobs.isEmpty && f.choices.skipped == 0)
     try await press("Start Export", in: f.window)
+    try #require(await observe(in: f.window) { f.choices.skipped == 1 })
     for task in f.h.manager.currentPreparationTasks { await task.value }
     #expect(f.h.manager.versionSelection == .editedWithOriginals)
     #expect(f.h.manager.convertHEICToJPEG)
@@ -164,7 +178,8 @@ struct OnboardingControlTests {
     f.scope.allowed = false
     await f.destination.revalidateAndWait()
     try #require(!f.destination.canExportNow && f.destination.selectedFolderURL != nil)
-    try #require(await observe(in: f.window) { enabled() == true && !loadingHelp() })
+    try #require(await observe(in: f.window) { enabled() == false && !loadingHelp() })
+    #expect(NativeViewAccess.containsText(f.destination.exportUnavailableHelp, in: f.window))
     f.scope.allowed = true
     await f.destination.revalidateAndWait()
     try #require(await observe(in: f.window) { enabled() == false && loadingHelp() })
@@ -180,16 +195,60 @@ struct OnboardingControlTests {
     await f.destination.revalidateAndWait()
     try #require(!f.destination.canExportNow)
     try await press("Start Export", in: f.window)
-    try #require(await observe(in: f.window) { f.choices.skipped == 1 })
-    for task in f.h.manager.currentPreparationTasks { await task.value }
+    #expect(f.choices.skipped == 0)
     #expect(f.h.manager.pendingJobs.isEmpty && f.h.manager.totalJobsEnqueued == 0)
     f.scope.allowed = true
     await f.destination.revalidateAndWait()
     try #require(f.destination.canExportNow)
     try await press("Start Export", in: f.window)
+    try #require(await observe(in: f.window) { f.choices.skipped == 1 })
     for task in f.h.manager.currentPreparationTasks { await task.value }
     #expect(f.h.manager.pendingJobs.map(\.assetLocalIdentifier) == ["chosen"])
-    #expect(f.choices.skipped == 2)
+    #expect(f.choices.skipped == 1)
+  }
+
+  @Test(arguments: [ExportDestinationStatus.readOnly, .unreachable])
+  func startChecksTheFolderAgainBeforeLeavingSetup(status: ExportDestinationStatus) async throws {
+    let f = try await Fixture()
+    defer { f.close() }
+    try await press("Convert HEIC to JPEG", role: .checkBox, in: f.window)
+    f.probe.status.mutate { $0 = status }
+    try #require(f.destination.canExportNow)
+    try await press("Start Export", in: f.window)
+    await f.destination.waitForValidation()
+    #expect(f.choices.skipped == 0)
+    #expect(f.h.manager.currentPreparationTasks.isEmpty && f.h.manager.totalJobsEnqueued == 0)
+    try #require(
+      await observe(in: f.window) {
+        NativeViewAccess.containsText(status.exportHelp, in: f.window)
+          && NativeViewAccess.button("Start Export", in: f.window)?.isAccessibilityEnabled?()
+            == false
+      })
+    #expect(f.choices.convert && !f.h.manager.convertHEICToJPEG)
+    f.probe.status.mutate { $0 = .ready }
+    await f.destination.revalidateAndWait()
+    try #require(
+      await observe(in: f.window) {
+        NativeViewAccess.button("Start Export", in: f.window)?.isAccessibilityEnabled?() == true
+          && !NativeViewAccess.containsText(status.exportHelp, in: f.window)
+      })
+    try await press("Start Export", in: f.window)
+    try #require(await observe(in: f.window) { f.choices.skipped == 1 })
+    for task in f.h.manager.currentPreparationTasks { await task.value }
+    #expect(f.h.manager.totalJobsEnqueued == 1 && f.h.manager.convertHEICToJPEG)
+  }
+
+  @Test func unavailableHistoryExplainsTheBlockAndStillAllowsSkip() async throws {
+    let f = try await Fixture()
+    defer { f.close() }
+    f.choices.history = .failed
+    try #require(
+      await observe(in: f.window) {
+        NativeViewAccess.button("Start Export", in: f.window)?.isAccessibilityEnabled?() == false
+          && NativeViewAccess.texts(in: f.window).contains { $0.contains("Export history") }
+      })
+    try await press("Skip", in: f.window)
+    #expect(f.choices.skipped == 1 && f.h.manager.totalJobsEnqueued == 0)
   }
 
 }
