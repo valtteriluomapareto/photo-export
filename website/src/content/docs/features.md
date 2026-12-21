@@ -20,6 +20,7 @@ Photo Export can keep an external drive (or any folder) automatically in sync wi
 - **Live Photo retries** that include a video require **Export Live Photos as paired image + video** in **Settings → Advanced**. You can still retry an individual still image from Export Issues. When you retry multiple versions of the same photo together, progress and Last Export count one item per location. If only one of two versions succeeds, the item counts as a partial failure.
 - **Retry results** appear in Settings as soon as the selected retries finish. Last Export also includes other exports added to the same queue. A successful manual retry clears the earlier automatic retry for that file, even if a previous manual attempt failed. Newer failures keep their own retry schedule.
 - **Open Photo Export at login** for a set-it-and-forget-it workflow — the app launches with your Mac and Auto Export starts watching
+- **Open in the menu bar** (off by default) — Photo Export opens in the menu bar with no window or Dock icon; choose **Open Photo Export** from the menu bar icon to show the window
 - **Manual exports always take precedence** — clicking any Export button (toolbar **Export All** or an in-pane **Export Year / Month / Folder / Album**) while an automatic run is in flight prompts to supersede the auto run
 - **Safety scan** asks for confirmation when you point Auto Export at a folder that already contains files; the confirmation persists per destination
 
