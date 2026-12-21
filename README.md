@@ -39,6 +39,8 @@ If a drive fills up or disconnects during a manual export, keep Photo Export ope
 
 Choose **Last Export** from the destination menu to revisit the latest manual or automatic result for that backup, even when the drive is offline. The summary describes what happened during that export. Dismissing it leaves unresolved issues in **Export Issues**.
 
+Click the Auto Export status in the toolbar to open **Settings → Auto Export**. If it says **Action needed — pick what to export**, choose at least one category under **What to Export**.
+
 Automatic retry times show when a file becomes eligible. After stopping a manual queue, use **Export Now** to resume Auto Export immediately.
 
 Use **Retry** in **Settings → Export Issues** to retry just the failed file. To retry a Live Photo video, enable **Export Live Photos as paired image + video** in **Settings → Advanced**. You can also retry failed files from a photo or an export summary. This works with Auto Export off and keeps successful copies in place. A successful retry clears the previous automatic retry for that file. Retrying both parts of a Live Photo together counts as one item per location. Settings shows the retry result separately from other exports in the queue.

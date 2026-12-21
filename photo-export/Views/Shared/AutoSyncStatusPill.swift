@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Compact main-window Auto Export status. It remains visible when disabled so
-/// the user can reopen Settings to enable it. Clicking the pill opens Settings;
-/// run history is presented separately in Settings.
+/// the user can reopen Settings to enable it. Clicking the pill opens the
+/// Auto Export tab, where the user can also review run history.
 /// See docs/reference/auto-export-behavior.md#run-ownership-and-presentation.
 ///
 /// Inherit the toolbar button style so the status icon has the same inset
@@ -10,12 +10,15 @@ import SwiftUI
 struct AutoSyncStatusPill: View {
   let state: AutoSyncState
   var compact = false
+  var settingsOpener: (() -> Void)?
 
   @Environment(\.openSettings) private var openSettings
+  @AppStorage(SettingsTab.storageKey) private var selectedSettingsTab: SettingsTab = .autoExport
 
   var body: some View {
     Button {
-      openSettings()
+      selectedSettingsTab = .autoExport
+      if let settingsOpener { settingsOpener() } else { openSettings() }
     } label: {
       HStack(spacing: 5) {
         Image(systemName: iconName)

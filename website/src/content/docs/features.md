@@ -12,7 +12,7 @@ Photo Export can keep an external drive (or any folder) automatically in sync wi
 - Optional **Enable Auto Export** toggle in Settings — off by default
 - Pick what to back up: **Timeline**, **Favorites**, **Albums**, **Shared Albums**, or any combination
 - Runs automatically while Photo Export is open; new photos in Apple Photos are added to your backup after a short delay
-- **Status surfaces** in three places: a pill in the main-window toolbar, an always-on menu bar item, and Settings → Auto Export
+- Check Auto Export status in the toolbar, menu bar or Settings. Click the toolbar status to open **Settings → Auto Export**.
 - **Export Now** in Settings and the menu bar fires a run immediately without waiting
 - **Export Issues** explains when automatic retries are on hold or outside the selected scopes. An eligibility time is the earliest possible retry.
 - **Retry policy** waits longer between each attempt for transient failures (Photos library momentarily busy, iCloud download failed, etc.); hard failures (destination full, asset missing) need user action

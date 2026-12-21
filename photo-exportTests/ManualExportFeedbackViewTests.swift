@@ -440,6 +440,45 @@ import Testing
       #expect(NativeViewAccess.button("Details", in: window) != nil)
     }
 
+    @Test(arguments: [false, true])
+    func statusOpensAutoExportFromAnotherSettingsTab(settingsAlreadyOpen: Bool) async throws {
+      let f = await Fixture()
+      defer { f.close() }
+      if settingsAlreadyOpen {
+        f.defaults.set(SettingsTab.exportIssues.rawValue, forKey: SettingsTab.storageKey)
+        f.showSettings()
+        let settings = try #require(f.settingsWindow)
+        try #require(
+          await observe(in: settings) {
+            NativeViewAccess.selectedTab("Export Issues", in: settings)
+          })
+      }
+
+      let state: AutoSyncState = settingsAlreadyOpen ? .blocked(.noScopesSelected) : .disabled
+      let label =
+        settingsAlreadyOpen ? "Auto Export blocked: pick what to export" : "Auto Export is off"
+      let window = HostedViewHarness.makeWindow(
+        contentRect: NSRect(x: -10000, y: -10000, width: 400, height: 80), styleMask: [.borderless])
+      f.window = window
+      window.contentView = NSHostingView(
+        rootView: AutoSyncStatusPill(
+          state: state,
+          settingsOpener: { [weak f] in
+            f?.selectedAtOpen = f?.defaults.string(forKey: SettingsTab.storageKey)
+          }
+        )
+        .environment(\.accessibilityEnabled, true).defaultAppStorage(f.defaults))
+      window.orderFront(nil)
+      try #require(await observe(in: window) { NativeViewAccess.button(label, in: window) != nil })
+      let button = try #require(NativeViewAccess.button(label, in: window))
+      try #require(button.accessibilityPerformPress?() == true)
+      try #require(f.selectedAtOpen == SettingsTab.autoExport.rawValue)
+      if !settingsAlreadyOpen { f.showSettings() }
+      let settings = try #require(f.settingsWindow)
+      #expect(
+        await observe(in: settings) { NativeViewAccess.selectedTab("Auto Export", in: settings) })
+    }
+
     @Test func settingsSharedEnvironmentSupportsAllTabs() async throws {
       let f = await Fixture()
       defer { f.close() }
