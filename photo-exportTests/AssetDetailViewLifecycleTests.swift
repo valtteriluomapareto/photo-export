@@ -39,32 +39,13 @@ struct AssetDetailViewLifecycleTests {
     }
   }
 
-  private actor CancellationSignals {
-    private var cancelled: Set<String> = []
-    private var waiters: [String: [CheckedContinuation<Void, Never>]] = [:]
-
-    func record(_ assetId: String) {
-      cancelled.insert(assetId)
-      for waiter in waiters.removeValue(forKey: assetId) ?? [] {
-        waiter.resume()
-      }
-    }
-
-    func wait(for assetId: String) async {
-      if cancelled.contains(assetId) { return }
-      await withCheckedContinuation { continuation in
-        waiters[assetId, default: []].append(continuation)
-      }
-    }
-  }
-
   @Test(.timeLimit(.minutes(2)))
   func switchingSelectionAndRemovingDetailCancelImageRequests() async throws {
     let first = TestAssetFactory.makeAsset(id: "detail-A")
     let second = TestAssetFactory.makeAsset(id: "detail-B")
     let firstGate = AsyncCheckpoint()
     let secondGate = AsyncCheckpoint()
-    let cancellations = CancellationSignals()
+    let cancellations = LockedBox<Set<String>>([])
     let service = FakePhotoLibraryService()
     service.fullImageRequestOverride = { assetId in
       let gate = assetId == first.id ? firstGate : secondGate
@@ -73,7 +54,7 @@ struct AssetDetailViewLifecycleTests {
         try Task.checkCancellation()
         return NSImage(size: NSSize(width: 4, height: 4))
       } onCancel: {
-        Task { await cancellations.record(assetId) }
+        cancellations.mutate { $0.insert(assetId) }
       }
     }
 
@@ -93,18 +74,16 @@ struct AssetDetailViewLifecycleTests {
       styleMask: [.borderless], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = hostingView
-    await withCleanup {
+    try await withCleanup {
       window.orderFront(nil)
 
-      await firstGate.waitForEnter(count: 1)
+      try #require(await firstGate.waitForEnter(count: 1))
       selection.asset = second
-      await cancellations.wait(for: first.id)
-      await secondGate.waitForEnter(count: 1)
+      try #require(await observe { cancellations.value.contains(first.id) })
+      try #require(await secondGate.waitForEnter(count: 1))
 
       selection.showsDetail = false
-      await cancellations.wait(for: second.id)
-      await firstGate.releaseAll()
-      await secondGate.releaseAll()
+      try #require(await observe { cancellations.value.contains(second.id) })
     } cleanup: {
       window.orderOut(nil)
       window.contentView = nil

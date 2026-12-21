@@ -189,7 +189,7 @@ struct ExportManagerRunExportTests {
     await harness.cleanup()
   }
 
-  @Test func oversizedProgressiveBatchYieldsBeforePlanningEveryAsset() async {
+  @Test func oversizedProgressiveBatchYieldsBeforePlanningEveryAsset() async throws {
     let harness = await makeHarness()
     let assets = (0..<501).map {
       TestAssetFactory.makeAsset(id: "large-\($0)", creationDate: makeDate(2025, 1, 1))
@@ -219,24 +219,23 @@ struct ExportManagerRunExportTests {
     let context = ExportRunContext(
       source: .autoSync, visibility: .background, scope: .favoritesFull, selection: .edited)
     let run = Task(priority: .background) { await harness.manager.runExport(context: context) }
-    let summary = await run.value
-    #expect(probesAtHeartbeat > 0 && probesAtHeartbeat < assets.count)
-    #expect(probes < 501)
-    #expect(summary.result == .cancelled)
-    #expect(
-      summary.skippedCount == 0, "uncommitted staged skip counts belong to the abandoned scope")
-    #expect(harness.manager.pendingJobs.isEmpty)
-    let timeout = Task {
-      do {
-        try await Task.sleep(for: .seconds(5))
-        terminated.continuation.yield(false)
-      } catch {}
+    try await withCleanup {
+      try #require(await finished(run))
+      let summary = await run.value
+      #expect(probesAtHeartbeat > 0 && probesAtHeartbeat < assets.count)
+      #expect(probes < 501)
+      #expect(summary.result == .cancelled)
+      #expect(
+        summary.skippedCount == 0, "uncommitted staged skip counts belong to the abandoned scope")
+      #expect(harness.manager.pendingJobs.isEmpty)
+      var terminationIterator = terminated.stream.makeAsyncIterator()
+      #expect(
+        await terminationIterator.next() == true, "stale consumer must terminate its producer")
+    } cleanup: {
+      run.cancel()
+      heldContinuation?.finish()
+      await harness.cleanup()
     }
-    var terminationIterator = terminated.stream.makeAsyncIterator()
-    #expect(await terminationIterator.next() == true, "stale consumer must terminate its producer")
-    timeout.cancel()
-    heldContinuation?.finish()
-    await harness.cleanup()
   }
 
   @Test func progressiveScopeCommitsOnlyAfterCompletionAndKeepsClickTimeSettings() async {
