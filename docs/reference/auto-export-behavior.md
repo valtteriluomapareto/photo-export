@@ -181,8 +181,9 @@ The former status-pill comment specified:
 
 > Show concise main-window status: waiting, scheduled, blocked, running, last run.
 
-Current boundary: the pill shows current state and opens Settings; last-run history is in
-Settings. The former menu comment specified:
+The status pill opens **Settings → Auto Export**, which also shows the last run.
+The toolbar gear and the general Settings command restore the last selected tab.
+The former menu comment specified:
 
 > Add an `NSStatusItem` (menu bar item) **in MVP** with: Enable/Disable Auto Export, Export Now, current status, Open Issues, Open Settings. Required because launch-at-login starts the app without showing the main window.
 

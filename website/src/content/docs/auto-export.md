@@ -9,7 +9,7 @@ Auto Export runs while Photo Export is open. Turn on **Open Photo Export at logi
 
 ## Turn it on
 
-Open **Photo Export → Settings…** (Cmd+,) and switch to the **Auto Export** tab.
+Click the Auto Export status in the toolbar to open **Settings → Auto Export**, even if Settings is already open on another tab. You can also press **⌘,** and select **Auto Export**.
 
 1. **Enable Auto Export** — turn the toggle on.
 2. **What to Export** — pick at least one of:
@@ -25,7 +25,7 @@ That's it. Once a destination is selected and at least one category is on, Photo
 
 Three places surface Auto Export status, all reading the same state:
 
-- **Toolbar pill** (small status badge in the main window) — short label like _Up to date_, _Scheduled_, _Exporting_, _Waiting_, or _Action needed — no destination_. Click it to open Settings.
+- **Toolbar pill** (small status badge in the main window) — short label like _Up to date_, _Scheduled_, _Exporting_, _Waiting_, or _Action needed — no destination_. If it says _Action needed — pick what to export_, click it and choose at least one category under **What to Export**.
 - **Menu bar item** — a small icon that's always present while Photo Export is running. Click for a menu with the same status, an enable/disable toggle, and an **Export Now** shortcut. Especially useful when the main window isn't open.
 - **Settings → Auto Export** — a status row with a live countdown when a run is scheduled, plus the last-run summary once the first run finishes. A **Last updated** line shows when Photo Export last checked iCloud for new photos — it ages on its own so you can tell at a glance whether the background-check loop is alive.
 
@@ -148,9 +148,9 @@ Before anything else: **Photo Export never deletes, overwrites, or moves files a
 
 After updating, you'll see three new surfaces — even with Auto Export turned off:
 
-- A **small status pill** in the main-window toolbar, between the Destination indicator and Include Originals. Reads _Auto Export off_ in a subdued grey until you enable Auto Export. Click any time to open Settings.
+- A **small status pill** in the main-window toolbar, next to the destination. It reads _Auto Export off_ until you enable Auto Export. Click it to open **Settings → Auto Export**.
 - A **menu bar icon** that appears whenever Photo Export is running. Same status info as the pill, plus a quick Enable / Disable toggle and an Export Now shortcut.
-- A **Settings window** (Cmd+, or **Photo Export → Settings…**) with two tabs: Auto Export and Export Issues.
+- A **Settings window** (Cmd+, or **Photo Export → Settings…**) with three tabs. Choose **Auto Export**, **Export Issues** or **Advanced**.
 
 Your manual export workflow is unchanged — same toolbar buttons, same Include Originals toggle, same Import Existing Backup… menu item, same Help → Save Diagnostic Report….
 

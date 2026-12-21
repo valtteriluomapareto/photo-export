@@ -128,7 +128,7 @@ If an import fails, including a failure saving history partway through, the shee
 
 ## If an export gets stuck
 
-If you stopped a manual export and want Auto Export to continue immediately, choose **Export Now** in Auto Export settings.
+If you stopped a manual export and want Auto Export to continue immediately, click the Auto Export status in the toolbar and choose **Export Now**.
 
 If the progress fraction stops climbing or you suspect specific photos are failing, use **Help → Save Diagnostic Report…**. The app writes a plain-text file listing every photo whose export is in `failed` or `in-progress` state, along with the underlying error message (e.g. iCloud download failure, disk full). If a previous Auto Export run was interrupted by the operating system (rare, but possible on very large libraries), the report also names which scope was in flight at the time of the interruption. Attach the file to a [GitHub issue](https://github.com/valtteriluomapareto/photo-export/issues) so the actual failure cause is visible — it is otherwise only in the macOS unified log under the `com.valtteriluoma.photo-export` subsystem.
 
