@@ -132,6 +132,43 @@ struct LibraryRefreshTests {
     }
   }
 
+  @Test func churnStopsWithRetryableErrorAndAllowsFreshLoad() async throws {
+    let service = FakePhotoLibraryService()
+    let library = PhotoLibraryManager(overrideService: service, refreshClock: TestClock())
+    var calls = 0
+    service.beforeTreeRead = { [weak library] in
+      calls += 1
+      if calls <= 8 { library?.invalidateCache(changedThumbnailAssetIDs: []) }
+    }
+    do {
+      _ = try await library.loadCollectionTree()
+      Issue.record("Continuous membership changes should stop the scan")
+    } catch {
+      #expect(!(error is CancellationError))
+    }
+    #expect(calls <= 3)
+    service.beforeTreeRead = nil
+    service.collectionTree = [CollectionBackupFixture.favorites]
+    let fresh = try await library.loadCollectionTree()
+    #expect(fresh.first?.kind == .favorites)
+  }
+
+  @Test(arguments: [false, true])
+  func abandonedGridReleasesOwner(refresh: Bool) async {
+    let scope = PhotoFetchScope.timeline(year: 2025, month: 6)
+    weak var released: MonthViewModel?
+    do {
+      let model = MonthViewModel(photoLibraryService: FakePhotoLibraryService())
+      released = model
+      await model.loadAssets(for: scope, isCurrent: { [model] in model.assets.isEmpty })
+      if refresh {
+        await model.refresh(for: scope, isCurrent: { [model] in model.assets.isEmpty })
+      }
+      await model.deactivate().value
+    }
+    #expect(released == nil)
+  }
+
   @Test func activeFolderExportRetriesChangedMembershipBeforeEnqueuing() async throws {
     let h = await ExportManagerHarness(label: "LibraryRefreshCoreScope")
     let library = PhotoLibraryManager(overrideService: h.photoLib, refreshClock: TestClock())

@@ -42,7 +42,7 @@ The tool starts its filtered log subscriber before launching the supplied app wi
 settings and start the export to a **fresh disposable destination**. Reusing an already
 exported destination measures skipping. Do not delete your real export history. The tool
 never starts exports or changes settings, uploads nothing, and leaves the app open.
-Ctrl-C saves partial results and stops only its own log/caffeinate processes.
+Ctrl-C saves partial results and stops only the collector's own helpers.
 
 Capture cold and warm runs separately with `--cache-state cold` or `--cache-state warm`.
 Record run order and use the same workload, power/network conditions and settings for
@@ -81,10 +81,11 @@ scripts/perf/collect-export-measurements.sh --replay /capture/events.ndjson \
   --session <UUID-from-results.json> --label local --cache-state cold --output /new/replay
 ```
 
-Replay legacy completion logs through the same tool, one file per export run. Their
-staging, HEIC setting and main-thread counts are unavailable; the raw identifiers and
-paths in those logs are not copied into the output. Capture compact logs in UTC and
-isolate each run's `VariantExporter` completion lines using its start/end times.
+Use `--app` for new runs. Current builds mark asset identifiers private in macOS logs.
+`--completion-log` can still replay older captures that already contain identifiers.
+Supply one UTC compact log per run with that run's `VariantExporter` completion lines.
+Staging, HEIC setting and main-thread counts are unavailable for legacy captures.
+The report omits the original identifiers and paths.
 
 ```bash
 scripts/perf/collect-export-measurements.sh --completion-log run-1.log run-2.log \
@@ -95,6 +96,123 @@ scripts/perf/collect-export-measurements.sh --completion-log run-1.log run-2.log
 `scripts/perf/run-main-thread-bench.sh` runs optimized Debug samples using scratch-only
 fakes and prints `BENCH` medians; it does not establish real Photos/NAS throughput or
 staging percentages.
+
+### Live launch and Instruments diagnostics
+
+Use a trusted, prepared Release build on an unlocked Mac. Quit any running copy
+yourself first. **Launching the app can resume Auto Export with the existing
+settings, even for a launch-only check.** Check those settings before starting.
+Keep personal data private. Use fresh output folders outside the repository.
+
+```bash
+scripts/perf/collect-export-measurements.sh --app "/path/to/Photo Export.app" \
+  --launch-only --label startup --cache-state cold --output /tmp/pe-launch
+scripts/perf/collect-export-measurements.sh --app "/path/to/Photo Export.app" \
+  --trace "Time Profiler" --seconds 90 --label nas --cache-state warm --output /tmp/pe-trace
+```
+
+P01 measures the interval from requesting launch to receiving the verified measurement
+handshake. This includes log delivery. First-window, first-grid and frame timings
+remain unavailable. The app stays open. Timed Instruments launch can kill a launched
+process when the time expires, so this tool only attaches to an existing verified PID.
+
+For a trace, grant any required developer tools permissions yourself. Wait for the
+recording confirmation and choose a manual export that can commit at least one asset
+within the 10–300 second recording. The collector can continue to observe the rest
+of a longer export after recording ends. It matches the executable to the session PID,
+checks trace identity, duration bounds and overlap with a completion from the requested
+run. A recording alone cannot establish successful export or complete event delivery.
+Use an independent uninstrumented capture for throughput comparisons. Instrumented
+events keep their diagnostic flag on replay.
+
+Time Profiler reports a count of target samples across the trace. SwiftUI, Animation
+Hitches and Allocations are manual diagnostics with automatic table inventory only.
+Inspect them in Instruments. Missing metrics stay unavailable. Private `export.trace`,
+`record.log`, `toc.xml` and `samples.xml` may include device identifiers, paths and
+personal information. Never attach these to a public issue or commit them. Review even
+the summary for sensitive labels. Interrupted runs keep partial output.
+
+For P11 and real-library validation, repeat the same manual selection against separate
+local, external and NAS destinations. Separate iCloud downloads from local originals
+and record the HEIC setting, cache state, build, machine, power and network conditions.
+Repeat within each condition before proposing a device-specific budget. Do not mix
+these results with synthetic workloads or CI.
+
+### Local P08 calibration and comparison
+
+On a Mac with Xcode selected, run from a clean checkout. Use a new directory outside the
+repository for each result. Keep the computer on power, avoid concurrent builds or exports
+and leave the display lock state unchanged. This runs only on synthetic data.
+
+```bash
+python3 -B scripts/perf/local_profile.py prove --output /tmp/pe-proof
+python3 -B scripts/perf/local_profile.py compare --baseline /path/to/compatible/checkout --output /tmp/pe-comparison
+```
+
+The runner builds each checkout once with optimized Debug settings and uses separate
+scratch stores for every export. Both checkouts need the same P08 fixture and measurement
+protocol. Record the revision, build hashes, developer tools, machine and power state in
+`manifest.json`. Treat a dirty checkout as exploratory. Do not mix machines or conditions.
+`plan.json` fixes run order. `samples.ndjson`, `results.json` and `summary.md` preserve
+individual measurements, paired differences and verdicts. Raw build/test logs may include
+local paths. Keep them private. Partial failures retain diagnostic logs. Rerun in a new
+directory after investigating any invalid or noisy result.
+
+The full window is hosted offscreen at 1100 × 800. Each of six pairs alternates launch
+order. Each launch warms the full window, then runs the full-window and no-UI trials.
+Each trial exports 60 synthetic items in June 2025, with sequential 50 ms writer waits.
+Time covers the export, queue drain, history flush and a final render barrier. Verification
+of the rendered count, bytes and reloaded history is outside the measurement. Run-loop
+busy time includes synchronous waits. It does not measure displayed frames, CPU usage or
+real Photos throughput.
+
+`prove` runs the same binary on both sides. A positive control pauses the main thread
+for 600 ms after the queue drains. Another control disables just the run-loop observer
+on side B and compares elapsed times. A deliberately truncated capture must be rejected.
+This coarse pilot requires five of six pairs within ±150 ms for controls expected to agree
+and five injected differences between 300 and 900 ms. In `compare`, A is the baseline
+and B the current checkout. Five paired busy-time changes of at least 300 ms in one
+direction indicate a regression or improvement for that layout. Results between bands
+or with inconsistent signs are inconclusive. These fixed sensitivity bands apply only
+to P08. Small changes can pass unnoticed. Only a pass exits zero. CI runs replay and
+correctness tests only. Never use hosted timing as a CI threshold.
+
+### Local interaction scenarios
+
+```bash
+python3 -B scripts/perf/profile_journeys.py --inventory 1000 --output /tmp/pe-smoke
+python3 -B scripts/perf/profile_journeys.py --inventory 50000 --long --output /tmp/pe-long
+python3 -B scripts/perf/profile_journeys.py --inventory 500000 --output /tmp/pe-scale
+```
+
+Use the P08 setup above. Each command builds once and runs nine scenarios in order.
+The test host uses the app's views with scratch records, a fake library and shared
+synthetic image data. June always contains 120 items. Scaling the inventory varies the
+amount of metadata while holding that grid constant. This omits real photo decoding,
+network access and PhotoKit latency. The default offscreen run can work while locked.
+Use `--visible` on an unlocked desktop to show the hosted window. Neither mode measures
+displayed frames. Keep the display state and power source stable through the run.
+
+| Scenario | Evidence |
+| --- | --- |
+| P02 | Idle for one second, or a minute with `--long` |
+| P03 | Collapse and reopen a year in the native outline |
+| P04 | Switch months while May is loading and deliver May late after selecting June |
+| P05 | Scroll the grid to the end and back, checking thumbnail and preheat work |
+| P06 | Switch between Timeline and Collections using the segmented control |
+| P07 | Change the model selection three times and verify detail presentations and image requests. This excludes clicking a thumbnail |
+| P09 | Scroll during a controlled export, advancing from three to four completed items while scrolled |
+| P10 | Add one July member during June export, verify July membership and count, check for June grid reloads and report unrelated activity |
+| P12 | Repeat navigation three times, or for ten minutes with `--long`, sampling resident memory each cycle |
+
+The run verifies the 120-item export and retains build provenance, logs, scenario
+evidence in `results.json` and a readable `summary.md`. A verified run means all
+workloads completed. Review the findings even on success. P10 counts can include
+overlapping inventory work. An unrelated read alone cannot establish its cause or
+prove visible flicker. P12 reports first, last and largest sampled resident bytes for
+the entire test host, including the fixture and test framework. Investigate sustained
+growth with Allocations before attributing a leak. Elapsed times include waits and
+verification. Use P08 for paired comparisons. CI only tests the validation logic.
 
 ## CI scripts (`scripts/ci/`)
 

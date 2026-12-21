@@ -1,38 +1,37 @@
 import SwiftUI
 
 /// Compact main-window Auto Export status. It remains visible when disabled so
-/// the user can reopen Settings to enable it. Clicking the pill opens Settings;
-/// run history is presented separately in Settings.
+/// the user can reopen Settings to enable it. Clicking the pill opens the
+/// Auto Export tab, where the user can also review run history.
 /// See docs/reference/auto-export-behavior.md#run-ownership-and-presentation.
 ///
-/// Visual treatment: status icon + label, no border, no fill. The pill used
-/// to render with a `.quaternary` rounded-rectangle background, which gave it
-/// the same visual weight as the action buttons next to it and ate prime
-/// toolbar real estate. The HIG review flagged that as a structural problem —
-/// state indicators should look passive (caption typography, status glyph
-/// only), action triggers get the button chrome. The `.borderless` button
-/// style keeps the click target without the chrome.
+/// Inherit the toolbar button style so the status icon has the same inset
+/// as the neighboring controls when macOS groups it with Settings.
 struct AutoSyncStatusPill: View {
   let state: AutoSyncState
+  var compact = false
+  var settingsOpener: (() -> Void)?
 
   @Environment(\.openSettings) private var openSettings
+  @AppStorage(SettingsTab.storageKey) private var selectedSettingsTab: SettingsTab = .autoExport
 
   var body: some View {
     Button {
-      openSettings()
+      selectedSettingsTab = .autoExport
+      if let settingsOpener { settingsOpener() } else { openSettings() }
     } label: {
       HStack(spacing: 5) {
         Image(systemName: iconName)
           .foregroundStyle(iconTint)
           .font(.caption)
-        Text(label)
-          .font(.caption)
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
+        if !compact || !isDisabled {
+          Text(label)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+        }
       }
-      .opacity(isDisabled ? 0.7 : 1.0)
     }
-    .buttonStyle(.borderless)
     .help(helpText)
     .accessibilityLabel(accessibilityLabel)
     .accessibilityHint("Opens Auto Export settings")
@@ -46,7 +45,7 @@ struct AutoSyncStatusPill: View {
   private var iconName: String {
     switch state {
     case .disabled: return "circle.slash"
-    case .idle: return "checkmark.circle.fill"
+    case .idle: return "clock"
     case .scheduled: return "clock.fill"
     case .running: return "arrow.triangle.2.circlepath"
     case .waiting: return "pause.circle.fill"
@@ -59,7 +58,7 @@ struct AutoSyncStatusPill: View {
     case .blocked: return .orange
     case .running, .scheduled: return .blue
     case .waiting: return .secondary
-    case .idle: return .green
+    case .idle: return .secondary
     case .disabled: return .secondary
     }
   }
@@ -67,7 +66,7 @@ struct AutoSyncStatusPill: View {
   private var label: String {
     switch state {
     case .disabled: return "Auto Export off"
-    case .idle: return "Up to date"
+    case .idle: return AutoExportPresentation.statusHeadline(state)
     case .scheduled: return "Scheduled"
     case .running: return "Exporting"
     case .waiting: return "Waiting"
@@ -82,7 +81,7 @@ struct AutoSyncStatusPill: View {
   private var helpText: String {
     switch state {
     case .disabled: return "Auto Export is off. Click to open settings."
-    case .idle: return "Auto Export is up to date. Click to open settings."
+    case .idle: return "Auto Export is idle. Click to open settings."
     case .scheduled(let reason, let fireAt):
       let secs = max(0, Int(fireAt.timeIntervalSinceNow.rounded()))
       return "Run scheduled (\(reason.userFacingLabel)) — fires in \(secs)s"

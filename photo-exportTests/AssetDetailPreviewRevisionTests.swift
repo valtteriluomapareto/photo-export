@@ -44,6 +44,7 @@ struct AssetDetailPreviewRevisionTests {
           asset: TestAssetFactory.makeAsset(id: "A"), placement: .timeline(year: 2025, month: 1)
         )
         .environment(manager).environment(timeline).environment(collections)
+        .environment(\.accessibilityEnabled, true)
         .environment(\.bodyInvalidationCounter, counter))
       window = NSWindow(
         contentRect: NSRect(x: -10_000, y: -10_000, width: 360, height: 540),
@@ -128,15 +129,23 @@ struct AssetDetailPreviewRevisionTests {
   func unrelatedKnownEditRendersWithoutReloadingSelectedImage() async throws {
     let f = await Fixture()
     try await withCleanup {
+      f.service.detailsByAssetId["A"] = AssetDetails(
+        originalFilename: "Before.JPG", fileSize: 10, resources: [])
       f.show()
-      let initial = await observe { f.shows(.red) }
-      try #require(initial)
+      try #require(
+        await observe(in: f.window) {
+          f.shows(.red) && NativeViewAccess.containsText("Before.JPG", in: f.window)
+        })
       let before = f.counter.count(for: "asset-detail-body")
+      // Metadata follows the library revision even when the preview's content revision is unchanged.
+      f.service.detailsByAssetId["A"] = AssetDetails(
+        originalFilename: "After.JPG", fileSize: 10, resources: [])
       f.manager.invalidateCache(changedThumbnailAssetIDs: ["B"])
-      let rendered = await observe { f.counter.count(for: "asset-detail-body") > before }
-      try #require(rendered)
-      // Acknowledged render settling is a negative-control barrier, not the race gate.
-      try await Task.sleep(for: .milliseconds(30))
+      try #require(
+        await observe(in: f.window) {
+          NativeViewAccess.containsText("After.JPG", in: f.window)
+        })
+      #expect(f.counter.count(for: "asset-detail-body") > before)
       #expect(f.requests == 1)
       #expect(f.shows(.red))
     } cleanup: {

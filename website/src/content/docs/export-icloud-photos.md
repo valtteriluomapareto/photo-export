@@ -34,7 +34,7 @@ Click **Choose Folder** and select your external hard drive or any local folder.
 
 Browse your library two ways via the **Timeline / Collections** segmented control above the sidebar:
 
-- **Timeline** — your library by year and month. Click a month to preview its thumbnails and full-size photos.
+- **Timeline** — your library by year and month. Click a month to preview its thumbnails and full-size photos. During a Photos refresh, the sidebar keeps the partial indicator for unchanged months and years. A blue dot beside the total means some items have been exported. Hover to see how many.
 - **Collections** — your **Favorites**, every album and folder you've created in Photos, and any **iCloud shared albums** you participate in. Click an album to preview its contents. Shared albums sit in their own sidebar section because they export at reduced quality — see [Shared albums (reduced fidelity)](/photo-export/features/#shared-albums-reduced-fidelity). (Smart albums other than Favorites aren't included.)
 
 The selected full-size preview follows edits and reverts in Photos without needing to select another asset. It keeps the current image visible while the revised version loads.
@@ -49,13 +49,13 @@ and retain the old backup until the new copies are verified. See [album folder n
 Once you've picked a scope, decide what to write. Open **Settings → Advanced** (Cmd+, or the toolbar's Settings cog) for three toggles:
 
 - **Include originals for edited photos** — off (default) exports one file per photo, in the version Photos shows. Edited photos write the edit; unedited photos write the original. On adds a `_orig` companion (e.g. `IMG_0001_orig.HEIC`) for any photo with edits in Photos so you keep a copy of the original bytes.
-- **Convert HEIC to JPEG** — off (default) preserves HEIC and HEIF captures in their original format. On re-encodes HEIC captures as high-quality JPEG on export — useful if your destination (a NAS, a Windows PC, an older photo viewer) doesn't understand HEIC. Non-HEIC photos are unaffected. Applies to new exports — re-run an Export action to convert HEICs already on disk.
+- **Convert HEIC to JPEG** — off (default) preserves HEIC and HEIF captures in their original format. On re-encodes HEIC captures as high-quality JPEG on export, useful for older photo viewers. Non-HEIC photos are unaffected. Each export keeps its starting setting through iCloud downloads and pauses. To add JPEG copies of unedited HEIC originals, enable conversion and export the selection again. Existing files stay in place. Edits already exported to that location remain complete.
 - **Separate videos into a subfolder** — off (default) keeps photos and videos in the same month or album folder. On routes standalone videos into a `videos/` subfolder (e.g. `2026/03/videos/IMG_0002.MOV`) so a backup doesn't mix `.JPG` and `.MOV` files together. The paired video of a Live Photo stays next to its still. Applies to new exports — videos already on disk stay where they are; turning this on later produces a mixed layout until you re-export the affected months.
 
 Then export:
 
 - **Timeline:** navigate to a month and click **Export Month**, or click **Export All** in the toolbar to queue the whole library.
-- **Collections:** select **Favorites** or any album and click **Export Favorites** / **Export Album**, or click **Export All Albums** in the toolbar to queue Favorites and every user album, including nested albums. This batch excludes Shared Albums. A single selected Shared Album gets **Export Shared Album** instead; multiple sidebar selections show **Export N Items** and export that selection. A folder's content-pane button (**Export 1 Album** / **Export N Albums**) exports its descendant albums, or narrows to selected child tiles when present.
+- **Collections:** select **Favorites** or any album and click **Export Favorites** / **Export Album**, or click **Export All Albums** in the toolbar to queue Favorites and every user album, including nested albums. This batch excludes Shared Albums. A single selected Shared Album gets **Export Shared Album** instead; multiple sidebar selections show **Export N Selections** and export that selection. A folder's content-pane button (**Export 1 Album** / **Export N Albums**) exports its descendant albums, or narrows to selected child tiles when present.
 
 The app organizes the output on disk:
 
@@ -88,21 +88,29 @@ Edited videos render on your Mac during export, which is slower than copying —
 iCloud videos to take noticeably longer per file than a plain copy would. Plain copies
 remain fast.
 
+Hover over a row in Details or Last Export to see the settings you requested. Each Shared Album item has one reduced-quality copy, even with originals or Live Photo videos enabled.
+
 ## Resuming an interrupted export
 
-If the export is interrupted — you unplug the drive, close the app, or your Mac goes to sleep — you can resume and the app will skip most already-exported files. In rare cases (e.g. a crash mid-write), a file may be copied again, but no data is lost.
+If the drive disconnects, keep Photo Export open. Reconnect the original drive, choose **Check Again**, then choose **Resume** once the folder is verified. Quitting clears the pending queue. After reopening, start a new export to pick up from saved history.
 
 Export badges and counts refresh during continuous exports and show their final state when work finishes or is cancelled.
 
-Export progress appears in the content-column strip below the toolbar. After a manual export finishes, the strip briefly shows **Export complete** on success. If any asset job fails, it instead shows **N exported · M failed** with **View Issues**, which opens **Settings → Export Issues**. A job that fails on several photo/video versions counts once; successfully exported versions remain tracked. Failed scans, cleared pending work and export-history save errors show an incomplete or stopped explanation. Failure feedback stays until you dismiss it or start another run. A full, denied or unreachable destination stops the current run immediately and shows the reason. If the drive is then unmounted while nothing is exporting, the stop message stays. If a drive or network share can't be reached, check that it is connected and the folder still exists. Unattempted assets keep their history and do not gain failure rows. Fix the destination, then start a new export; the stopped queue is cleared, and the new run skips versions already exported. Dismissal and success expiry hide the finished strip without changing export history. Explicit cancellation clears the feedback; an unavailable destination is also explained above the strip.
+The bottom bar tracks the whole queue and shows when an edited video is downloading or rendering. If the filename is shortened beside the progress count, open **Details** and hover over the active row for the full filename and download or render status. After a manual export finishes, the bar briefly shows **Export complete** on success. If any asset job fails, the bar shows the exported and failed counts. When a matching result is available, the bar also shows the backup folder and completion time. When this export has unresolved file errors for the selected destination, **View Issues** opens **Settings → Export Issues**. The exported count includes successful items with new files and excludes items already on disk. A photo saved to two locations counts once in each. If several versions fail in one location, the item counts once as failed. Successful versions remain tracked. Failed scans, cleared pending work and export-history save errors show an incomplete or stopped explanation. Failure feedback stays until you dismiss it or start another run. If the drive fills up or loses write access during a manual export, the queue waits for your decision. Free space or restore access to the original folder. If Photo Export cannot verify that folder, stop the queue and select the correct destination before starting again. See [drive recovery](/photo-export/features/#when-a-drive-fills-up-or-disconnects). Dismissal and success expiry hide the finished strip without changing export history. Confirming **Stop Queue** leaves a notice with the unfinished count or an explanation that the scan was incomplete.
 
 Long failure details wrap to the content column’s width so recovery guidance stays visible.
 
 ## Rebuilding state from an existing backup
 
+Import and destination recovery count matched files across Timeline, Favorites, albums and shared albums. A photo saved in two locations counts as two files. Recovery flags unlinked folders and leaves their files in place. If album history was unavailable, resolve the export history alert and import again.
+
 If you reinstall the app, switch builds, or restore your data on a new Mac, **File → Import Existing Backup…** rebuilds local export state from disk. It scans the destination, matches files to your Photos library, and adopts what's already there as exported. As part of the same step, it **prunes records for files that are no longer on disk** — for example if you deleted a folder, recreated it empty under the same name, or removed individual exports. Matched files retain their actual year/month folder, even when a timezone change or a Photos date adjustment places the asset in an adjacent month. The next export skips the imported asset instead of creating another copy in its current Photos month.
 
+If Photos can’t read a month or one of its neighboring months during matching, the import stops before adopting files or pruning history. Restore Photos access if needed, then choose **Retry**. A month that Photos successfully reads as empty is valid.
+
 Import also rebuilds **Favorites, album and shared-album history** from the folders under `Collections/`, including their `videos/` subfolders, so exporting those collections again writes nothing for files already there. An album folder is adopted when its name and parent folders fit the album as it is now in Photos and its files match the album's photos. Most of a folder's files need to match only when more than one album or folder has matching files that could claim it. Other folders are reported as **Album folders not linked to an album** — usually albums renamed, moved or deleted in Photos since they were exported, or an album recreated under the same title. Their files are left as they are, and such an album's next export goes to a new folder.
+
+Import skips empty files. If a collection file could be either an edit or its original, or another photo already owns its filename, Photo Export leaves the file in place. The next export may write a separate copy to keep both versions safe. If a previously tracked file is empty, Photo Export fetches the photo from Photos when exporting to another folder.
 
 Import preserves any completed history already tracked in another month, skipping conflicting matches. The matched count reports files matched to Photos, including those already tracked; it is not a count of newly adopted records. If reconciliation removes an old record whose file is missing, run import again to adopt a matching file in another month.
 
@@ -120,9 +128,13 @@ If an import fails, including a failure saving history partway through, the shee
 
 ## If an export gets stuck
 
+If you stopped a manual export and want Auto Export to continue immediately, click the Auto Export status in the toolbar and choose **Export Now**.
+
 If the progress fraction stops climbing or you suspect specific photos are failing, use **Help → Save Diagnostic Report…**. The app writes a plain-text file listing every photo whose export is in `failed` or `in-progress` state, along with the underlying error message (e.g. iCloud download failure, disk full). If a previous Auto Export run was interrupted by the operating system (rare, but possible on very large libraries), the report also names which scope was in flight at the time of the interruption. Attach the file to a [GitHub issue](https://github.com/valtteriluomapareto/photo-export/issues) so the actual failure cause is visible — it is otherwise only in the macOS unified log under the `com.valtteriluoma.photo-export` subsystem.
 
 When Photos can't provide the edited version of an asset (`Edited resource unavailable` in the report), the app **falls back to writing the original instead**, with a `_orig` suffix on the filename — for example `IMG_4019_orig.MOV`. Once the original has been written, the asset is considered exported and won't be retried on future runs — the original is your backup. The diagnostic report flags these assets so you can see which ones used the original instead of the edit.
+
+If an export control says history is unavailable, follow the export history alert to recover it. Loading history finishes on its own.
 
 Export progress storage errors stop further exports using the affected records and show a Retry action. Restore storage access or free disk space, then retry while the app remains open to save retained progress without resetting history. Export runs acknowledge record writes before reporting completion. After an interrupted history write, valid recovered entries stay tracked when new exports add progress.
 

@@ -100,6 +100,16 @@ self-review as the requested independent review.
 For releases, follow the [release process](docs/project/release-process.md) and its
 candidate Photos validation requirements before creating and pushing a tag.
 
+### YAGNI review triage
+
+Every Pragmatic Developer reviewer must apply the [YAGNI review requirement](CONTRIBUTING.md#pull-requests)
+to each plan and implementation they review.
+
+Use the [YAGNI skill](.claude/skills/yagni/SKILL.md) to weigh review findings, question a
+requirement or audit a change for removals. Invoke `$yagni` in Codex or `/yagni` in Claude
+Code. It recommends changes without editing files. Its stopping rule applies only to
+optional review rounds.
+
 ### Delegating to opencode / Kimi K2.6 (scout model)
 
 The [opencode skill](.claude/skills/opencode/SKILL.md) owns model selection, suitable

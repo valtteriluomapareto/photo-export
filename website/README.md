@@ -34,6 +34,18 @@ The built-site checker starts an owned Astro preview server on a loopback-only e
 - `src/components/` contains the custom website components.
 - `astro.config.mjs` defines the site metadata and Starlight sidebar. The Pages `base` path and GitHub repo links are derived by `site-config.mjs` from the `GITHUB_REPOSITORY` environment variable (set automatically by GitHub Actions), so renaming the repository does not require a code change. Local builds use the fallback in that shared module — update it if the repository is renamed.
 
+## Refresh the homepage screenshots
+
+Use the [App Store capture instructions](../docs/project/release-process.md#6-submit-to-app-store) to regenerate the framed PNGs. From the repository root, copy the three gallery images into the website.
+
+```sh
+cp screenshots/app-store/01-timeline.png website/src/assets/photo_export_screenshot_timeline.png
+cp screenshots/app-store/03-collections-album-summer.png website/src/assets/photo_export_screenshot_album.png
+cp screenshots/app-store/04-collections-folder-trips.png website/src/assets/photo_export_screenshot_folder.png
+```
+
+Check the headlines, alt text and captions in `src/pages/index.astro` against the new captures. Commit the website copies so Astro can generate responsive images without running the capture tool. The root README uses a separate image.
+
 ## Documentation Boundaries
 
 Keep content responsibilities clear:

@@ -58,56 +58,37 @@ struct CollectionContentView: View, Equatable {
       // swiftlint:disable:next redundant_discardable_let
       let _ = bodyCounter?.record("collectionBody")
     #endif
-    VStack(alignment: .leading, spacing: 12) {
-      Text(title)
-        .font(.title2)
-        .fontWeight(.semibold)
-        .lineLimit(1)
-        .truncationMode(.tail)
-        .padding(.top, 8)
+    VStack(alignment: .leading, spacing: 0) {
+      AssetGridSummary(
+        assets: viewModel.assets, snapshot: viewModel.snapshot(for: scope),
+        versionSelection: versionSelection, livePhotosPaired: livePhotosPaired,
+        placement: placement, availability: exportAvailability,
+        scope: title, title: exportButtonTitle, help: exportHelp, action: onExportCollection
+      ).equatable().id(selection)
 
       if showsReducedQualityBanner {
-        sharedAlbumBanner
-      }
-
-      HStack {
-        CollectionGridSummary(
-          assets: viewModel.assets, hasCompleteSnapshot: viewModel.hasCompleteSnapshot,
-          versionSelection: versionSelection, livePhotosPaired: livePhotosPaired,
-          placement: placement
-        )
-        .equatable()
-        Spacer()
-        AutoSyncAwareExportButton(exportButtonTitle) {
-          onExportCollection()
-        }
-        .buttonStyle(.bordered)
-        .accessibilityIdentifier("collection-export-primary")
-        .disabled(!canExport)
-        .help(exportHelp)
+        sharedAlbumBanner.padding(.horizontal, 6).padding(.bottom, 8)
       }
 
       ScrollView {
-        let columns = [
-          GridItem(.adaptive(minimum: 100, maximum: 160), spacing: 10, alignment: .top)
-        ]
-        LazyVGrid(columns: columns, spacing: 10) {
+        LazyVGrid(columns: ThumbnailView.columns, spacing: ThumbnailView.spacing) {
           ForEach(viewModel.assets) { asset in
             CollectionAssetTile(
-              asset: asset, placement: placement, versionSelection: versionSelection,
+              asset: asset, placement: placement, shared: showsReducedQualityBanner,
+              versionSelection: versionSelection,
               livePhotosPaired: livePhotosPaired, selectedAsset: $selectedAsset,
               onSelect: { viewModel.select(assetId: asset.id) })
           }
         }
         .scrollTargetLayout()
-        .padding(.top, 4)
+        .padding(6)
       }
       .environment(\.gridThumbnailAssets, viewModel.thumbnailAssets)
       .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.01) { ids in
         Task { await viewModel.updateVisibleAssetIDs(ids) }
       }
     }
-    .padding(.horizontal)
+    .padding(.horizontal, 14)
     .overlay(overlayViews)
     .modifier(LibraryTreeLoading())
     .task(id: scopeTaskId) {
@@ -287,8 +268,6 @@ struct CollectionContentView: View, Equatable {
       destinationCanExport: exportDestinationManager.canExportNow,
       history: collectionExportRecordStore.state)
   }
-
-  private var canExport: Bool { exportAvailability.canStart }
 
   private var exportButtonTitle: String {
     switch selection {

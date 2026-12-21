@@ -208,18 +208,18 @@ final class RecordStoreRouter {
   /// acknowledgement takes the committed filename, or `nil` when nothing was committed.
   func captureFinalCommit(
     assetId: String, placement: ExportPlacement, variant: ExportVariant,
-    relPath: String, subfolder: String?, acceptsEditedFallback: Bool
+    relPath: String, subfolder: String?, acceptsEditedFallback: Bool, onDurable: (() -> Void)? = nil
   ) throws -> (_ finalFilename: String?) async -> Void {
     switch placement.kind {
     case .timeline:
       let (year, month) = placement.timelineYearMonth ?? (0, 0)
       return try timelineStore.captureFinalCommit(
         assetId: assetId, variant: variant, year: year, month: month, relPath: relPath,
-        subfolder: subfolder, acceptsEditedFallback: acceptsEditedFallback)
+        subfolder: subfolder, acceptsEditedFallback: acceptsEditedFallback, onDurable: onDurable)
     case .favorites, .album, .sharedAlbum:
       return try collectionStore.captureFinalCommit(
         assetId: assetId, variant: variant, placement: placement,
-        subfolder: subfolder, acceptsEditedFallback: acceptsEditedFallback)
+        subfolder: subfolder, acceptsEditedFallback: acceptsEditedFallback, onDurable: onDurable)
     }
   }
 
@@ -230,7 +230,8 @@ final class RecordStoreRouter {
     switch placement.kind {
     case .timeline:
       timelineStore.markVariantFailed(
-        assetId: assetId, variant: variant, error: error, reason: reason, at: date)
+        assetId: assetId, variant: variant, error: error, reason: reason, at: date,
+        placement: placement)
     case .favorites, .album, .sharedAlbum:
       collectionStore.markVariantFailed(
         assetId: assetId, placement: placement, variant: variant,
@@ -283,21 +284,25 @@ final class RecordStoreRouter {
   /// collection placements sorted by id (for deterministic test behavior). Returns nil if
   /// nothing reusable exists.
   ///
-  /// Any prior `.done` write is acceptable as a source — there's no preference for timeline
-  /// over collection beyond the deterministic search order.
+  /// Skip incompatible outputs and keep looking in deterministic placement order.
   ///
   /// The returned `ReuseSource.subfolder` is read off the matched variant record (NOT
   /// asset-wide), so a mid-life-toggle asset with `.original` at bare path and `.edited`
   /// in `videos/` returns the per-variant truth.
   func findReuseSource(
-    assetId: String, variant: ExportVariant, currentPlacement: ExportPlacement
+    assetId: String, variant: ExportVariant, currentPlacement: ExportPlacement,
+    recoveringDestination: String? = nil,
+    acceptsFilename: (String) -> Bool = { _ in true }
   ) -> ReuseSource? {
     // 1) Timeline store (skip if we're currently writing to a timeline placement).
-    if currentPlacement.kind != .timeline {
+    if currentPlacement.kind != .timeline,
+      recoveringDestination == nil
+        || (timelineStore.state == .ready && timelineStore.isConfigured(for: recoveringDestination))
+    {
       if let record = timelineStore.exportInfo(assetId: assetId),
         let variantRec = record.variants[variant],
         variantRec.status == .done,
-        let filename = variantRec.filename
+        let filename = variantRec.filename, acceptsFilename(filename)
       {
         let placement = ExportPlacement.timeline(year: record.year, month: record.month)
         return ReuseSource(
@@ -305,6 +310,11 @@ final class RecordStoreRouter {
       }
     }
     // 2) Collection placements, sorted for deterministic behavior.
+    if let recoveringDestination {
+      guard collectionStore.state == .ready,
+        collectionStore.isConfigured(for: recoveringDestination)
+      else { return nil }
+    }
     let sortedIds = collectionStore.recordBodies.keys.sorted()
     for placementId in sortedIds {
       if placementId == currentPlacement.id { continue }
@@ -314,7 +324,7 @@ final class RecordStoreRouter {
         let assetBody = body[assetId],
         let variantRec = assetBody.variants[variant.rawValue],
         variantRec.status == .done,
-        let filename = variantRec.filename
+        let filename = variantRec.filename, acceptsFilename(filename)
       else { continue }
       return ReuseSource(
         placement: placement, filename: filename, subfolder: variantRec.subfolder)

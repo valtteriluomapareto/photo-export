@@ -8,6 +8,24 @@ import SwiftUI
 /// its own existing album placement, so the on-disk layout matches what the user
 /// gets from per-album exports today.
 struct FolderContentView: View {
+  let folderId: String
+  let title: String
+  @Binding var selection: LibrarySelection?
+  @Binding var selectedAsset: AssetDescriptor?
+  let photoLibraryService: any PhotoLibraryService
+
+  var body: some View {
+    FolderPane(
+      folderId: folderId, title: title, selection: $selection,
+      selectedAsset: $selectedAsset, photoLibraryService: photoLibraryService
+    )
+    // Reset tiles, actions, and selection synchronously on navigation. A refresh
+    // of the same folder retains its selection until the new children arrive.
+    .id(folderId)
+  }
+}
+
+private struct FolderPane: View {
   @Environment(PhotoLibraryManager.self) private var photoLibraryManager
   @Environment(CollectionExportRecordStore.self) private var collectionExportRecordStore
   @Environment(ExportManager.self) private var exportManager
@@ -38,10 +56,12 @@ struct FolderContentView: View {
     self.photoLibraryService = photoLibraryService
   }
 
+  @State private var prompt: ExportCommands.Takeover?
   @State private var folder: PhotoCollectionDescriptor?
   /// Photo counts keyed by descriptor id (album id or subfolder id). Subfolder values
   /// are recursive sums of all descendant albums.
-  @State private var countsByDescriptorId: [String: Int] = [:]
+  @State private var counts = CollectionCounts()
+  @State private var demand = SidebarQueryDemand()
   @State private var isLoadingCounts: Bool = false
 
   /// Multi-select state inside the tile grid. Holds child `descriptor.id` values
@@ -62,8 +82,17 @@ struct FolderContentView: View {
       HStack(alignment: .center, spacing: 12) {
         summaryView
         Spacer()
-        AutoSyncAwareExportButton(exportButtonTitle) {
-          startExport()
+        AutoSyncAwareExportButton(exportButtonTitle, store: .collection, scope: title) {
+          [
+            ids = selectedAlbumIds, narrowed = hasSelection,
+            folders = selectedFolders(selectedChildIds)
+          ] in
+          if narrowed {
+            guard !ids.isEmpty else { return }
+            exportManager.startExportAlbums(collectionIds: ids, folders: folders)
+          } else {
+            exportManager.startExportFolder(folderId: folderId)
+          }
         }
         .buttonStyle(.bordered)
         .disabled(!canExport)
@@ -75,11 +104,16 @@ struct FolderContentView: View {
     .padding(.horizontal)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(keyboardShortcutsHost)
+    .exportTakeover($prompt, manager: exportManager)
     .task(id: folderId + "|\(photoLibraryManager.libraryRefresh.revision)") {
-      let source = photoLibraryManager.libraryRevision
+      let source = photoLibraryManager.libraryRefresh.treeSource
       await photoLibraryManager.libraryRefresh.loadTree()
-      guard source == photoLibraryManager.libraryRevision, !Task.isCancelled else { return }
-      folder = findFolder(folderId: folderId)
+      guard source == photoLibraryManager.libraryRefresh.treeSource, !Task.isCancelled else {
+        return
+      }
+      let fresh = findFolder(folderId: folderId)
+      if folder != fresh { folder = fresh }
+      if counts.treeRevision.value != source { counts.treeRevision.value = source }
       // A library change refreshes in place and keeps the selection, minus children that
       // left the folder. Each album or folder has a single parent in PhotoKit, so child ids
       // are unique across folders and a folder switch clears the selection.
@@ -87,8 +121,15 @@ struct FolderContentView: View {
         selectedChildIds, anchor: selectionAnchorId, in: folder)
       selectedChildIds = pruned.ids
       selectionAnchorId = pruned.anchor
+    }
+    .task(
+      id: LibraryRefreshState.CountRequest(
+        subject: folder, revision: photoLibraryManager.libraryRefresh.collectionRevision)
+    ) {
+      guard !Task.isCancelled else { return }
       await loadCounts()
     }
+    .onDisappear { demand.clear(library: photoLibraryManager) }
   }
 
   /// Hosts Cmd+A and Esc as hidden `Button.keyboardShortcut` so SwiftUI's window-level
@@ -151,16 +192,18 @@ struct FolderContentView: View {
           Button {
             handleTap(on: child, in: folder)
           } label: {
-            FolderTileView(
-              descriptor: child,
-              photoCount: countsByDescriptorId[child.id],
-              albumCount: child.kind == .folder
-                ? PhotoCollectionDescriptor.albumLocalIds(under: child).count
-                : 0,
-              isFullyExported: child.kind == .album && isAlbumFullyExported(child),
-              isSelected: selectedChildIds.contains(child.id),
-              photoLibraryService: photoLibraryService
-            )
+            CoverageView(group: coverage(child)) { result in
+              FolderTileView(
+                descriptor: child,
+                photoCount: counts.totals[child.id],
+                albumCount: child.kind == .folder
+                  ? PhotoCollectionDescriptor.albumLocalIds(under: child).count
+                  : 0,
+                isFullyExported: result.complete,
+                isSelected: selectedChildIds.contains(child.id),
+                photoLibraryService: photoLibraryService
+              )
+            }
           }
           .buttonStyle(.plain)
           .contextMenu { contextMenuItems(for: child) }
@@ -183,21 +226,30 @@ struct FolderContentView: View {
 
   // MARK: - Summary header
 
-  private var summaryView: some View {
-    let albumIds =
-      hasSelection
-      ? selectedAlbumIds
-      : (folder.map(PhotoCollectionDescriptor.albumLocalIds(under:)) ?? [])
-    let albumCount = albumIds.count
-    let exported = exportedPhotoCount(albumIds: albumIds)
-    let total = totalPhotoCount(albumIds: albumIds)
+  private func coverage(_ item: PhotoCollectionDescriptor, selecting albumIds: Set<String>? = nil)
+    -> CoverageGroup
+  {
+    .collection(
+      item, counts: counts.totals, store: collectionExportRecordStore,
+      library: photoLibraryManager, selecting: albumIds,
+      revisions: counts.revisions, failed: counts.failed, treeRevision: counts.treeRevision.value)
+  }
 
-    return HStack(spacing: 8) {
-      Image(systemName: summaryIconName(exported: exported, total: total))
-        .foregroundColor(summaryColor(exported: exported, total: total))
-      Text(summaryText(albumCount: albumCount, exported: exported, total: total))
-        .font(.subheadline)
-        .foregroundColor(.secondary)
+  @ViewBuilder private var summaryView: some View {
+    if let folder {
+      let ids =
+        hasSelection ? selectedAlbumIds : PhotoCollectionDescriptor.albumLocalIds(under: folder)
+      CoverageView(group: coverage(folder, selecting: Set(ids))) { result in
+        let exported = result.exported ?? 0
+        let total = result.total ?? 0
+        HStack(spacing: 8) {
+          Image(systemName: summaryIconName(exported: exported, total: total))
+            .foregroundColor(summaryColor(exported: exported, total: total))
+          Text(summaryText(albumCount: ids.count, exported: result.exported, total: total))
+            .font(.subheadline)
+            .foregroundColor(.secondary)
+        }
+      }
     }
   }
 
@@ -213,7 +265,7 @@ struct FolderContentView: View {
     return .secondary
   }
 
-  private func summaryText(albumCount: Int, exported: Int, total: Int) -> String {
+  private func summaryText(albumCount: Int, exported: Int?, total: Int) -> String {
     let albumPart: String
     if hasSelection {
       let tileCount = selectedChildIds.count
@@ -225,6 +277,7 @@ struct FolderContentView: View {
     if isLoadingCounts && total == 0 {
       return "\(albumPart) · counting photos…"
     }
+    guard let exported else { return "\(albumPart) · export status unavailable" }
     return "\(albumPart) · \(exported)/\(total) exported"
   }
 
@@ -237,8 +290,7 @@ struct FolderContentView: View {
   }
 
   private var canExport: Bool {
-    guard exportAvailability.canStart else { return false }
-    guard !exportManager.hasActiveExportWork else { return false }
+    guard folder != nil, exportAvailability.canStart else { return false }
     if hasSelection {
       return !selectedAlbumIds.isEmpty
     }
@@ -279,14 +331,6 @@ struct FolderContentView: View {
     return "Export every photo in every album under this folder that isn't already exported."
   }
 
-  private func startExport() {
-    if hasSelection {
-      exportManager.startExportAlbums(collectionIds: selectedAlbumIds)
-    } else {
-      exportManager.startExportFolder(folderId: folderId)
-    }
-  }
-
   // MARK: - Context menu (right-click on a tile)
 
   /// Finder-style right-click semantics: if the user right-clicks a tile that's part
@@ -298,6 +342,7 @@ struct FolderContentView: View {
   private func contextMenuItems(for child: PhotoCollectionDescriptor) -> some View {
     let targetIds = contextMenuTargetIds(for: child)
     let albumIds = contextMenuAlbumIds(for: child)
+    let folders = selectedFolders(targetIds)
     let label = contextMenuExportLabel(albumCount: albumIds.count, child: child)
     Button(label) {
       // Promote the right-clicked tile to the selection if it wasn't already
@@ -309,9 +354,14 @@ struct FolderContentView: View {
       if albumIds.isEmpty {
         return
       }
-      exportManager.startExportAlbums(collectionIds: albumIds)
+      prompt = ExportCommands.request(
+        exportManager, store: .collection, label: label,
+        scope: targetIds.count == 1 ? child.title : title
+      ) {
+        exportManager.startExportAlbums(collectionIds: albumIds, folders: folders)
+      }
     }
-    .disabled(albumIds.isEmpty || !exportAvailability.canStart)
+    .disabled(albumIds.isEmpty || !ExportCommands.canStart(exportManager, store: .collection))
   }
 
   /// The set of tile ids the right-click action should target. If the clicked tile is
@@ -343,6 +393,10 @@ struct FolderContentView: View {
   // MARK: - Selection helpers
 
   private var hasSelection: Bool { !selectedChildIds.isEmpty }
+
+  private func selectedFolders(_ ids: Set<String>) -> [PhotoCollectionDescriptor] {
+    folder?.children.filter { $0.kind == .folder && ids.contains($0.id) } ?? []
+  }
 
   /// Album local ids covered by the current multi-selection. Selected album tiles
   /// contribute their own id; selected subfolder tiles contribute every descendant
@@ -395,50 +449,6 @@ struct FolderContentView: View {
     selectionAnchorId = result.anchor
   }
 
-  // MARK: - Aggregate export status
-
-  /// Exported photos summed across every descendant album's placement, clamped per
-  /// album to its live asset count. The clamp mirrors `CollectionSidebarBadge.state`:
-  /// when assets have been deleted from an album after a previous export ran, the
-  /// stored record count can exceed the live count, and an unclamped sum would
-  /// render as "5012/4812 exported".
-  private func exportedPhotoCount(albumIds: [String]) -> Int {
-    var total = 0
-    guard let folder else { return 0 }
-    for id in albumIds {
-      guard
-        let placement = collectionExportRecordStore.currentPlacement(
-          for: .album(collectionId: id), collections: [folder])
-      else { continue }
-      let recorded = collectionExportRecordStore.summary(for: placement).exportedCount
-      let live = countsByDescriptorId["album:\(id)"] ?? recorded
-      total += min(recorded, live)
-    }
-    return total
-  }
-
-  private func totalPhotoCount(albumIds: [String]) -> Int {
-    albumIds.reduce(0) { $0 + (countsByDescriptorId[descriptorIdForAlbum($1)] ?? 0) }
-  }
-
-  /// The id key under which an album's count is stored in `countsByDescriptorId`. Album
-  /// descriptors use `.album:<localIdentifier>` as their `id`; we re-derive the same
-  /// shape so the lookup matches what `loadCounts` writes.
-  private func descriptorIdForAlbum(_ albumId: String) -> String {
-    "album:\(albumId)"
-  }
-
-  private func isAlbumFullyExported(_ descriptor: PhotoCollectionDescriptor) -> Bool {
-    guard descriptor.kind == .album,
-      let albumId = descriptor.localIdentifier,
-      let live = countsByDescriptorId[descriptor.id], live > 0,
-      let placement = collectionExportRecordStore.currentPlacement(
-        for: .album(collectionId: albumId), collections: [descriptor])
-    else { return false }
-    let exported = collectionExportRecordStore.summary(for: placement).exportedCount
-    return exported >= live
-  }
-
   // MARK: - Navigation
 
   private func navigate(to child: PhotoCollectionDescriptor) {
@@ -463,59 +473,25 @@ struct FolderContentView: View {
     return PhotoCollectionDescriptor.findFolder(id: folderId, in: tree)
   }
 
-  /// Loads photo counts for every descendant album and rolls them up into per-subfolder
-  /// totals. Each lookup goes through `cachedCountAssets`, which dedups concurrent
-  /// identical fetches inside `CollectionCountCache`, so re-running this on revision
-  /// bumps is cheap on the second pass.
   private func loadCounts() async {
     guard let folder else {
+      demand.clear(library: photoLibraryManager)
+      counts = CollectionCounts()
       isLoadingCounts = false
       return
     }
-    isLoadingCounts = true
-    let source = photoLibraryManager.libraryRevision
-    let counts = await collectCounts(in: folder.children)
-    // A newer library change or folder switch restarted the load. This load's results are
-    // stale (cancelled fetches read as zero), so leave the counts and `isLoadingCounts` to
-    // the newer load, which clears the flag when it finishes.
-    guard source == photoLibraryManager.libraryRevision, !Task.isCancelled else {
+    if counts.totals.isEmpty { isLoadingCounts = true }
+    guard
+      let next = await counts.refreshed(
+        folder.children, demand: demand, library: photoLibraryManager
+      )
+    else {
       #if DEBUG
         bodyCounter?.record("folder-counts-superseded")
       #endif
       return
     }
-    countsByDescriptorId = counts
-    isLoadingCounts = false
-  }
-
-  /// Walks the subtree under each child, fetching album counts and rolling them up. The
-  /// count for an `.album` descriptor is its own asset count; the count for a `.folder`
-  /// descriptor is the sum of every album in its subtree. Errors per-album are silently
-  /// skipped so a single inaccessible album doesn't blank the whole header.
-  private func collectCounts(in descriptors: [PhotoCollectionDescriptor]) async
-    -> [String: Int]
-  {
-    var counts: [String: Int] = [:]
-    for descriptor in descriptors {
-      switch descriptor.kind {
-      case .album:
-        if let id = descriptor.localIdentifier {
-          let n =
-            (try? await photoLibraryManager.cachedCountAssets(
-              in: .album(collectionId: id))) ?? 0
-          counts[descriptor.id] = n
-        }
-      case .folder:
-        let childCounts = await collectCounts(in: descriptor.children)
-        for (key, value) in childCounts { counts[key] = value }
-        let total = PhotoCollectionDescriptor.albumLocalIds(under: descriptor)
-          .compactMap { counts["album:\($0)"] }
-          .reduce(0, +)
-        counts[descriptor.id] = total
-      case .favorites, .sharedAlbum:
-        continue
-      }
-    }
-    return counts
+    if next != counts { counts = next }
+    if isLoadingCounts { isLoadingCounts = false }
   }
 }

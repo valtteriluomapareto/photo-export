@@ -151,15 +151,9 @@ struct ExportVariantReasonStoreTests {
       reopenedCollections.exportInfo(assetId: "ordinary", placement: favorite)?.variants[.edited]?
         .reason == nil)
     #expect(
-      timeline.sidebarSummary(
-        year: 2024, month: 4, totalCount: 1, adjustedCount: 1, selection: .edited,
-        livePhotosPaired: false)?.exportedCount
-        == 1)
+      timeline.coverageStatus(asset, settings: .init(selection: .edited)) == .complete)
     #expect(
-      reopenedTimeline.sidebarSummary(
-        year: 2024, month: 4, totalCount: 1, adjustedCount: 1, selection: .edited,
-        livePhotosPaired: false)?.exportedCount
-        == 1)
+      reopenedTimeline.coverageStatus(asset, settings: .init(selection: .edited)) == .complete)
     let report = DiagnosticReporter(
       timelineStore: reopenedTimeline, collectionStore: reopenedCollections,
       destinationId: "dest", appVersion: "test", buildNumber: "1"
@@ -183,10 +177,7 @@ struct ExportVariantReasonStoreTests {
       collections.exportInfo(assetId: asset.id, placement: favorite)?.variants[.edited]?.reason
         == nil)
     #expect(
-      timeline.sidebarSummary(
-        year: 2024, month: 4, totalCount: 1, adjustedCount: 1, selection: .edited,
-        livePhotosPaired: false)?.exportedCount
-        == 0)
+      timeline.coverageStatus(asset, settings: .init(selection: .edited)) != .complete)
     #expect(
       collections.monthSummary(
         assets: [asset], placement: favorite, selection: .edited, livePhotosPaired: false
@@ -253,10 +244,9 @@ extension ExportVariantReasonStoreTests {
     await reloadedTimeline.configureAndWait(for: "dest")
     await reloadedCollections.configureAndWait(for: "dest")
     for store in [timeline, reloadedTimeline] {
-      #expect(
-        store.sidebarSummary(
-          year: 2024, month: 4, totalCount: 3, adjustedCount: paired ? 0 : 3,
-          selection: .edited, livePhotosPaired: paired)?.exportedCount == 1)
+      let settings = ExportSettingsSnapshot(selection: .edited, livePhotosPaired: paired)
+      let covered = assets.filter { store.coverageStatus($0, settings: settings) == .complete }
+      #expect(covered.map(\.id) == ["a0"])
     }
     for store in [collections, reloadedCollections] {
       #expect(

@@ -293,8 +293,12 @@ struct ExportAllAlbumsTests {
     #expect(h.manager.isPreparingExport)
     #expect(!h.manager.isRunning)
 
-    // The pre-fix bug: pause() guarded on `isRunning`, so this no-op'd.
+    let pending = h.manager.progressState.currentReceipt
+    #expect(pending?.current == nil)
+    #expect(pending?.groups.first?.state == .scanning)
+    #expect(ExportCommands.Stop(h.manager)?.remaining(h.manager) == 1)
     h.manager.pause()
+    #expect(h.manager.progressState.presentation.receipt?.current?.state == .paused)
     #expect(h.manager.isPaused)
 
     // Release the fetch gate so the enqueue loop can complete and call

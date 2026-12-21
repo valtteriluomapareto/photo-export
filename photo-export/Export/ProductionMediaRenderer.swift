@@ -59,7 +59,7 @@ struct ProductionMediaRenderer: MediaRenderer {
       session = try await executor.requestSession(for: request)
     } catch {
       Self.logger.error(
-        "requestSession failed for id: \(request.assetId, privacy: .public) error: \(String(describing: error), privacy: .public)"
+        "requestSession failed for id: \(request.assetId, privacy: .private) error: \(String(describing: error), privacy: .private)"
       )
       throw error
     }
@@ -84,7 +84,7 @@ struct ProductionMediaRenderer: MediaRenderer {
       // cancel-aware paths instead of recording a `.failed` variant.
       if Task.isCancelled { throw CancellationError() }
       Self.logger.error(
-        "runExport failed for id: \(request.assetId, privacy: .public) error: \(String(describing: error), privacy: .public)"
+        "runExport failed for id: \(request.assetId, privacy: .private) error: \(String(describing: error), privacy: .private)"
       )
       throw error
     }

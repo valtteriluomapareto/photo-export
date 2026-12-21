@@ -414,8 +414,12 @@ struct MonthViewModelTests {
     try await withCleanup {
       let older = Task { await vm.refresh(for: .favorites) }
       await streams.started.waitForEnter(count: 1)
+      #expect(vm.snapshot(for: .favorites) == .refreshing)
+      #expect(vm.snapshot(for: .album(collectionId: "other")) == .incomplete)
       let newer = Task { await vm.refresh(for: .favorites) }
       await streams.started.waitForEnter(count: 2)
+      #expect(vm.snapshot(for: .favorites) == .refreshing)
+      #expect(!vm.hasCompleteSnapshot)
       let newest = try #require(streams.requests.dropFirst().first?.continuation)
       newest.yield([base, makeAsset(id: "new")])
       newest.finish()
@@ -430,6 +434,7 @@ struct MonthViewModelTests {
       }
       await older.value
 
+      #expect(vm.snapshot(for: .favorites) == .complete)
       #expect(vm.assets.map(\.id) == ["base", "new"])
       #expect(vm.errorMessage == nil)
       #expect(vm.selectedAsset(for: .favorites)?.id == "base")
@@ -529,6 +534,7 @@ struct MonthViewModelTests {
 
         let refresh = Task { await vm.refresh(for: .favorites) }
         await streams.started.waitForEnter(count: 2)
+        #expect(vm.snapshot(for: .favorites) == .incomplete)
         let current = try #require(streams.requests.dropFirst().first?.continuation)
         current.yield([makeAsset(id: "first"), makeAsset(id: "fresh")])
         current.finish()

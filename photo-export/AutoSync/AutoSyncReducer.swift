@@ -34,6 +34,11 @@ enum AutoSyncReducer {
   struct State: Equatable, Sendable {
     var current: AutoSyncState
     var enabled: Bool
+    var manualStops: [String: Date] = [:]
+    var heldAfterManualStop: Bool {
+      guard let id = destination.id else { return false }
+      return manualStops[id] != nil
+    }
     var destination: DestinationSnapshot
     var scopeSelection: AutoExportScopeSelection
     var versionSelection: ExportVersionSelection
@@ -122,7 +127,15 @@ enum AutoSyncReducer {
     var cancelsResumeHookSchedule = false
 
     switch event {
+    case .manualQueueStopped(let destination):
+      guard state.enabled, let id = destination ?? state.destination.id else { return (state, []) }
+      newState.manualStops[id] = now
+      newState.pendingTriggerReason = nil
+      newState.resumeHookSchedule = nil
+      newState.runDirtyBoundary = nil
+      newState.consumedRetryEntries.removeAll()
     case .enabledChanged(let enabled):
+      if !enabled && state.enabled { newState.manualStops.removeAll() }
       newState.enabled = enabled
       // Only treat this as a trigger when the value *actually changes* from disabled
       // to enabled. A republished settings observation that re-emits the current
@@ -327,10 +340,7 @@ enum AutoSyncReducer {
       // A snapshot with a known id can retain work while offline. Production clears
       // the active id on disconnect, then schedules full-scope reconciliation on
       // reconnect; events without an id cannot be assigned to a destination.
-      // Disabled / no-destination / no-scopes selected → ignore the event entirely.
-      if state.enabled, let destinationId = state.destination.id,
-        !state.scopeSelection.isEmpty
-      {
+      if state.enabled, !state.scopeSelection.isEmpty {
         let changedIds = event.insertedLocalIdentifiers.union(event.updatedLocalIdentifiers)
         let albumsActive = state.scopeSelection.includes(.albums)
         let sharedAlbumsActive = state.scopeSelection.includes(.sharedAlbums)
@@ -347,6 +357,10 @@ enum AutoSyncReducer {
         let producesExportWork = !changedIds.isEmpty || albumsRelevantCollectionChange
 
         if producesExportWork {
+          // Photos advances a single token even while a bookmark is being validated.
+          // Reconnect can now reconcile, but never assign dirty work to an unknown drive.
+          newState.manualStops = state.manualStops.filter { $0.value >= event.observedAt }
+          guard let destinationId = state.destination.id else { break }
           var dirty = state.dirtyStateByDestination[destinationId] ?? .empty
           for scope in state.scopeSelection.enabledScopes {
             var scopeState = dirty.scope(scope)
@@ -422,6 +436,7 @@ enum AutoSyncReducer {
       }
 
     case .runNowRequested:
+      if let id = state.destination.id { newState.manualStops[id] = nil }
       // The user clicked Export Now. Route through the existing
       // trigger-reason mechanism — `.userExportNow` has a 0s debounce delay,
       // so the recompute pass below will land in `.scheduled(.userExportNow,
@@ -442,6 +457,12 @@ enum AutoSyncReducer {
       for scope in AutoExportLibraryScope.allCases {
         invalidateRunBoundary(scope, destinationId: destinationId, in: &newState)
       }
+    }
+
+    // Launch, stale timers and replayed safety/history updates cannot restart a stopped queue.
+    if newState.heldAfterManualStop {
+      triggerReason = nil
+      newState.pendingTriggerReason = nil
     }
 
     // Save the trigger reason for resume *before* recompute decides whether to
@@ -488,7 +509,8 @@ enum AutoSyncReducer {
     // pick, for example, publishes the destination (scheduling a run) and starts an import in
     // the same turn. Photos-change reasons are left to the resume hook's dirty-state check, which
     // knows whether a manual run already exported that work.
-    if case .scheduled(let reason, _) = state.current, newState.pendingTriggerReason == nil,
+    if !newState.heldAfterManualStop, case .scheduled(let reason, _) = state.current,
+      newState.pendingTriggerReason == nil,
       reason != .photosChanged, reason != .photosChangeFallback
     {
       switch newState.current {
@@ -511,7 +533,7 @@ enum AutoSyncReducer {
     //
     // After a run that stopped on a destination-wide failure, the hook schedules nothing
     // except an Export Now pressed during the run; see `holdAfterStop`.
-    if case .idle = newState.current,
+    if !newState.heldAfterManualStop, case .idle = newState.current,
       previousIsBlockingResumePoint(state.current),
       let destinationId = newState.destination.id
     {
@@ -704,7 +726,7 @@ enum AutoSyncReducer {
     state.enabled && !state.importActive && state.photosAuthorized && !state.scopeSelection.isEmpty
       && state.destination.id != nil && state.destination.isAvailable
       && state.destination.safety == .safe
-      && !state.exportRunState.isManualActive
+      && !state.exportRunState.isManualActive && !state.heldAfterManualStop
       && !state.exportRunState.isAutoSyncActive
   }
 
@@ -768,6 +790,11 @@ enum AutoSyncReducer {
       return .running(reason: state.exportRunState.activeContext?.reason ?? .appLaunch)
     }
 
+    if state.heldAfterManualStop {
+      cancelAnyScheduledDebounce(from: previous, into: &effects)
+      return .idle
+    }
+
     // Eligibility met. Decide between scheduled / running / idle based on the
     // previous state and the trigger reason.
     if case .running(let reason) = previous {
@@ -826,21 +853,14 @@ enum AutoSyncReducer {
   private static func retryCandidates(
     in state: State
   ) -> [(RetryPosition, RetryEntry)] {
-    guard state.enabled, let destinationId = state.destination.id,
+    guard state.enabled, !state.heldAfterManualStop, let destinationId = state.destination.id,
       let retry = state.retryStateByDestination[destinationId]
     else { return [] }
 
     var candidates: [(RetryPosition, RetryEntry)] = []
     for (rawScope, assets) in retry.entriesByPlacement {
       guard let scope = AutoSyncRetryScopeKey(rawValue: rawScope) else { continue }
-      let libraryScope: AutoExportLibraryScope
-      switch scope {
-      case .timeline: libraryScope = .timeline
-      case .favorites: libraryScope = .favorites
-      case .album: libraryScope = .albums
-      case .sharedAlbum: libraryScope = .sharedAlbums
-      }
-      guard state.scopeSelection.includes(libraryScope) else { continue }
+      guard state.scopeSelection.includes(scope.libraryScope) else { continue }
       for (assetId, variants) in assets {
         for (rawVariant, entry) in variants {
           guard let variant = ExportVariant(rawValue: rawVariant),

@@ -45,7 +45,7 @@ final class UserDefaultsAutoExportScopeStore: ObservableObject, AutoExportScopeP
       userDefaults.set(data, forKey: Self.defaultsKey)
     } catch {
       logger.error(
-        "Failed to encode scope selection: \(error.localizedDescription, privacy: .public)"
+        "Failed to encode scope selection: \(error.localizedDescription, privacy: .private)"
       )
     }
     self.selection = selection
@@ -61,7 +61,7 @@ final class UserDefaultsAutoExportScopeStore: ObservableObject, AutoExportScopeP
       return try JSONDecoder().decode(AutoExportScopeSelection.self, from: data)
     } catch {
       logger.error(
-        "Failed to decode scope selection at \(Self.defaultsKey, privacy: .public): \(error.localizedDescription, privacy: .public). Returning default."
+        "Failed to decode scope selection at \(Self.defaultsKey, privacy: .private): \(error.localizedDescription, privacy: .private). Returning default."
       )
       return AutoExportScopeSelection()
     }

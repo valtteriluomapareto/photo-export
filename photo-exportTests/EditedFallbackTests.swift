@@ -66,6 +66,9 @@ struct EditedFallbackTests {
     await h.manager.waitForQueueDrained()
 
     let record = h.store.exportInfo(assetId: "edit-gone")
+    let request = try #require(h.manager.exportRequests.first)
+    #expect(request.failedVariantCount == 1 && request.partialFailureCount == 1)
+    #expect(request.writtenCount == 0)
     #expect(record?.variants[.edited]?.status == .failed)
     // After a successful fallback write, `.edited.lastError` is the explicit
     // `editedUnavailableOriginalBackedUpMessage` sentinel — that's what the
@@ -300,11 +303,7 @@ struct EditedFallbackTests {
 
   // MARK: - Sidebar count
 
-  /// The records-only sidebar formula must include fallback-covered records
-  /// in the exported count, matching the asset-aware `isExported`. Without
-  /// this the year/month sidebar badge stays partial (typically 99%) even
-  /// after the queue stops re-trying the asset.
-  @Test func sidebarSummaryCountsFallbackCoveredRecords() async {
+  @Test func sidebarCoverageCountsFallbackCoveredRecords() async {
     let h = await makeHarness()
     defer { h.cleanup() }
     let yr = 2025
@@ -336,23 +335,17 @@ struct EditedFallbackTests {
       assetId: "plain", variant: .original, year: yr, month: mo, relPath: rel,
       filename: "PLAIN.HEIC", exportedAt: now)
 
-    // Scope: 3 photos total, 2 adjusted (edit-ok + fallback), 1 unedited.
-    let summary = h.store.sidebarSummary(
-      year: yr, month: mo, totalCount: 3, adjustedCount: 2, selection: .edited,
-      livePhotosPaired: false)
-
-    // .edited formula = editedDone (1: edit-ok) + min(origOnlyAtStem, unedited) (1) +
-    //                   editedFallbackCovered (1) = 3 → fully exported.
-    #expect(summary?.exportedCount == 3)
-    #expect(summary?.totalCount == 3)
-    #expect(summary?.status == .complete)
+    for id in ["edit-ok", "fallback", "plain"] {
+      let asset = TestAssetFactory.makeAsset(id: id, hasAdjustments: id != "plain")
+      #expect(h.store.coverageStatus(asset, settings: .init(selection: .edited)) == .complete)
+    }
   }
 
   /// A `.edited.failed` with the *generic* `editedResourceUnavailableMessage`
   /// (the variant-loop's pre-fallback emission) must NOT contribute to the
   /// fallback bucket — only records carrying the explicit
   /// `editedUnavailableOriginalBackedUpMessage` sentinel count.
-  @Test func sidebarSummaryDoesNotCountGenericSentinelAsFallback() async {
+  @Test func sidebarCoverageDoesNotCountGenericSentinelAsFallback() async {
     let h = await makeHarness()
     defer { h.cleanup() }
     let yr = 2025
@@ -376,7 +369,7 @@ struct EditedFallbackTests {
   /// re-queueing it because it requires both variants `.done`; the sidebar
   /// must agree, or it would advertise 100% while the queue retries forever.
   @Test
-  func sidebarSummaryEditedWithOriginalsDoesNotCountFallbackCoveredRecords() async {
+  func sidebarCoverageEditedWithOriginalsDoesNotCountFallbackCoveredRecords() async {
     let h = await makeHarness()
     defer { h.cleanup() }
     let yr = 2025
@@ -396,11 +389,9 @@ struct EditedFallbackTests {
       reason: .editedUnavailableOriginalBackedUp,
       at: now)
 
-    let summary = h.store.sidebarSummary(
-      year: yr, month: mo, totalCount: 1, adjustedCount: 1,
-      selection: .editedWithOriginals, livePhotosPaired: false)
-    #expect(summary?.exportedCount == 0)
-    #expect(summary?.status == .notExported)
+    let asset = TestAssetFactory.makeAsset(id: "fb", hasAdjustments: true)
+    #expect(
+      h.store.coverageStatus(asset, settings: .init(selection: .editedWithOriginals)) != .complete)
   }
 
   // MARK: - Collection store

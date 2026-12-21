@@ -11,6 +11,7 @@ import Foundation
 enum AutoSyncEvent: Sendable {
   /// User toggled Enable Auto Export.
   case enabledChanged(Bool)
+  case manualQueueStopped(String?)
 
   /// Destination identity, availability, or safety state changed.
   case destinationChanged(DestinationSnapshot)

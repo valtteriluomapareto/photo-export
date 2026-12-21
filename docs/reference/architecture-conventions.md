@@ -4,6 +4,8 @@
 
 Read this before changing the export pipeline, record stores, placement/variant
 models, cancellation ownership, AutoSync publications, or collaborator boundaries.
+For changes to observed UI state or background refresh, start with
+[fine-grained UI state](#fine-grained-ui-state).
 Start with the composition and role map to find the relevant owner, then read the
 contracts and extension recipes that apply to your change.
 
@@ -308,6 +310,71 @@ See [`Views/`](../../photo-export/Views/) for the feature-specific views and the
   resource/render/HEIC-conversion/none dispatch so callers do not scatter media
   kind conditionals throughout the pipeline.
 
+## Fine-grained UI state
+
+**A notification asks the owner to check what changed.** Before adding an observer,
+cache or task, identify the value it serves, its owner, the inputs that can change
+it and the smallest set of consumers that need an update. Apply this rule both
+during exports and while the queue is idle. The sidebar regression in
+[#667](https://github.com/valtteriluomapareto/photo-export/issues/667) illustrates
+why a library-wide revision alone is insufficient for row refresh.
+
+### Choose the scope
+
+| Input | Owner and dependencies | Expected work |
+| --- | --- | --- |
+| Queue activity | Queue coordinator, previous and current placements | Update activity for the affected rows and their summaries. Keep Photos reads running. |
+| Export history write | Record store, asset ID and relevant placements | Recompute affected coverage from known members. Preserve unrelated counts. |
+| Photos change | Library manager, exact fetch scope and media filter | Check membership and content changes. A date move affects both months and their years. An album change can affect several folder summaries. |
+| Navigation structure | Year discovery or collection tree | Discover additions, removals and moves independently of existing row queries. Reuse unchanged children. |
+| Access, destination or settings change | Owner of the changed input | Revoke unsafe results immediately. A destination switch invalidates destination history. Photos membership may remain reusable if its inputs still match. |
+
+### Carry the decision through every layer
+
+1. **Classify each dependency.** For an exact, current query, preserve unchanged
+   results and in-flight work. For a known change, invalidate affected values and
+   recompute dependent summaries. For missing, incomplete or evicted evidence,
+   revalidate the uncertain scope. Fall back to a broader refresh when the owner
+   cannot bound the change. Equal totals can hide replacements, and an empty
+   change log or a filtered grid cannot certify an unfiltered sidebar query.
+2. **Keep identity stable.** Separate the global source revision needed for safety
+   from the revision a view observes. Carry the same scope through cache eviction,
+   task lifetime and result validation. Read observable values in the smallest
+   dependent view. Publish a UI value only when it changes. Preserve the
+   [publisher delivery contract](observation-migration-recipe.md) for AutoSync.
+3. **Bound work.** Share a read across rows, tiles and parents. Release demand
+   when a consumer leaves. Replacing a child must preserve sibling reads even
+   when only the parent is visible. Bound retained snapshots and concurrent reads.
+   Merge affected scopes across bursts, with a maximum scheduling delay.
+   Unrelated events must never reset that deadline. Check ownership and freshness
+   after suspension for successes and failures, including callers sharing a task.
+4. **Separate display from authority.** Use a loading indicator for a first read.
+   During background validation keep trustworthy totals and independent queue
+   activity visible. Withdraw unverified checkmarks immediately. Retain a partial
+   fraction only while its scope, history, settings and total still support it.
+   During an active export, ordinary writes can advance while Photos validates
+   membership. Keep the last partial fraction for the same month and parent
+   until the verified result arrives. Never derive asset counts from variant
+   counters. A grid can retain its previous subtitle and button visibility
+   during a same-scope refresh, but command eligibility requires a complete
+   snapshot. A partial first load cannot supply this fallback.
+   Represent a failed read as unavailable. Clear protected data on loss of access.
+   Export, skip and retry decisions always use current authoritative state.
+
+### Verify visible behavior and cost
+
+With warm data, drive irrelevant events through the production observation
+boundary. Expect zero new tasks, reads, cancellations or UI publications for
+proven unchanged rows. Measure discovery scans and retained observations
+separately. Check intermediate rendered counts and symbols together, since the
+same accessibility label can describe multiple visual states.
+
+Mix a real change into a sustained burst. Hold a sibling read, switch consumers
+and deliver obsolete successes and errors last. Verify bounded scheduling,
+shared work, progress for unrelated reads and convergence after the last event.
+Include empty scopes, equal-count replacements and access changes. Use a
+controlled clock and work counts for deterministic tests.
+
 ## Cross-cutting contracts
 
 These three contracts bind every collaborator. Break one and you break either the AutoSync seam, cancellation safety, or the threading model.
@@ -326,10 +393,15 @@ func bumpGeneration()
 
 **Rule**: every async task that mutates state captures `let gen = generation` *synchronously* before the first `await`, then uses `[weak self]` + `guard self.isCurrent(gen) else { return }` at every checkpoint. Throwing paths use `try throwIfCancelledOrStale(gen)`.
 
+Interactive starts use `ExportCommands.request`. Confirmation binds the original action to the
+automatic run UUID and destination. Stop binds to the queue batch UUID. Before manual teardown,
+`AutoSyncManager.holdAfterManualStop()` records a per-destination hold so synchronous idle
+publication cannot restart pending work. Stopping automatic work explicitly disables Auto Export.
+
 **Which methods bump generation** (and so cancel anything running under the old gen):
 
 - `cancelAndClear()` (on `ExportManager`, via `queueCoordinator.bumpGeneration()`)
-- `interruptForDestinationUnavailable()` (same path)
+- `interruptForDestinationUnavailable()` parks eligible interactive requests via `queueCoordinator.park()`. Awaitable runs still tear down. Parking invalidates the generation and preserves the dispatched head before waiting for producers, physical commits and history acknowledgements. Only explicit Resume can rebind requests after folder, history and file checks. Recovery lives in memory for the session.
 - `supersedeForManualRun()` (same path)
 - `cancelAutoSyncRun()` (same path; only while an AutoSync-sourced run is active). `AutoSyncManager.setEnabled(false)` calls it after the reducer is disabled, so turning Auto Export off stops the automatic run in progress; manual exports keep running.
 - `cancelImport()` (on `ImportCoordinator`, via the injected `queueCoordinator` reference)
@@ -369,7 +441,9 @@ old-operation state writes after that publication. Scope release still waits for
 Cancelling the import reaches the detached backup scan, which stops before its next directory
 entry, file entry or `videos/` check.
 Retry preserves timeline-only compatibility when the collection store is unconfigured, but waits
-for recovery if either history store has failed. Scanner matching error propagation is unchanged.
+for recovery if either history store has failed. A failed Photos read for a Timeline month or either neighbor aborts matching before adoption
+or reconciliation in either store. Empty months are valid. A failed Same Folder check keeps
+the verification hold until a successful retry or an explicit folder decision.
 An import started while either history is `.loading` (right after a destination change) claims
 `isImporting` at once, so exports stay held, then waits for both stores to settle and rechecks
 its UUID, generation and both stores' destination; a destination change abandons it. A timeline
@@ -380,14 +454,18 @@ still refuses synchronously.
 
 ### Final file commit boundary
 
-Every byte-producing attempt (PhotoKit resource, render, HEIC conversion or reuse)
-owns a short hidden UUID stage adjacent to its final destination. HEIC source bytes
+Ordinary byte-producing attempts (PhotoKit resource, render, HEIC conversion or reuse)
+own a short hidden UUID stage adjacent to the final destination. During verified recovery,
+the producer instead uses a local temporary URL so a delayed path lookup cannot target
+a replacement folder. The IO worker copies the finished bytes to an exclusive adjacent
+stage through a retained directory descriptor. It removes that stage through the same
+descriptor after checking its identity. The normal final-move and history checks still apply. HEIC source bytes
 use a side-file derived from that attempt's stage. Physical producers may outlive
 Task cancellation: cleanup removes only their own stages, producer errors recheck
 generation before reaching outcome recording, and HEIC materialization rechecks before
 starting conversion. Callers also recheck after exporter awaits and before failure/fallback
-mutations. The legacy fixed `.tmp` sweep remains for older builds; unique crash leftovers
-are not automatically scavenged. Staging paths never determine final filenames.
+mutations. Cleanup uses a nonrecursive unlink, including for the legacy fixed `.tmp` name.
+A directory at that name must survive. Unique crash leftovers are not automatically scavenged. Staging paths never determine final filenames.
 
 The final move never replaces an existing file. `FileIOService.moveItemAtomically` refuses an
 existing destination with `Export` code 2 ("Destination already exists"), which classifies as a
@@ -640,9 +718,11 @@ var exportRunStatePublisher: AnyPublisher<ExportRunState, Never> {
     activeRunContextBridge.publisher, isRunningBridge.publisher,
     queueCountBridge.publisher, isPreparingExportBridge.publisher
   )
-  .map { context, isRunning, queueCount, isPreparingExport in
+  .combineLatest(recovery.held)
+  .map { state, holding in
+    let (context, isRunning, queueCount, isPreparingExport) = state
     let manualFireAndForget =
-      context == nil && (isRunning || queueCount > 0 || isPreparingExport)
+      context == nil && (holding || isRunning || queueCount > 0 || isPreparingExport)
     return ExportRunState(
       activeContext: context,
       isManualActive: context?.source == .manual || manualFireAndForget,
@@ -654,7 +734,7 @@ var exportRunStatePublisher: AnyPublisher<ExportRunState, Never> {
 }
 ```
 
-The `CombineLatest4` over `(activeRunContext, isRunning, queueCount, isPreparingExport)` is the AutoSync contract. Each is held in an `ObservableCombineBridge`, which delivers exactly as `@Published` does while views track the properties through Observation ([`observation-migration-recipe.md`](observation-migration-recipe.md) §The bridge). The `manualFireAndForget` branch makes toolbar exports (which never set `activeRunContext`) register as `isManualActive` — without it, AutoSync would attempt to start a background run while the toolbar queue was busy. `isPreparingExport` is true while any export scan, single-scope or bulk, has not finished queueing, so a start reads as busy from the click, before its first job lands in `pendingJobs` (issues #67 and #507). The same flag is part of `hasActiveExportWork`, which Import Existing Backup and `dispatchFullScopeRun` check. Adding new state to the quadruple is a deliberate, audited change — re-record the [`AutoSyncSeamCharacterizationTests`](../../photo-exportTests/AutoSyncSeamCharacterizationTests.swift) snapshots only after verifying the new emission sequence is correct.
+The `CombineLatest4` over `(activeRunContext, isRunning, queueCount, isPreparingExport)` combines with the synchronous recovery hold. Publish the hold before parking, so even a queue with only a dispatched job blocks automatic work. An offline Stop uses the original destination ID for the subsequent Auto Export hold. Each of the four inputs is held in an `ObservableCombineBridge`, which delivers exactly as `@Published` does while views track the properties through Observation ([`observation-migration-recipe.md`](observation-migration-recipe.md) §The bridge). The `manualFireAndForget` branch makes toolbar exports (which never set `activeRunContext`) register as `isManualActive` — without it, AutoSync would attempt to start a background run while the toolbar queue was busy. `isPreparingExport` is true while any export scan, single-scope or bulk, has not finished queueing, so a start reads as busy from the click, before its first job lands in `pendingJobs` (issues #67 and #507). The same flag is part of `hasActiveExportWork`, which Import Existing Backup and `dispatchFullScopeRun` check. Adding new state to the quadruple is a deliberate, audited change — re-record the [`AutoSyncSeamCharacterizationTests`](../../photo-exportTests/AutoSyncSeamCharacterizationTests.swift) snapshots only after verifying the new emission sequence is correct.
 
 **Mirror pattern** (contextual excerpts when a coordinator owns state that AutoSync observes through the manager):
 
@@ -829,6 +909,15 @@ or reconciliation; genuinely absent optional videos folders are accepted. A late
 can follow successful matched imports or reconciliation of the other store: there is no
 rollback across stores or import stages.
 
+### Diagnostic log privacy
+
+Mark filenames, paths, identifiers, error text and state payloads `.private` in
+unified logs. Keep action names in the literal message. Counts, durations and
+numeric error codes can use normal numeric interpolation. SwiftLint flags explicit
+`privacy: .public` in app code. The opt-in `ExportMeasurements` stream needs one
+reviewed exception for the local collector. Keep that schema limited to fixed event
+labels, ephemeral session and run IDs, asset ordinals, flags, counts and timings.
+
 ## Host protocol pattern
 
 Collaborators that need cancellation inject `ExportQueueCoordinator` directly.
@@ -909,8 +998,8 @@ Every fire-and-forget export entry point on `ExportManager` has this shape:
 func startExportX(...) {
   // 1. canStartExport(in:logTag:): an import in progress, then a pending `previousBackupMissing`
   //    decision, then the timeline or collection store.
-  // 2. Entry-specific checks: a bulk start refuses while a scan is preparing, empty input
-  //    shows its message, and Month resumes an authorized paused queue instead of scanning.
+  // 2. Reject invalid input and unconfirmed takeover. Manual requests can append while
+  //    scanning or paused. Only explicit Resume restarts a parked queue.
   //    A rejected start keeps messages and counters.
   // 3. prepareExport, with no awaits: capture settings, clear messages, reset counters only
   //    when idle (`!isRunning && !isProcessing && pendingJobs.isEmpty`), capture generation.
@@ -921,7 +1010,7 @@ func startExportX(...) {
 ```
 
 Single-scope starts call `startSingleScopeExport` with their scope name, already-done and
-failure messages, and an enqueue closure that receives the manager, settings and generation.
+failure messages, and an enqueue closure that receives the manager and request.
 An already-complete scan shows its message, an unauthorized scan marks the run incomplete,
 and a throw records the failure through `handleScanFailure`. Favorites is the only
 single-scope start AutoSync runs through `runExport`.
@@ -942,9 +1031,28 @@ assigns a month per dated asset, and a collection resolves one placement and der
 scope from the selection. Completion is checked before retry eligibility. Only a complete,
 nonempty collection scan admits placement metadata; a partial scan appends no jobs or skips.
 
-`ExportSettingsSnapshot` owns the capture policy for selection, Live Photo paired-video export, and video layout. Add future click-time settings to that value and its capture initializer, then consume them where needed; start methods, enqueue helpers and planners transport the same value. `ExportJob` stores it once, with computed compatibility accessors. Only the manager-reading initializer is `@MainActor`; scalar construction and the value itself remain pure. A run-context selection override must never mutate the toolbar selection. HEIC-to-JPEG conversion deliberately remains live at planning/write time and is excluded from this snapshot.
+`ExportSettingsSnapshot` owns the capture policy for selection, Live Photo paired-video export, video layout, and HEIC conversion. Add future click-time settings to that value and its capture initializer, then consume them where needed; start methods, enqueue helpers and planners transport the same value. `ExportJob` references the shared request and exposes the captured settings through computed accessors. Only the manager-reading initializer is `@MainActor`; scalar construction and the value itself remain pure. A run-context selection override must never mutate the toolbar selection.
+
+Each accepted request, including each Auto Export scope, uses its captured conversion setting
+for completion filtering, retry eligibility, variant selection, paired names and writing.
+Coverage queries in the UI continue to follow current preferences. The same edited still
+can be HEIC in one placement and JPEG in another. Reuse compares the recorded filename
+extension with the producer's output format and skips incompatible sources.
 
 ## Manual export feedback
+
+The bottom bar reads one `ExportProgressState.Presentation`. It coalesces per-file
+updates over 200 ms and flushes phase transitions within the owning synchronous
+source transaction. A requested pause while writing means Pausing. A scan may
+still be active at equal job counters. Only actual drain after all scans can
+finish a run. Destination interruption and confirmed Stop retain distinct notices.
+
+Queue Details and Stop use `QueueReceipt`, an in-memory value snapshot of accepted
+requests in submission order. A group owns its admitted jobs even when another
+request shares work. Processed equals settled placements. History matches and
+pre-admission deferrals never increase processed or unfinished counts. An
+incomplete scan can have additional unknown work. Only failed variants retain
+identifiers for a destination-specific View Issues check.
 
 Manual terminal feedback lives on `ExportProgressState.manualSummary`, not on the
 AutoSync run publications. Legacy actions keep their nil `activeRunContext` and do not
@@ -954,10 +1062,29 @@ drain before publishing the outcome. A temporarily empty queue can still have a 
 or album scan outstanding. Private feedback totals survive that interval independently
 of the legacy queue counters.
 
-Manual failure counts are placement jobs: compare failure signals around each serialized,
-owned export and credit the job only after its post-export persistence flush. Multiple
-variant failures count once there; `ExportRunSummary.failedCount` retains its existing
-per-variant meaning. Latch scan/authorization reasons across appended actions.
+Each accepted start creates an in-memory `ExportRequest`. Appended starts share a batch ID,
+even during a temporarily empty queue. Preparation tasks register immediately and wait on the preceding scan within the generation.
+Teardown detaches this chain. A new generation can proceed while old library reads finish.
+`ExportReservations` owns queued and active variants per destination, root, placement and asset.
+Reserve only after the whole scope succeeds. A later request shares compatible outputs and can
+add missing variants. Completed claims survive only for scans submitted before settlement.
+This preserves group attribution across a history flush without suppressing a later explicit retry.
+Layout preferences never invalidate existing coverage. Paused additions retain the queue and
+its captured settings until explicit Resume.
+The manager retains just the current or most recent batch. Request IDs own preparation
+tasks. Generation still governs cancellation. Check both the selected root and the relevant
+store's stable destination ID before admission and before crediting a job. A cancelled
+commit can still reach its original history without updating a replacement request.
+
+Count previously complete and retry-deferred items only after a scope finishes scanning.
+A failed or denied scan leaves discovery incomplete. Known remaining work includes
+the active writer until its history flush succeeds or the job fails. Each writer owns
+`ExportJobEffects`. A move, including a copy into another placement, counts as a write.
+Adoption alone, verified interrupted files and jobs completed by an earlier request add
+no new export. Count partial failures within failed items and deduplicate failure signals
+per variant within the job. A partially deferred job stays deferred. The existing
+`ExportRunSummary.failedCount` retains its automatic per-signal meaning. Manual summaries
+aggregate settled placement jobs across requests. Keep scan errors across appended actions.
 Persistence teardown snapshots a stopped outcome before clearing ownership. Cancellation,
 supersession and destination interruption clear feedback. Dismissal and success expiry
 retire the terminal row without resetting coordinator counters or revealing old N/N UI.
@@ -1091,7 +1218,7 @@ production code.
 
 1. Add the public method on `ExportManager` following the canonical shape above.
 2. If it routes through an existing `enqueueX(...)` helper, you are done — record-store dispatch, dedup, queue handoff are already correct.
-3. If it needs a new `enqueueX(...)` helper, write that private method too. It should be `async throws`, take `settings: ExportSettingsSnapshot` (passed intact) and `generation: Int`, call `try throwIfCancelledOrStale(gen)` after the PhotoKit fetch, and end with `queueCoordinator.enqueue(jobs)` (NOT a direct `pendingJobs.append`).
+3. Give any new private `async throws` enqueue helper the accepted `ExportRequest`. Preserve generation checks after awaits, call `try checkRequest(request)` before admission and use `admit(_:request:scanned:deferred:)` to record the complete scope and enqueue its jobs together.
 4. Add a unit test that asserts the generation guard fires when the run is cancelled mid-await.
 
 ### Adding a new export placement kind

@@ -159,11 +159,14 @@ import Testing
     }
 
     private struct SidebarHost: View {
+      @State private var sidebarNavigation = SidebarNavigation()
       let service: FakePhotoLibraryService
       @State var selection: Set<LibrarySelection>
       var body: some View {
-        TimelineSidebarView(selectionSet: $selection, photoLibraryService: service)
-          .frame(width: 260)
+        TimelineSidebarView(
+          selectionSet: $selection, photoLibraryService: service, navigation: sidebarNavigation
+        )
+        .frame(width: 260)
       }
     }
 
@@ -213,13 +216,72 @@ import Testing
       }
     }
 
-    private func run(_ layout: Layout) async throws -> MainThreadBenchMeter.Measurement {
+    // The local runner supplies a bounded block of preordered trials. No mailbox,
+    // app preferences or live Photos resources are involved.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["PE_PROFILE_PLAN"] != nil))
+    func pairedExport() async throws {
+      let environment = ProcessInfo.processInfo.environment
+      try #require(environment["CI"] != "true")
+      let encoded = try #require(environment["PE_PROFILE_PLAN"])
+      let data = try #require(encoded.data(using: .utf8))
+      let steps = try #require(try JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+      try #require((1...60).contains(steps.count))
+      for var step in steps {
+        try Task.checkCancellation()
+        try #require(step["fixture"] as? String == "P08-2025-06-v1")
+        let layout = try #require(Layout(rawValue: step["layout"] as? String ?? ""))
+        try #require(layout == .fullWindow || layout == .noUI)
+        let mode = try #require(step["mode"] as? String)
+        try #require(["normal", "delay", "off"].contains(mode))
+        let process = ProcessInfo.processInfo
+        try #require(process.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue)
+        let measurement = try await run(layout, mode: mode)
+        step["thermal"] = process.thermalState.rawValue
+        try #require(process.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue)
+        step["committed"] = 60
+        step["outcome"] = "complete"
+        step["wallMs"] = measurement.wall * 1000
+        if mode == "off" {
+          step["busyMs"] = NSNull()
+        } else {
+          step["busyMs"] = measurement.busy * 1000
+        }
+        let result = try JSONSerialization.data(withJSONObject: step, options: [.sortedKeys])
+        let line = try #require(String(data: result, encoding: .utf8))
+        print("PE_SAMPLE " + line)
+      }
+    }
+
+    private func verifyExport(
+      ids: Set<String>, root: URL, destination: URL
+    ) async throws {
+      let restored = ExportRecordStore(baseDirectoryURL: root)
+      defer { restored.drainSynchronously() }
+      await restored.configureAndWait(for: "A")
+      try #require(restored.state == .ready)
+      try #require(ids.count == 60)
+      try #require(Set(restored.recordsById.keys) == ids)
+      let folder = destination.appendingPathComponent("2025/06")
+      let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+      try #require(Set(names) == Set(ids.map { "IMG_\($0).HEIC" }))
+      for id in ids {
+        let record = try #require(restored.recordsById[id])
+        let filename = "IMG_\(id).HEIC"
+        try #require(record.variants[.original]?.status == .done)
+        try #require(record.variants[.original]?.filename == filename)
+        let bytes = try Data(contentsOf: folder.appendingPathComponent(filename))
+        try #require(bytes == Data(repeating: 7, count: 12))
+      }
+    }
+
+    private func run(_ layout: Layout, mode: String? = nil) async throws
+      -> MainThreadBenchMeter.Measurement
+    {
       let root = TestScratch.directory("MainThreadBenchHosted")
       let defaults = TestScratch.defaults("MainThreadBenchHosted")
       defaults.set(true, forKey: "hasCompletedOnboarding")
-      let now = Date()
-      let year = Calendar.current.component(.year, from: now)
-      let month = Calendar.current.component(.month, from: now)
+      let year = 2025
+      let month = 6
       let service = BulkLibraryFixture.makeFakeLibrary(
         timelineAssets: 50 * 11 + 60, years: year...year,
         largeMonths: [(year: year, month: month, count: 60)])
@@ -282,6 +344,10 @@ import Testing
           }
         }
         .overlay(alignment: .bottomTrailing) { BarrierView(barrier: barrier, counter: counter) }
+        .environment(
+          \.controlLibrarySurface,
+          .init(section: .timeline, selection: .timelineMonth(year: year, month: month))
+        )
         .environment(library).environment(timeline).environment(collections)
         .environment(manager).environment(manager.progressState).environment(whatsNew)
         .environmentObject(destinationManager).environmentObject(autoSync)
@@ -299,7 +365,7 @@ import Testing
         } else if layout == .grid || layout == .fullWindow {
           try #require(
             await observe(in: window) {
-              NativeViewAccess.containsText("0/60 exported", in: hostedWindow)
+              NativeViewAccess.containsText("0 of 60 photos exported", in: hostedWindow)
                 && !service.startCachingCalls.isEmpty
             })
         }
@@ -318,9 +384,11 @@ import Testing
           })
       }
       let meter = MainThreadBenchMeter()
-      meter.start()
+      meter.start(measuringTurns: mode != "off")
       manager.startExportMonth(year: year, month: month)
       await manager.waitForQueueDrained()
+      // Exercise the resumed observer after the writer's asynchronous waits.
+      if mode == "delay" { usleep(600_000) }
       try await timeline.flush()
       try await collections.flush()
       timeline.flushPendingNotifications()
@@ -333,7 +401,20 @@ import Testing
           })
       }
       let measurement = meter.stop()
-      #expect(manager.totalJobsCompleted == 60)
+      try #require(manager.totalJobsCompleted == 60)
+      if mode != nil {
+        try #require(manager.totalJobsEnqueued == 60)
+        try #require(manager.progressState.manualSummary?.failedCount == 0)
+        let assets = try #require(service.assetsByYearMonth["2025-6"])
+        try await verifyExport(
+          ids: Set(assets.map(\.id)), root: root, destination: destination.rootURL)
+        if let window {
+          try #require(
+            await observe(in: window) {
+              NativeViewAccess.containsText("60 of 60 photos exported", in: window)
+            })
+        }
+      }
       return measurement
     }
   }

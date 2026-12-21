@@ -72,50 +72,36 @@ struct MonthContentView: View, Equatable {
       // swiftlint:disable:next redundant_discardable_let
       let _ = bodyCounter?.record("month-grid-body")
     #endif
-    VStack(alignment: .leading, spacing: 12) {
-      // Header with Month and Year
-      Text("\(MonthFormatting.name(for: month)) \(String(year))")
-        .font(.title2)
-        .fontWeight(.semibold)
-        .padding(.top, 8)
-
-      // Export summary with action
-      HStack {
-        TimelineGridSummary(
-          assets: viewModel.assets, hasCompleteSnapshot: viewModel.hasCompleteSnapshot,
-          versionSelection: versionSelection, livePhotosPaired: livePhotosPaired
-        )
-        .equatable()
-        Spacer()
-        AutoSyncAwareExportButton("Export Month") {
-          onExportMonth()
-        }
-        .buttonStyle(.bordered)
-        .disabled(!availability.canStart)
-        .help(exportHelp)
-      }
+    VStack(alignment: .leading, spacing: 0) {
+      AssetGridSummary(
+        assets: viewModel.assets,
+        snapshot: viewModel.snapshot(
+          for: .timeline(year: year, month: month)),
+        versionSelection: versionSelection, livePhotosPaired: livePhotosPaired,
+        placement: .timeline(year: year, month: month), availability: availability,
+        scope: "\(MonthFormatting.name(for: month)) \(String(year))", title: "Export Month",
+        help: exportHelp, action: onExportMonth
+      ).equatable()
 
       // Grid of thumbnails
       ScrollView {
-        let columns = [
-          GridItem(.adaptive(minimum: 100, maximum: 160), spacing: 10, alignment: .top)
-        ]
-        LazyVGrid(columns: columns, spacing: 10) {
+        LazyVGrid(columns: ThumbnailView.columns, spacing: ThumbnailView.spacing) {
           ForEach(viewModel.assets) { asset in
             TimelineAssetTile(
-              asset: asset, versionSelection: versionSelection, livePhotosPaired: livePhotosPaired,
+              asset: asset, placement: .timeline(year: year, month: month),
+              versionSelection: versionSelection, livePhotosPaired: livePhotosPaired,
               selectedAsset: $selectedAsset, onSelect: { viewModel.select(assetId: asset.id) })
           }
         }
         .scrollTargetLayout()
-        .padding(.top, 4)
+        .padding(6)
       }
       .environment(\.gridThumbnailAssets, viewModel.thumbnailAssets)
       .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.01) { ids in
         Task { await viewModel.updateVisibleAssetIDs(ids) }
       }
     }
-    .padding(.horizontal)
+    .padding(.horizontal, 14)
     .overlay(overlayViews)
     .task(id: "\(year)-\(month)") {
       let query = PhotoLibraryQuery(scope: .timeline(year: year, month: month))

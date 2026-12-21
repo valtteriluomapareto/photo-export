@@ -76,7 +76,7 @@ struct ExportRecordsDirectoryCoordinator {
     if newDirExists {
       if let firstConflict = existingLegacy.first {
         logger.error(
-          "Conflict: ExportRecords/\(newId, privacy: .public)/ and legacy ExportRecords/\(firstConflict.id, privacy: .public)/ both exist; using <newId>, legacy directory left untouched."
+          "Conflict: ExportRecords/\(newId, privacy: .private)/ and legacy ExportRecords/\(firstConflict.id, privacy: .private)/ both exist; using <newId>, legacy directory left untouched."
         )
         return .failure(.conflict(newId: newId, legacyId: firstConflict.id))
       }
@@ -87,12 +87,12 @@ struct ExportRecordsDirectoryCoordinator {
       do {
         try fileManager.moveItem(at: firstLegacy.url, to: newDir)
         logger.info(
-          "Migrated ExportRecords/\(firstLegacy.id, privacy: .public)/ → ExportRecords/\(newId, privacy: .public)/"
+          "Migrated ExportRecords/\(firstLegacy.id, privacy: .private)/ → ExportRecords/\(newId, privacy: .private)/"
         )
         return .success(())
       } catch {
         logger.error(
-          "Failed to migrate legacy ExportRecords directory: \(error.localizedDescription, privacy: .public)"
+          "Failed to migrate legacy ExportRecords directory: \(error.localizedDescription, privacy: .private)"
         )
         return .failure(.migrationFailed(message: error.localizedDescription))
       }

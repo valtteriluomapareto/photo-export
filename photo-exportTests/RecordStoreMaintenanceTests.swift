@@ -414,10 +414,7 @@ struct RecordStoreMaintenanceTests {
         #expect(f.collections.summary(for: f.placement).totalCount == 0)
       } else {
         #expect(f.timeline.recordsById.isEmpty)
-        #expect(
-          f.timeline.sidebarSummary(
-            year: 2026, month: 10, totalCount: 1, adjustedCount: 0, selection: .edited,
-            livePhotosPaired: false)?.exportedCount == 0)
+        #expect(!f.timeline.hasSavedFiles(year: 2026, month: 10))
       }
       #expect(f.closed)
       f.replacement.release()

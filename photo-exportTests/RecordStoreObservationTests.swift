@@ -32,13 +32,9 @@ struct RecordStoreObservationTests {
       case .timelineMonthAssets:
         _ = f.timeline.monthSummary(assets: [f.asset], selection: .edited, livePhotosPaired: false)
       case .timelineSidebar:
-        _ = f.timeline.sidebarSummary(
-          year: 2026, month: 9, totalCount: 1, adjustedCount: 0,
-          selection: .edited, livePhotosPaired: false)
+        _ = f.timeline.sidebarHistory(for: [.timeline(year: 2026, month: 9)])
       case .timelineSidebarYear:
-        _ = f.timeline.sidebarYearExportedCount(
-          year: 2026, totalCountsByMonth: [9: 1], adjustedCountsByMonth: [9: 0],
-          selection: .edited, livePhotosPaired: false)
+        _ = f.timeline.sidebarHistory(for: (1...12).map { .timeline(year: 2026, month: $0) })
       case .collectionDestination: _ = f.collections.destinationId
       case .collectionCurrentPlacement:
         _ = f.collections.currentPlacement(for: .favorites, collections: [])
@@ -169,12 +165,15 @@ struct RecordStoreObservationTests {
     let f = await Fixture()
     await withCleanup {
       @MainActor func isExported() -> Bool {
-        if collection {
-          return f.collections.isExportedForTile(
-            asset: f.asset, placement: f.placement, selection: .edited, livePhotosPaired: false)
-        }
-        return f.timeline.isExportedForTile(
-          asset: f.asset, selection: .edited, livePhotosPaired: false)
+        let history =
+          collection
+          ? f.collections.tileHistory(assetId: f.asset.id, placement: f.placement)
+          : f.timeline.tileHistory(assetId: f.asset.id)
+        return history.status(
+          for: f.asset, placement: collection ? f.placement : .timeline(year: 2026, month: 9),
+          kind: collection ? f.placement.kind : .timeline, settings: .init(selection: .edited),
+          manager: nil
+        ).state == .complete
       }
       #expect(isExported())
       let tile = ObservationProbe { _ = isExported() }
@@ -263,9 +262,7 @@ struct RecordStoreObservationTests {
         if collection {
           _ = f.collections.summary(for: f.placement)
         } else {
-          _ = f.timeline.sidebarSummary(
-            year: 2026, month: 9, totalCount: 1, adjustedCount: 0, selection: .edited,
-            livePhotosPaired: false)
+          _ = f.timeline.sidebarHistory(for: [.timeline(year: 2026, month: 9)])
         }
       }
       if collection {

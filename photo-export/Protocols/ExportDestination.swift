@@ -7,6 +7,10 @@ protocol ExportDestination: AnyObject {
   var selectedFolderURL: URL? { get }
   var canExportNow: Bool { get }
   var canImportNow: Bool { get }
+  var recoveryFolder: RecoveryFolder? { get }
+  var recoveryRevision: Int { get }
+  var verifiesPhysicalFolder: Bool { get }
+  func refreshRecoveryFolder()
 
   /// Resolves a relative directory path under the export root, optionally creating it.
   ///
@@ -49,6 +53,11 @@ protocol ExportDirectoryResolving: Sendable {
 }
 
 extension ExportDestination {
+  var recoveryFolder: RecoveryFolder? { nil }
+  var recoveryRevision: Int { 0 }
+  var verifiesPhysicalFolder: Bool { false }
+  func refreshRecoveryFolder() {}
+
   func waitForValidation() async {}
 
   func captureDirectoryAccess(generation: Int) throws -> any ExportDirectoryResolving {

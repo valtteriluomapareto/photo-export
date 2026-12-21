@@ -19,6 +19,119 @@ struct EmptyRunMessageTests {
     return (h.manager, h.photoLib, h.dest, h.store)
   }
 
+  @Test func emptyPhotosScansDoNotClaimCompletedHistory() async {
+    let (manager, _, destination, _) = await makeTestHarness()
+    defer { destination.cleanup() }
+    manager.startExportFavorites()
+    await manager.waitForQueueDrained()
+    #expect(manager.emptyRunMessage == "No photos or videos to export.")
+    manager.startExportAll()
+    await manager.waitForQueueDrained()
+    #expect(manager.emptyRunMessage == "No photos or videos to export.")
+    #expect(manager.progressState.presentation.receipt?.groups.first?.state == .empty)
+  }
+
+  @Test func selectedEmptyFoldersCannotClaimCompletedHistory() async {
+    let (manager, photos, destination, _) = await makeTestHarness()
+    defer { destination.cleanup() }
+    photos.collectionTree = ["A", "B"].map { id in
+      PhotoCollectionDescriptor(
+        id: "folder:\(id)", localIdentifier: id, title: id, kind: .folder,
+        pathComponents: [], children: [])
+    }
+    manager.startExportCollectionsSelection(items: [
+      .folder(collectionId: "A"), .folder(collectionId: "B"),
+    ])
+    await manager.waitForQueueDrained()
+    #expect(manager.emptyRunMessage == "No photos or videos to export.")
+  }
+
+  @Test func noAlbumsAndNoFavoritesIsDifferentFromCompleteHistory() async {
+    let (manager, photos, destination, _) = await makeTestHarness()
+    defer { destination.cleanup() }
+    manager.startExportAllUserCollections()
+    await manager.waitForQueueDrained()
+    #expect(manager.emptyRunMessage == "No albums to export.")
+    photos.favoritesAssets = [TestAssetFactory.makeAsset(id: "favorite")]
+    let placement = ExportPlacement.favorites()
+    manager.collectionExportRecordStore.upsertPlacement(placement)
+    manager.collectionExportRecordStore.markVariantExported(
+      assetId: "favorite", placement: placement, variant: .original, filename: "done.JPG",
+      exportedAt: Date())
+    manager.startExportAllUserCollections()
+    await manager.waitForQueueDrained()
+    #expect(manager.emptyRunMessage == "Everything in the selection is already exported.")
+  }
+
+  @Test func stopConfirmationCannotCancelReplacementBatch() async throws {
+    let (manager, photos, destination, _) = await makeTestHarness()
+    defer {
+      manager.cancelAndClear()
+      destination.cleanup()
+    }
+    photos.favoritesAssets = [TestAssetFactory.makeAsset(id: "first")]
+    manager.queueCoordinator.pause()
+    manager.startExportFavorites()
+    for task in manager.currentPreparationTasks { await task.value }
+    let old = try #require(ExportCommands.Stop(manager))
+    #expect(old.remaining(manager) == 1)
+    photos.favoritesAssets.append(TestAssetFactory.makeAsset(id: "next"))
+    manager.startExportFavorites()
+    for task in manager.currentPreparationTasks { await task.value }
+    #expect(old.remaining(manager) == 2)
+    old.confirm(manager, autoSync: AutoSyncManager())
+    let receipt = try #require(manager.progressState.presentation.receipt)
+    #expect(receipt.remaining == 2)
+    #expect(receipt.groups.map(\.shared) == [0, 1])
+    #expect(receipt.groups.allSatisfy { $0.state == .stopped })
+    manager.queueCoordinator.pause()
+    manager.startExportFavorites()
+    for task in manager.currentPreparationTasks { await task.value }
+    old.confirm(manager, autoSync: AutoSyncManager())
+    #expect(manager.isPaused && manager.queueCount == 2)
+    #expect(old.remaining(manager) == nil)
+    #expect(manager.progressState.presentation.receipt?.id != receipt.id)
+  }
+
+  @Test func staleAutomaticConsentCannotReplaceANewRun() async throws {
+    let (manager, photos, destination, _) = await makeTestHarness()
+    defer {
+      manager.cancelAndClear()
+      destination.cleanup()
+    }
+    photos.favoritesAssets = [TestAssetFactory.makeAsset(id: "photo")]
+    func launch() async -> Task<ExportRunSummary, Never> {
+      manager.queueCoordinator.pause()
+      let task = Task {
+        await manager.runExport(
+          context: .init(
+            source: .autoSync, visibility: .background, scope: .favoritesFull, selection: .edited))
+      }
+      _ = await observe { manager.isPaused && manager.queueCount == 1 }
+      return task
+    }
+    let first = await launch()
+    var called = false
+    let consent = try #require(
+      ExportCommands.request(manager, store: .collection, label: "Export Favorites") {
+        called = true
+      })
+    manager.cancelAutoSyncRun()
+    _ = await first.value
+    let second = await launch()
+    consent.confirm(manager)
+    #expect(!called && manager.manualExportShouldConfirmSupersede)
+    let current = try #require(
+      ExportCommands.request(manager, store: .collection, label: "Export Favorites") {
+        called = true
+      })
+    destination.canExportNow = false
+    current.confirm(manager)
+    #expect(!called && manager.manualExportShouldConfirmSupersede)
+    manager.cancelAutoSyncRun()
+    _ = await second.value
+  }
+
   // MARK: - Empty Export Month
 
   @Test func startExportMonthSetsMessageWhenAllAssetsAreAlreadyDone() async throws {

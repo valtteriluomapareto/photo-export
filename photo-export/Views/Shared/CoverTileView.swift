@@ -164,6 +164,7 @@ enum CoverTileFormatting {
     case .folder:
       var parts = ["Folder", title, "\(albumCount) albums"]
       if let photoCount { parts.append("\(photoCount) photos") }
+      if exported { parts.append("fully exported") }
       return parts.joined(separator: ", ")
     case .favorites, .sharedAlbum: return title
     }

@@ -85,19 +85,19 @@ struct ProductionAssetResourceWriter: AssetResourceWriter {
 
     let start = Date()
     Self.logger.debug(
-      "writeResource begin type: \(resolved.type.rawValue) filename: \(resolved.originalFilename, privacy: .public) -> \(url.lastPathComponent, privacy: .public)"
+      "writeResource begin type: \(resolved.type.rawValue) filename: \(resolved.originalFilename, privacy: .private) -> \(url.lastPathComponent, privacy: .private)"
     )
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
       resolved.writeData(url) { error in
         let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
         if let error {
           Self.logger.error(
-            "writeResource failed after \(elapsedMs)ms: \(error.localizedDescription, privacy: .public)"
+            "writeResource failed after \(elapsedMs)ms: \(error.localizedDescription, privacy: .private)"
           )
           continuation.resume(throwing: error)
         } else {
           Self.logger.debug(
-            "writeResource success after \(elapsedMs)ms -> \(url.lastPathComponent, privacy: .public)"
+            "writeResource success after \(elapsedMs)ms -> \(url.lastPathComponent, privacy: .private)"
           )
           continuation.resume(returning: ())
         }

@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Sheet view that shows import progress and results for "Import Existing Backup…".
 struct ImportView: View {
+  @State private var prompt: ExportCommands.Takeover?
   @Environment(ExportManager.self) private var exportManager
   @Environment(ExportRecordStore.self) private var exportRecordStore
   @Environment(CollectionExportRecordStore.self) private var collectionExportRecordStore
@@ -177,7 +178,7 @@ struct ImportView: View {
   // MARK: - Result View
 
   private func resultView(_ report: ImportReport) -> some View {
-    let recognized = report.matchedCount + report.collectionMatchedCount
+    let recognized = ImportPresentation.matchedFiles(report)
     return VStack(spacing: 16) {
       Image(systemName: recognized > 0 ? "checkmark.circle.fill" : "info.circle.fill")
         .font(.system(size: 36))
@@ -202,7 +203,9 @@ struct ImportView: View {
 
       if recognized > 0 {
         Text(
-          "The app now recognizes \(recognized) previously exported files. Future exports will skip these files."
+          recognized == 1
+            ? "The app recognizes one previously exported file. Future exports will skip it."
+            : "The app now recognizes \(recognized) previously exported files. Future exports will skip these files."
         )
         .font(.caption)
         .foregroundColor(.secondary)
@@ -218,6 +221,13 @@ struct ImportView: View {
         .multilineTextAlignment(.center)
       }
 
+      Text(
+        "Export remaining photos and videos to Timeline. Export Favorites and albums separately from Collections."
+      )
+      .font(.caption)
+      .foregroundStyle(.secondary)
+      .multilineTextAlignment(.center)
+
       HStack(spacing: 12) {
         Button("Close") {
           dismiss()
@@ -225,16 +235,17 @@ struct ImportView: View {
         .buttonStyle(.bordered)
         .keyboardShortcut(.cancelAction)
 
-        Button("Export Remaining") {
-          dismiss()
-          // Brief delay to let the sheet dismiss before starting export
-          Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 300_000_000)
+        Button("Export Remaining Timeline") {
+          prompt = ExportCommands.request(
+            exportManager, store: .timeline, label: "Export Remaining Timeline"
+          ) {
+            dismiss()
             exportManager.startExportAll()
           }
         }
         .buttonStyle(.borderedProminent)
-        .disabled(!timelineExportAvailability.canStart)
+        .disabled(!ExportCommands.canStart(exportManager, store: .timeline))
+        .exportTakeover($prompt, manager: exportManager)
         .help(
           timelineExportAvailability.unavailableHelp(
             destinationHelp: exportDestinationManager.exportUnavailableHelp) ?? "")

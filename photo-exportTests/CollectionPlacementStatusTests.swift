@@ -12,10 +12,14 @@ import Testing
     enum Change: CaseIterable { case rename, ancestorRename, move, sharedRename }
 
     @Observable
-    final class RenderTick { var value = 0 }
+    final class RenderTick {
+      var value = 0
+      var nextFolder: String?
+    }
 
     @MainActor
     private struct Host: View {
+      @State private var sidebarNavigation = SidebarNavigation()
       let service: FakePhotoLibraryService
       let manager: ExportManager
       let selection: LibrarySelection
@@ -33,8 +37,10 @@ import Testing
       var body: some View {
         HStack(alignment: .top) {
           if showsSidebar {
-            CollectionsSidebarView(selectionSet: $sidebarSelection, exportManager: manager)
-              .frame(width: 260)
+            CollectionsSidebarView(
+              selectionSet: $sidebarSelection, exportManager: manager, navigation: sidebarNavigation
+            )
+            .frame(width: 260)
           }
           if showsCollectionPane {
             CollectionContentView(
@@ -45,7 +51,8 @@ import Testing
           }
           if let folderId, showsFolderPane {
             FolderContentView(
-              folderId: folderId, title: "Current folder", selection: $folderSelection,
+              folderId: tick.nextFolder ?? folderId, title: tick.nextFolder ?? "Current folder",
+              selection: $folderSelection,
               selectedAsset: $selectedAsset, photoLibraryService: service
             ).frame(width: 350)
           }
@@ -265,7 +272,9 @@ import Testing
       try #require(
         await observe(in: f.window) {
           badge("1", id: "album:other", in: f)
-            && badge(folder ? "1/2" : "1", id: folder ? "folder:folder" : "album:target", in: f)
+            && badge(
+              folder ? "1 of 2 photos exported" : "1",
+              id: folder ? "folder:folder" : "album:target", in: f)
         })
       try await f.barrier()
       let otherBodies = f.counter.count(for: "collection-row-body:album:other")
@@ -277,7 +286,9 @@ import Testing
       let revisionKey = "sidebar-publication:\(f.records.mutationCounter)"
       try #require(
         await observe(in: f.window) {
-          badge("Fully exported", id: folder ? "folder:folder" : "album:target", in: f)
+          badge(
+            folder ? "2 of 2 photos exported" : "1 of 1 photo exported",
+            id: folder ? "folder:folder" : "album:target", in: f)
             && f.counter.count(for: revisionKey) > 0
         })
       try await f.barrier()
@@ -285,113 +296,68 @@ import Testing
       #expect(f.counter.count(for: changedBodyKey) - changedBodies <= 1)
     }
 
-    @Test func coalescedChildChangesLeaveNetZeroFolderBadgeQuiet() async throws {
+    @Test func historyChangesOnlyOnFirstAndLastRecord() async throws {
       let f = try await Fixture(change: .ancestorRename, notificationClock: TestClock())
       defer { f.close() }
       let stable = try #require(f.unchanged)
-      let folder = try #require(f.currentTree.first)
-      let target = try #require(folder.children.first { $0.localIdentifier == "target" })
-      let unchanged = try #require(folder.children.first { $0.localIdentifier == "stable" })
-      f.set(f.current, .done)
-      f.set(stable, .inProgress, assetId: "unchanged-asset")
-      f.records.flushPendingNotifications()
-      let folderStatus = f.records.sidebarStatus(for: folder)
-      let targetStatus = f.records.sidebarStatus(for: target)
-      let stableStatus = f.records.sidebarStatus(for: unchanged)
-      let folderProbe = ObservationProbe { _ = folderStatus.value }
-      let targetProbe = ObservationProbe { _ = targetStatus.value }
-      let stableProbe = ObservationProbe { _ = stableStatus.value }
+      let target = ObservationProbe { _ = f.records.hasSidebarHistory(for: f.current) }
+      let other = ObservationProbe { _ = f.records.hasSidebarHistory(for: stable) }
       defer {
-        folderProbe.stop()
-        targetProbe.stop()
-        stableProbe.stop()
+        target.stop()
+        other.stop()
       }
-      f.set(f.current, .inProgress)
-      f.set(stable, .done, assetId: "unchanged-asset")
-      #expect(targetStatus.value.exportedCount == 1)
-      #expect(stableStatus.value.exportedCount == 0)
+      f.set(f.current, .failed)
       f.records.flushPendingNotifications()
-      #expect(folderStatus.value.exportedCount == 1)
-      #expect(folderProbe.changeCount == 0)
-      #expect(targetStatus.value.exportedCount == 0)
-      #expect(stableStatus.value.exportedCount == 1)
-      // Each source publication replaces one equatable snapshot per changed row.
-      #expect(targetProbe.changeCount > 0 && targetProbe.changeCount <= 1)
-      #expect(stableProbe.changeCount > 0 && stableProbe.changeCount <= 1)
+      #expect(f.records.hasSidebarHistory(for: f.current))
+      #expect(target.changeCount == 1)
+      f.set(f.current, .done)
+      f.records.flushPendingNotifications()
+      f.records.remove(assetId: "changed-asset", placement: f.current)
+      f.set(f.current, .inProgress)
+      f.records.flushPendingNotifications()
+      #expect(target.changeCount == 1)
+      f.records.remove(assetId: "changed-asset", placement: f.current)
+      f.records.flushPendingNotifications()
+      #expect(!f.records.hasSidebarHistory(for: f.current))
+      #expect(target.changeCount == 2)
+      #expect(other.changeCount == 0)
     }
 
-    enum BadgeReentry: CaseIterable { case identicalTree, firstBadgeFlush }
-
-    @Test(arguments: BadgeReentry.allCases)
-    func reentrantPublicationDeliversBothPendingBadges(reentry: BadgeReentry) async throws {
+    @Test func reentrantPublicationDeliversBothHistoryChanges() async throws {
       let f = try await Fixture(change: .ancestorRename, notificationClock: TestClock())
       defer { f.close() }
       let stable = try #require(f.unchanged)
-      let folder = try #require(f.currentTree.first)
-      let target = try #require(folder.children.first { $0.localIdentifier == "target" })
-      let unchanged = try #require(folder.children.first { $0.localIdentifier == "stable" })
-      f.set(f.current, .inProgress)
-      f.set(stable, .inProgress, assetId: "unchanged-asset")
-      f.records.flushPendingNotifications()
-      f.records.updateSidebarCollections(f.currentTree)
-      let targetStatus = f.records.sidebarStatus(for: target)
-      let stableStatus = f.records.sidebarStatus(for: unchanged)
       var reentered = false
-      func reenter(placement: ExportPlacement, assetId: String) {
+      func reenter() {
         guard !reentered else { return }
         reentered = true
-        switch reentry {
-        case .identicalTree: f.records.updateSidebarCollections(f.currentTree)
-        case .firstBadgeFlush:
-          // Changing another variant preserves this badge's any-done value.
-          f.records.markVariantInProgress(
-            assetId: assetId, placement: placement, variant: .edited, filename: "EDIT.JPG")
-          f.records.flushPendingNotifications()
-        }
+        #expect(f.records.hasSidebarHistory(for: f.current))
+        #expect(f.records.hasSidebarHistory(for: stable))
+        f.set(f.current, .done)
+        f.records.flushPendingNotifications()
       }
-      let targetProbe = ObservationProbe(
-        { _ = targetStatus.value },
-        onChange: {
-          reenter(placement: f.current, assetId: "changed-asset")
-        })
-      let stableProbe = ObservationProbe(
-        { _ = stableStatus.value },
-        onChange: {
-          reenter(placement: stable, assetId: "unchanged-asset")
-        })
+      let target = ObservationProbe(
+        { _ = f.records.hasSidebarHistory(for: f.current) }, onChange: { reenter() })
+      let other = ObservationProbe(
+        { _ = f.records.hasSidebarHistory(for: stable) }, onChange: { reenter() })
       defer {
-        targetProbe.stop()
-        stableProbe.stop()
+        target.stop()
+        other.stop()
       }
-      f.set(f.current, .done)
+      f.set(f.current, .inProgress)
       f.set(stable, .done, assetId: "unchanged-asset")
       f.records.flushPendingNotifications()
       #expect(reentered)
-      #expect(targetStatus.value.exportedCount == 1)
-      #expect(stableStatus.value.exportedCount == 1)
-      #expect(targetProbe.changeCount == 1)
-      #expect(stableProbe.changeCount == 1)
-      // An unchanged later publication cannot serve as a delayed delivery for either row.
-      f.records.updateSidebarCollections(f.currentTree)
-      #expect(targetProbe.changeCount == 1)
-      #expect(stableProbe.changeCount == 1)
+      #expect(target.changeCount == 1)
+      #expect(other.changeCount == 1)
     }
 
     @Test func badgePublicationCannotRestoreHistoryAfterReentrantConfigure() async throws {
       let f = try await Fixture(change: .ancestorRename, notificationClock: TestClock())
       defer { f.close() }
-      let folder = try #require(f.currentTree.first)
-      let target = try #require(folder.children.first { $0.localIdentifier == "target" })
-      f.set(f.current, .inProgress)
-      f.records.flushPendingNotifications()
-      let folderStatus = f.records.sidebarStatus(for: folder)
-      let targetStatus = f.records.sidebarStatus(for: target)
       var reconfigured = false
       let probe = ObservationProbe(
-        {
-          _ = folderStatus.value
-          _ = targetStatus.value
-        },
+        { _ = f.records.hasSidebarHistory(for: f.current) },
         onChange: {
           guard !reconfigured else { return }
           reconfigured = true
@@ -405,31 +371,37 @@ import Testing
       #expect(f.records.state == .ready)
       #expect(f.records.recordBodies.isEmpty)
       #expect(f.records.summary(for: f.current).totalCount == 0)
-      #expect(folderStatus.value.exportedCount == 0)
-      #expect(targetStatus.value.exportedCount == 0)
-      #expect(!targetStatus.value.hasPlacement)
+      #expect(!f.records.hasSidebarHistory(for: f.current))
       #expect(f.records.currentGridPlacement(for: f.selection, collections: f.currentTree) == nil)
     }
 
-    @Test func replacingSidebarTreeReleasesRemovedBadgesAndUpdatesCurrentPaths() async throws {
+    @Test func identicalPlacementInAnotherDestinationRechecksCoverage() async throws {
       let f = try await Fixture(change: .rename, notificationClock: TestClock())
       defer { f.close() }
-      let current = try #require(f.currentTree.first)
-      f.set(f.old, .done)
-      f.set(f.current, .inProgress)
+      let album = try #require(f.currentTree.first)
+      func group() -> CoverageGroup {
+        .collection(album, counts: [album.id: 1], store: f.records, library: f.library)
+      }
+      f.set(f.current, .done)
       f.records.flushPendingNotifications()
-      f.records.updateSidebarCollections([current])
-      var status: CollectionExportRecordStore.SidebarStatus? = f.records.sidebarStatus(for: current)
-      weak var released = status
-      let historical = PhotoCollectionDescriptor(
-        id: current.id, localIdentifier: current.localIdentifier, title: "Old", kind: .album,
-        pathComponents: [], children: [])
-      f.records.updateSidebarCollections([historical])
-      #expect(f.records.sidebarStatus(for: historical) === status)
-      #expect(status?.value.exportedCount == 1)
-      status = nil
-      f.records.updateSidebarCollections([])
-      #expect(released == nil)
+      let first = group()
+      await first.load()
+      #expect(first.result().complete)
+      try await f.records.flush()
+      await f.records.configureAndWait(for: "B")
+      f.set(f.current, .failed)
+      f.records.flushPendingNotifications()
+      let second = group()
+      await second.load()
+      #expect(second.result().hasFailure)
+      #expect(second.result().exported == 0)
+      try await f.records.flush()
+      await f.records.configureAndWait(for: "A")
+      f.records.flushPendingNotifications()
+      let restored = group()
+      await restored.load()
+      #expect(restored.result().complete)
+      #expect(!restored.result().hasFailure)
     }
 
     private func summary(_ value: String, in f: Fixture) -> Bool {
@@ -453,7 +425,7 @@ import Testing
       try #require(
         await observe(in: f.window) {
           f.counter.count(for: "asset-tile-body:changed-asset") > 0
-            && (summary("0/1", in: f) || summary("1/1", in: f))
+            && (summary("0 of 1 photo", in: f) || summary("1 of 1 photo", in: f))
         }, "Wait for the actual asset tile and native summary before checking status")
     }
 
@@ -467,19 +439,23 @@ import Testing
           sourceLocation: sourceLocation)
       }
       #expect(
-        await observe(in: f.window) { summary(exported ? "1/1" : "0/1", in: f) },
+        await observe(in: f.window) { summary(exported ? "1 of 1 photo" : "0 of 1 photo", in: f) },
         sourceLocation: sourceLocation)
+      let failed = currentExists && !exported
       if let id = f.sidebarFolderId {
+        let partial = failed ? "1 of 2 photos exported, export failed" : "1 of 2 photos exported"
         #expect(
           await observe(in: f.window) {
             folderSummary(exported ? "2/2" : "1/2", in: f)
-              && badge(exported ? "Fully exported" : "1/2", id: id, in: f)
+              && badge(
+                exported ? "2 of 2 photos exported" : partial, id: id, in: f)
           }, sourceLocation: sourceLocation)
       } else {
         let id = f.current.kind == .sharedAlbum ? "shared:target" : "album:target"
+        let incomplete = failed ? "0 of 1 photo exported, export failed" : "1"
         #expect(
           await observe(in: f.window) {
-            badge(exported ? "Fully exported" : "1", id: id, in: f)
+            badge(exported ? "1 of 1 photo exported" : incomplete, id: id, in: f)
           }, sourceLocation: sourceLocation)
       }
     }
@@ -594,7 +570,7 @@ import Testing
       let mutations = f.records.mutationCounter
       f.show()
       try await loaded(f)
-      let initial = await observe { summary("1/1", in: f) }
+      let initial = await observe { summary("1 of 1 photo", in: f) }
       try #require(initial)
       f.service.collectionTree = f.currentTree
       f.library.invalidateCache(changedThumbnailAssetIDs: [])
@@ -612,7 +588,7 @@ import Testing
         f.library.invalidateCache(changedThumbnailAssetIDs: [])
         f.library.libraryRefresh.flush()
         let missing = await observe {
-          summary("0/1", in: f)
+          summary("0 of 1 photo", in: f)
         }
         #expect(missing)
         #expect(f.records.mutationCounter == currentMutations)
@@ -638,22 +614,22 @@ import Testing
       f.records.flushPendingNotifications()
       f.show(selectionOverride: .favorites)
       let original = await observe {
-        summary("1/1", in: f)
-          && badge("Fully exported", id: "favorites", in: f)
+        summary("1 of 1 photo", in: f)
+          && badge("1 of 1 photo exported", id: "favorites", in: f)
       }
       try #require(original)
       try await f.records.flush()
       await f.records.configureAndWait(for: "B")
       let other = await observe {
-        summary("0/1", in: f)
+        summary("0 of 1 photo", in: f)
           && badge("1", id: "favorites", in: f)
       }
       #expect(other)
       #expect(f.records.placements.isEmpty)
       await f.records.configureAndWait(for: "A")
       let restored = await observe {
-        summary("1/1", in: f)
-          && badge("Fully exported", id: "favorites", in: f)
+        summary("1 of 1 photo", in: f)
+          && badge("1 of 1 photo exported", id: "favorites", in: f)
       }
       #expect(restored)
       #expect(
@@ -669,6 +645,39 @@ import Testing
   extension CollectionPlacementStatusTests {
     /// A Photos library change refreshes the folder in place: the multi-selection survives,
     /// and only a child that left the folder drops out of it.
+    @Test(.timeLimit(.minutes(2)))
+    func folderSwitchDropsOldSelectionBeforeLoading() async throws {
+      let f = try await Fixture(change: .ancestorRename)
+      defer { f.close() }
+      f.useLiveCounts()
+      f.show(sidebar: false)
+      let loaded = await observe(in: f.window) { folderSummary("0/2", in: f) }
+      try #require(loaded)
+      let window = try #require(f.window)
+      let selectAll = try #require(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, characters: "a",
+          charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0))
+      #expect(window.performKeyEquivalent(with: selectAll))
+      let selected = await observe(in: window) {
+        NativeViewAccess.containsText("2 selected · 2 albums · 0/2 exported", in: window)
+      }
+      try #require(selected)
+
+      let gate = AsyncCheckpoint()
+      f.service.inventoryCheckpoint = gate
+      f.library.invalidateCache()
+      f.tick.nextFolder = "Other folder"
+      f.library.libraryRefresh.flush()
+      let changed = await observe(in: window) {
+        NativeViewAccess.containsText("Other folder", in: window)
+      }
+      #expect(changed)
+      #expect(!NativeViewAccess.containsText("2 selected · 2 albums · 0/2 exported", in: window))
+      await gate.releaseAll()
+    }
+
     @Test(.timeLimit(.minutes(2)))
     func libraryChangeKeepsFolderSelectionAndPrunesRemovedChildren() async throws {
       let f = try await Fixture(change: .ancestorRename)
@@ -757,7 +766,14 @@ import Testing
               title: "Renamed", kind: .album, pathComponents: child.pathComponents, children: [])
           })
       ]
-      f.library.invalidateCache(changedThumbnailAssetIDs: [])
+      f.library.invalidateCache(
+        changedThumbnailAssetIDs: [],
+        queryChanges: [
+          PhotoLibraryQuery(scope: .album(collectionId: "target")): false,
+          PhotoLibraryQuery(scope: .album(collectionId: "stable")): false,
+        ])
+      try await f.barrier()
+      #expect(tiles(["Album": false]))
       f.library.libraryRefresh.flush()
       try #require(
         await observe(in: f.window) { folderSummary("1/2", in: f) && tiles(["Renamed": false]) })

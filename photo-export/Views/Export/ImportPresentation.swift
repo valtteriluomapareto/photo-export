@@ -17,6 +17,10 @@ enum ImportPresentation {
       && !importing && !activeExport
   }
 
+  static func matchedFiles(_ report: ImportReport) -> Int {
+    report.matchedCount + report.collectionMatchedCount
+  }
+
   static let collectionsSkippedGuidance =
     "Album and Favorites history wasn’t rebuilt because it isn’t available. Resolve the export history alert, then import again."
 

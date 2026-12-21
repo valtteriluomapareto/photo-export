@@ -141,7 +141,7 @@ struct ExportSettingsCaptureTests {
         jobs.allSatisfy { $0.selection == (selection ?? (high ? .editedWithOriginals : .edited)) })
       #expect(jobs.allSatisfy { $0.livePhotosPaired == high })
       #expect(jobs.allSatisfy { $0.videoLayout == (high ? .subfolder : .flat) })
-      #expect(manager.isPaused)
+      #expect(manager.isPaused == !expected.isEmpty)
       #expect(writer.writeCalls.isEmpty)
     }
 
@@ -275,7 +275,8 @@ struct ExportSettingsCaptureTests {
     f.assertJobs(Mode.all.expected, high: false)
   }
 
-  @Test func heicConversionRemainsLiveAfterEnqueue() async {
+  @Test(arguments: [false, true])
+  func heicConversionSurvivesPause(convert: Bool) async {
     let f = await Fixture()
     defer { f.cleanup() }
     let asset = TestAssetFactory.makeAsset(
@@ -286,14 +287,151 @@ struct ExportSettingsCaptureTests {
     f.library.resourcesByAssetId["heic"] = [
       TestAssetFactory.makeResource(originalFilename: "IMAGE.HEIC")
     ]
-    f.manager.convertHEICToJPEG = false
+    f.manager.convertHEICToJPEG = convert
     f.manager.startExportMonth(year: 2025, month: 1)
     await f.prepared(f.manager.currentPreparationTasks)
     #expect(f.manager.pendingJobs.map(\.assetLocalIdentifier) == ["heic"])
-    f.manager.convertHEICToJPEG = true
+    f.manager.convertHEICToJPEG = !convert
     f.manager.resume()
     await f.manager.waitForQueueDrained()
+    #expect(f.converter.convertCalls.count == (convert ? 1 : 0))
+    let output = f.timeline.exportInfo(assetId: "heic")?.variants[convert ? .edited : .original]
+    #expect(output?.filename == (convert ? "IMAGE.JPG" : "IMAGE.HEIC"))
+  }
+
+  @Test(arguments: [Mode.month, .year, .favorites], [false, true])
+  func capturedConversionFiltersHistoryWhileCoverageStaysLive(mode: Mode, convert: Bool) async {
+    let f = await Fixture()
+    defer { f.cleanup() }
+    let asset = TestAssetFactory.makeAsset(
+      id: "heic", creationDate: f.asset("date").creationDate, originalUTI: "public.heic")
+    f.library.assetsByYearMonth["2025-1"] = [asset]
+    f.library.favoritesAssets = [asset]
+    let placement = ExportPlacement.favorites()
+    f.collections.upsertPlacement(placement)
+    f.collections.markVariantExported(
+      assetId: asset.id, placement: placement, variant: .original, filename: "IMAGE.HEIC",
+      exportedAt: Date())
+    f.timeline.markVariantExported(
+      assetId: asset.id, variant: .original, year: 2025, month: 1, relPath: "2025/01/",
+      filename: "IMAGE.HEIC", exportedAt: Date())
+    f.manager.convertHEICToJPEG = convert
+    mode.start(f.manager)
+    let tasks = f.manager.currentPreparationTasks
+    f.manager.convertHEICToJPEG = !convert
+    await f.prepared(tasks)
+    #expect(f.manager.pendingJobs.map(\.assetLocalIdentifier) == (convert ? [asset.id] : []))
+    #expect(
+      f.timeline.isExported(asset: asset, selection: .edited, livePhotosPaired: false) == convert)
+    #expect(
+      f.collections.isExported(
+        asset: asset, placement: placement, selection: .edited, livePhotosPaired: false) == convert)
+  }
+
+  @Test func automaticRetryFilterUsesSettingsFromScopeStart() async {
+    let f = await Fixture()
+    defer { f.cleanup() }
+    f.manager.resume()
+    let gate = AsyncCheckpoint()
+    f.library.progressiveCheckpointByScopeKey["favorites"] = gate
+    let asset = TestAssetFactory.makeAsset(id: "auto", originalUTI: "public.heic")
+    f.library.favoritesAssets = [asset]
+    f.library.resourcesByAssetId[asset.id] = [
+      TestAssetFactory.makeResource(originalFilename: "IMAGE.HEIC")
+    ]
+    f.manager.convertHEICToJPEG = true
+    f.manager.autoSyncEligibilityCheck = { _, _, variant, _ in variant == .edited }
+    let run = Task {
+      await f.manager.runExport(
+        context: ExportRunContext(
+          source: .autoSync, visibility: .background, scope: .favoritesFull, selection: .edited))
+    }
+    #expect(await gate.waitForEnter(count: 1))
+    f.manager.convertHEICToJPEG = false
+    await gate.releaseAll()
+    let result = await run.value
+    #expect(result.skippedCount == 0)
+    #expect(result.completedCount == 1)
     #expect(f.converter.convertCalls.count == 1)
-    #expect(f.timeline.exportInfo(assetId: "heic")?.variants[.edited]?.filename == "IMAGE.JPG")
+    #expect(
+      f.collections.exportInfo(assetId: asset.id, placement: .favorites())?.variants[.edited]?
+        .filename == "IMAGE.JPG")
+  }
+
+  @Test(arguments: [false, true])
+  func pairedNamingChecksCapturedJPEGExtension(includeOriginals: Bool) async throws {
+    let f = await Fixture()
+    defer { f.cleanup() }
+    let asset = TestAssetFactory.makeAsset(
+      id: "live", creationDate: f.asset("date").creationDate, originalUTI: "public.heic",
+      isLivePhoto: true)
+    f.library.assetsByYearMonth["2025-1"] = [asset]
+    f.library.resourcesByAssetId[asset.id] = [
+      TestAssetFactory.makeResource(originalFilename: "LIVE.HEIC"),
+      TestAssetFactory.makeResource(type: .pairedVideo, originalFilename: "LIVE.MOV"),
+    ]
+    let root = try #require(f.destination.selectedFolderURL)
+    let folder = root.appendingPathComponent("2025/01")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let existing = folder.appendingPathComponent("LIVE.JPG")
+    let sentinel = Data("existing".utf8)
+    try sentinel.write(to: existing)
+    f.manager.versionSelection = includeOriginals ? .editedWithOriginals : .edited
+    f.manager.livePhotosPairedExport = true
+    f.manager.convertHEICToJPEG = true
+    Mode.month.start(f.manager)
+    await f.prepared(f.manager.currentPreparationTasks)
+    f.manager.convertHEICToJPEG = false
+    f.manager.resume()
+    await f.manager.waitForQueueDrained()
+    #expect(try Data(contentsOf: existing) == sentinel)
+    let variants = try #require(f.timeline.exportInfo(assetId: asset.id)?.variants)
+    #expect(variants[.edited]?.filename == "LIVE (1).JPG")
+    #expect(variants[.editedPairedVideo]?.filename == "LIVE (1).MOV")
+    if includeOriginals {
+      #expect(variants[.original]?.filename == "LIVE (1)_orig.HEIC")
+      #expect(variants[.originalPairedVideo]?.filename == "LIVE (1)_orig.MOV")
+    }
+  }
+
+  @Test(arguments: [false, true], [false, true])
+  func adjustedPhotoUsesRequestedFormatInEachLocation(timelineJPEG: Bool, albumJPEG: Bool)
+    async throws
+  {
+    let f = await Fixture()
+    defer { f.cleanup() }
+    let asset = TestAssetFactory.makeAsset(
+      id: "same", creationDate: f.asset("date").creationDate, hasAdjustments: true,
+      originalUTI: "public.heic")
+    let edit = TestAssetFactory.makeResource(type: .fullSizePhoto, originalFilename: "IMAGE.HEIC")
+    f.library.assetsByYearMonth["2025-1"] = [asset]
+    f.library.assetsByAlbumLocalId["a"] = [asset]
+    f.library.resourcesByAssetId[asset.id] = [
+      TestAssetFactory.makeResource(originalFilename: "IMAGE.HEIC"), edit,
+    ]
+    f.manager.convertHEICToJPEG = timelineJPEG
+    Mode.month.start(f.manager)
+    await f.prepared(f.manager.currentPreparationTasks)
+    f.manager.convertHEICToJPEG = albumJPEG
+    Mode.album.start(f.manager)
+    await f.prepared(f.manager.currentPreparationTasks)
+    #expect(f.manager.pendingJobs.count == 2)
+    f.manager.resume()
+    await f.manager.waitForQueueDrained()
+    let root = try #require(f.destination.selectedFolderURL)
+    for (folder, jpeg) in [
+      ("2025/01", timelineJPEG), ("Collections/Albums/Trips/Inside", albumJPEG),
+    ] {
+      let filename = jpeg ? "IMAGE.JPG" : "IMAGE.HEIC"
+      let data = try Data(
+        contentsOf: root.appendingPathComponent(folder).appendingPathComponent(filename))
+      if jpeg {
+        #expect(data.starts(with: [0xFF, 0xD8, 0xFF, 0xE0]))
+      } else {
+        #expect(data == FakeAssetResourceWriter.content(for: edit, assetId: asset.id))
+      }
+    }
+    #expect(f.writer.writeCalls.count == (timelineJPEG == albumJPEG ? 1 : 2))
+    #expect(f.converter.convertCalls.count == (timelineJPEG || albumJPEG ? 1 : 0))
   }
 }

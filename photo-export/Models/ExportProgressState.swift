@@ -6,7 +6,44 @@ import Observation
 @Observable
 @MainActor
 final class ExportProgressState {
+  enum Phase { case idle, preparing, exporting, pausing, paused }
+
+  struct Queue: Equatable {
+    var id: UUID?
+    var destination: URL?
+    var automatic = false
+    var preparing = false
+    var held = false
+    var paused = false
+    var writing = false
+  }
+
+  struct Notice: Equatable {
+    let id = UUID()
+    let message: String
+  }
+
   struct Presentation: Equatable {
+    var receipt: QueueReceipt?
+    var queue = Queue()
+    var placement: ExportPlacement?
+    var notice: Notice?
+    var remaining: Int { max(0, totalJobsEnqueued - totalJobsCompleted) }
+    var phase: Phase {
+      if queue.held { return .paused }
+      if queue.paused && queue.writing { return .pausing }
+      if queue.paused && (remaining > 0 || queue.preparing) { return .paused }
+      if queue.writing || remaining > 0 { return .exporting }
+      return queue.preparing ? .preparing : .idle
+    }
+    var group: String? {
+      if let current = receipt?.current { return current.title }
+      if let date = placement?.timelineYearMonth {
+        return "\(MonthFormatting.name(for: date.month)) \(String(date.year))"
+      }
+      return placement?.displayName
+    }
+
     var manualSummary: ManualExportSummary?
     var totalJobsEnqueued = 0
     var totalJobsCompleted = 0
@@ -16,7 +53,28 @@ final class ExportProgressState {
     var queueWarningMessage: String?
   }
 
+  @ObservationIgnored var requests: [ExportRequest] = []
+  @ObservationIgnored var activeRequestID: UUID?
+  @ObservationIgnored var nextRequestID: UUID?
+  var currentReceipt: QueueReceipt? {
+    QueueReceipt(
+      requests: requests,
+      active: queue.writing ? activeRequestID : (queue.paused ? nextRequestID : nil),
+      paused: queue.paused && !queue.writing)
+  }
+
+  // Shared by all windows. Reading an announcement must never invalidate a view.
+  @ObservationIgnored var announcements = QueueAnnouncements()
   private(set) var presentation = Presentation()
+  var queue = Queue() {
+    didSet { if queue != oldValue { changed(immediately: true) } }
+  }
+  var notice: Notice? {
+    didSet { if notice != oldValue { changed(immediately: true) } }
+  }
+  var nextPlacement: ExportPlacement? {
+    didSet { if nextPlacement != oldValue { changed() } }
+  }
   var manualSummary: ManualExportSummary? {
     didSet { if manualSummary != oldValue { changed(immediately: true) } }
   }
@@ -55,7 +113,9 @@ final class ExportProgressState {
 
   /// Exact placement retained between adjacent jobs and cleared at owned stop boundaries.
   /// Sidebar activity is observed through the coordinator's per-month snapshots.
-  var currentJobPlacement: ExportPlacement?
+  var currentJobPlacement: ExportPlacement? {
+    didSet { if currentJobPlacement != oldValue { changed() } }
+  }
 
   @ObservationIgnored private let clock: any AutoSyncClock
   @ObservationIgnored private var pendingPresentation: AutoSyncCancellable?
@@ -129,9 +189,15 @@ final class ExportProgressState {
     // A synchronous observer may cancel or replace feedback during willSet. Re-read the
     // sources after storage so the outer publication cannot restore an obsolete snapshot.
     while true {
+      let receipt = currentReceipt
+      let grouped = receipt?.combinesRetries == true && totalJobsEnqueued > 0 ? receipt : nil
       let next = Presentation(
-        manualSummary: manualSummary, totalJobsEnqueued: totalJobsEnqueued,
-        totalJobsCompleted: totalJobsCompleted, currentAssetFilename: currentAssetFilename,
+        receipt: receipt, queue: queue, placement: currentJobPlacement ?? nextPlacement,
+        notice: notice,
+        manualSummary: manualSummary,
+        totalJobsEnqueued: grouped?.groups.reduce(0) { $0 + $1.admitted } ?? totalJobsEnqueued,
+        totalJobsCompleted: grouped?.processed ?? totalJobsCompleted,
+        currentAssetFilename: currentAssetFilename,
         renderActivity: renderActivity, emptyRunMessage: emptyRunMessage,
         queueWarningMessage: queueWarningMessage)
       guard presentation != next else { return }

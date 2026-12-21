@@ -90,6 +90,103 @@ struct DestinationSafetyMonitorTests {
     #expect(harness.monitor.needsSafetyConfirmation == false)
   }
 
+  @Test(.timeLimit(.minutes(2)), arguments: [false, true], [false, true])
+  func confirmedWaitsForBothHistories(collectionLast: Bool, switchDestination: Bool) async throws {
+    let root = TestScratch.directory("ConfirmedLoading")
+    let io = HeldReadIO()
+    let timeline = ExportRecordStore(baseDirectoryURL: root, recordLogIO: io)
+    let collections = CollectionExportRecordStore(baseDirectoryURL: root, recordLogIO: io)
+    defer {
+      io.releaseAll()
+      timeline.drainSynchronously()
+      collections.drainSynchronously()
+      try? FileManager.default.removeItem(at: root)
+    }
+    let fp = fingerprint(id: "confirmed")
+    let confirmations = InMemoryDestinationSafetyConfirmationStore()
+    try confirmations.confirm(destinationId: fp.id)
+    let subject = CurrentValueSubject<DestinationIdentity, Never>(
+      DestinationIdentity(stableId: fp.id, fingerprint: fp))
+    let snapshot = root.appendingPathComponent(fp.id).appendingPathComponent(
+      collectionLast
+        ? CollectionExportRecordStore.Constants.snapshotFileName
+        : ExportRecordStore.Constants.snapshotFileName)
+    io.hold(snapshot)
+    timeline.beginConfigure(for: fp.id)
+    collections.beginConfigure(for: fp.id)
+    let monitor = DestinationSafetyMonitor(
+      identityPublisher: subject.eraseToAnyPublisher(), exportRecordStore: timeline,
+      collectionExportRecordStore: collections, confirmationStore: confirmations,
+      scanDirectory: { @MainActor in
+        Issue.record("A confirmed folder should skip the disk scan")
+        return true
+      })
+    monitor.attach()
+    if collectionLast {
+      await timeline.waitUntilSettled()
+    } else {
+      await collections.waitUntilSettled()
+    }
+    try #require(
+      await eventually("confirmation evaluated") {
+        monitor.verdict.stableId != nil
+          || timeline.pendingSettleWaiterCount + collections.pendingSettleWaiterCount > 0
+      })
+    #expect(monitor.verdict.stableId == nil)
+    if switchDestination {
+      subject.send(.unavailable)
+      await settleAsyncScan()
+    }
+    io.release(snapshot)
+    await timeline.waitUntilSettled()
+    await collections.waitUntilSettled()
+    await settleAsyncScan()
+    #expect(monitor.verdict.stableId == (switchDestination ? nil : fp.id))
+    #expect(!monitor.needsSafetyConfirmation)
+  }
+
+  @Test(.timeLimit(.minutes(2)))
+  func previousConfirmationCannotBeReusedWhileReturningToLoadingHistory() async throws {
+    let root = TestScratch.directory("ConfirmedReturn")
+    let io = HeldReadIO()
+    let timeline = ExportRecordStore(baseDirectoryURL: root, recordLogIO: io)
+    let collections = CollectionExportRecordStore(baseDirectoryURL: root)
+    defer {
+      io.releaseAll()
+      timeline.drainSynchronously()
+      collections.drainSynchronously()
+      try? FileManager.default.removeItem(at: root)
+    }
+    let first = fingerprint(id: "first")
+    let second = fingerprint(id: "second")
+    let confirmations = InMemoryDestinationSafetyConfirmationStore()
+    try confirmations.confirm(destinationId: first.id)
+    try confirmations.confirm(destinationId: second.id)
+    await timeline.configureAndWait(for: first.id)
+    await collections.configureAndWait(for: first.id)
+    let subject = CurrentValueSubject<DestinationIdentity, Never>(
+      DestinationIdentity(stableId: first.id, fingerprint: first))
+    let monitor = DestinationSafetyMonitor(
+      identityPublisher: subject.eraseToAnyPublisher(), exportRecordStore: timeline,
+      collectionExportRecordStore: collections, confirmationStore: confirmations,
+      scanDirectory: { false })
+    monitor.attach()
+    try #require(await eventually("initial confirmation") { monitor.verdict.stableId == first.id })
+    let snapshot = root.appendingPathComponent(second.id).appendingPathComponent(
+      ExportRecordStore.Constants.snapshotFileName)
+    io.hold(snapshot)
+    timeline.beginConfigure(for: second.id)
+    subject.send(DestinationIdentity(stableId: second.id, fingerprint: second))
+    try #require(await eventually("waiting on second") { timeline.pendingSettleWaiterCount > 0 })
+    timeline.beginConfigure(for: first.id)
+    subject.send(DestinationIdentity(stableId: first.id, fingerprint: first))
+    try #require(
+      await eventually("waiting on first again") { timeline.pendingSettleWaiterCount > 1 })
+    #expect(monitor.verdict.stableId == nil)
+    io.releaseAll()
+    try #require(await eventually("confirmed again") { monitor.verdict.stableId == first.id })
+  }
+
   @Test func alreadyConfirmedDestinationDoesNotFlag() async {
     let harness = makeHarness(scanResult: true)
     defer { harness.cleanup() }

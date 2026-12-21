@@ -6,7 +6,8 @@ import SwiftUI
 import os
 
 @MainActor
-final class ExportDestinationManager: ObservableObject, ExportDestination {
+final class ExportDestinationManager: ObservableObject, EjectDestination {
+  let driveAccess = DriveAccess()
   // MARK: - Published State
   @Published private(set) var selectedFolderURL: URL? {
     didSet { if selectedFolderURL != oldValue { clearDirectoryResolutions() } }
@@ -109,9 +110,17 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   private let validationScopeReleaser: ((URL) -> Void)?
 
   private let validationProbe: any DestinationValidationProbing
-  private var validationGeneration = 0
+  var onValidatedFolder: ((RecoveryFolder?) -> Void)?
+  private(set) var recoveryFolder: RecoveryFolder?
+  let verifiesPhysicalFolder = true
+  var recoveryRevision: Int { validationGeneration }
+  func refreshRecoveryFolder() { revalidate() }
+
+  private(set) var validationGeneration = 0
   private var validationTask: Task<Void, Never>?
-  private var isValidating = false
+  private(set) var isValidating = false {
+    willSet { if newValue != isValidating { objectWillChange.send() } }
+  }
   private struct ValidationPresentation {
     let available: Bool
     let writable: Bool
@@ -138,6 +147,14 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   /// folder (`FolderSelectionDecision.newDestination`).
   private var persistedStableId: String?
 
+  /// The last verified destination may be offline. Never use this for writes,
+  /// live coverage or Finder. An unverified same-folder claim cannot borrow history.
+  var lastExportID: String? {
+    guard !isValidating, !needsHistoryCheck else { return nil }
+    if let destinationId { return destinationId }
+    return selectedFolderURL != nil || status == .permissionRequired ? persistedStableId : nil
+  }
+
   /// Computes the destination fingerprint for a URL. Injectable so the network-share remount
   /// repro is a pure unit test — feed a drifted low-confidence fingerprint for the same folder
   /// and assert the stable id holds. Defaults to the live `URLResourceValues`-backed derivation.
@@ -160,6 +177,28 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   /// synchronously after the new identity is published, so the import starts in the same
   /// main-actor turn and AutoSync waits for it instead of running first.
   var onAmbiguousSameFolderChosen: (() -> Void)?
+  var onHistoryCheckSuperseded: (() -> Void)?
+  // A volume notification replaces the probe, not the user's saved choice. Persist the
+  // check beside the bookmark so quitting while unavailable cannot turn it into consent.
+  private var verificationKey: String { bookmarkDefaultsKey + ".requiresHistoryCheck" }
+  private var needsHistoryCheck = false {
+    willSet { if newValue != needsHistoryCheck { objectWillChange.send() } }
+  }
+  private var verificationDelivered = false
+
+  func historyCheckCompleted() {
+    userDefaults.removeObject(forKey: verificationKey)
+    if needsHistoryCheck { needsHistoryCheck = false }
+    verificationDelivered = false
+  }
+
+  private func deliverHistoryCheckIfNeeded() {
+    guard identity.stableId != nil, needsHistoryCheck, !verificationDelivered,
+      let onAmbiguousSameFolderChosen
+    else { return }
+    verificationDelivered = true
+    onAmbiguousSameFolderChosen()
+  }
 
   /// Persists a security-scoped bookmark for a URL, returning success. Injectable so the
   /// save-failure branch of `applyFolderSelection` (which must NOT drop the prior stable id) is
@@ -275,18 +314,29 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   }
 
   // MARK: - Public Computed
-  var canExportNow: Bool { !isValidating && selectedFolderURL != nil && isAvailable && isWritable }
+  var canExportNow: Bool {
+    !needsHistoryCheck && !isValidating && selectedFolderURL != nil && isAvailable && isWritable
+  }
   /// Import only reads the backup folder — it does not require write access.
+  var canRevealFiles: Bool { canImportNow && !needsHistoryCheck }
   var canImportNow: Bool { !isValidating && selectedFolderURL != nil && isAvailable }
 
-  var exportUnavailableHelp: String { status.exportHelp }
+  var exportUnavailableHelp: String {
+    if isValidating { return "Checking export folder…" }
+    if needsHistoryCheck && canImportNow {
+      return "Choose File → Import Existing Backup… to verify this folder before exporting."
+    }
+    return status.exportHelp
+  }
 
-  var destinationWarning: String? { canExportNow ? nil : status.warningMessage }
+  var destinationWarning: String? {
+    if isValidating || (needsHistoryCheck && canImportNow) { return exportUnavailableHelp }
+    return canExportNow ? nil : status.warningMessage
+  }
 
   var destinationHelp: String {
     let path = selectedFolderURL.map { "Destination: \($0.path)" }
-    if status == .ready, let path { return path + " — click to change" }
-    return [status.exportHelp, path].compactMap { $0 }.joined(separator: "\n")
+    return [destinationWarning ?? status.exportHelp, path].compactMap { $0 }.joined(separator: "\n")
   }
 
   // MARK: - Lifecycle
@@ -326,6 +376,7 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
     self.storedBookmarkScopeAcquirer = storedBookmarkScopeAcquirer
     self.fileIdentifierProvider = fileIdentifierProvider
     self.persistedStableId = userDefaults.string(forKey: stableIdDefaultsKey)
+    self.needsHistoryCheck = userDefaults.bool(forKey: verificationKey)
     if !skipRestore {
       restoreBookmarkIfAvailable()
     }
@@ -365,6 +416,25 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
     publishValidation(
       ValidationPresentation(
         available: true, writable: true, status: .ready, identity: identity))
+  }
+
+  /// A recovery pick must prove physical identity before replacing the bookmark.
+  func restoreAccess(to original: RecoveryFolder, stillCurrent: () -> Bool) async -> Bool? {
+    let revision = validationGeneration
+    guard let url = runFolderPanel() else { return nil }
+    guard stillCurrent(), revision == validationGeneration, !needsHistoryCheck,
+      driveAccess.enter()
+    else { return false }
+    defer { driveAccess.leave() }
+    guard url.startAccessingSecurityScopedResource()
+    else { return false }
+    defer { url.stopAccessingSecurityScopedResource() }
+    let probe = validationProbe
+    let evidence = await runDetached { probe.inspect(url) }
+    guard stillCurrent(), revision == validationGeneration, original.matches(evidence.folder),
+      evidence.isWritable, !Task.isCancelled
+    else { return false }
+    return applyFolderSelection(url, decision: .sameDestination)
   }
 
   func selectFolder() {
@@ -408,7 +478,9 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   func useSelectedFolderAsNewDestination() async -> NewDestinationOutcome {
     guard let url = selectedFolderURL else { return .notSaved }
     let previous = identity.stableId
-    guard applyFolderSelection(url, decision: .newDestination) else { return .notSaved }
+    guard applyFolderSelection(url, decision: .newDestination, resolvingMismatch: true) else {
+      return .notSaved
+    }
     let generation = validationGeneration
     await waitForValidation()
     guard generation == validationGeneration, selectedFolderURL == url else { return .notSaved }
@@ -459,10 +531,7 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   private func applySelection(
     _ url: URL, decision: FolderSelectionDecision, checkHistory: Bool
   ) -> Bool {
-    let applied = applyFolderSelection(url, decision: decision) { [weak self] in
-      guard let self, checkHistory, self.identity.stableId != nil else { return }
-      self.onAmbiguousSameFolderChosen?()
-    }
+    let applied = applyFolderSelection(url, decision: decision, checkHistory: checkHistory)
     return checkHistory && applied
   }
 
@@ -481,6 +550,8 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   }
 
   func clearSelection() {
+    historyCheckCompleted()
+    onHistoryCheckSuperseded?()
     invalidateValidation()
     let generation = validationGeneration
     isValidating = false
@@ -500,14 +571,23 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   /// Returns the URL that was scoped, or nil if access could not be acquired.
   /// The caller MUST pass the returned URL to `endScopedAccess(for:)` when done.
   func beginScopedAccess() -> URL? {
-    guard let url = selectedFolderURL else { return nil }
+    guard let url = selectedFolderURL, driveAccess.enter() else { return nil }
     #if DEBUG
-      if let fixtureAccess { return fixtureAccess(url) ? url : nil }
+      if let fixtureAccess {
+        if fixtureAccess(url) { return url }
+        driveAccess.leave()
+        return nil
+      }
     #endif
-    return url.startAccessingSecurityScopedResource() ? url : nil
+    guard url.startAccessingSecurityScopedResource() else {
+      driveAccess.leave()
+      return nil
+    }
+    return url
   }
 
   func endScopedAccess(for url: URL) {
+    defer { driveAccess.leave() }
     #if DEBUG
       if fixtureAccess != nil { return }
     #endif
@@ -550,19 +630,24 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   @discardableResult
   func applyFolderSelection(
     _ url: URL, decision: FolderSelectionDecision,
-    onValidated: @escaping @MainActor () -> Void = {}
+    checkHistory: Bool = false, resolvingMismatch: Bool = false
   ) -> Bool {
     #if DEBUG
       if fixtureAccess?(url) == false { return false }
     #endif
-    guard saveSelection(url, decision: decision) else { return false }
-    validate(url: url, onValidated: onValidated)
+    guard !driveAccess.closed, saveSelection(url, decision: decision, checkHistory: checkHistory)
+    else { return false }
+    // Use as New keeps the hold until its caller handles the resulting identity.
+    if decision == .newDestination, !resolvingMismatch { onHistoryCheckSuperseded?() }
+    validate(url: url)
     return true
   }
 
-  private func saveSelection(_ url: URL, decision: FolderSelectionDecision) -> Bool {
+  private func saveSelection(_ url: URL, decision: FolderSelectionDecision, checkHistory: Bool)
+    -> Bool
+  {
     logger.info(
-      "User selected export folder: \(url.path, privacy: .public) (decision: \(String(describing: decision), privacy: .public))"
+      "User selected export folder: \(url.path, privacy: .private) (decision: \(String(describing: decision), privacy: .private))"
     )
     // Save the new bookmark FIRST. Only once it succeeds do we mutate persisted identity —
     // otherwise a failed save on a `.newDestination` pick would have already dropped the *old*
@@ -573,8 +658,14 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
       status = .bookmarkSaveFailed
       return false
     }
+    verificationDelivered = false
+    if checkHistory {
+      userDefaults.set(true, forKey: verificationKey)
+      needsHistoryCheck = true
+    }
     switch decision {
     case .newDestination:
+      historyCheckCompleted()
       // Forget the prior destination's legacy hash and stable id. Otherwise a sequence like
       // "restore folder A → user picks new folder B" would leave A's legacy hash in place; the
       // next `currentLegacyDestinationId()` call would return A's hash and the directory
@@ -710,7 +801,7 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
       return true
     } catch {
       logger.error(
-        "Failed to create bookmark: \(String(describing: error), privacy: .public)")
+        "Failed to create bookmark: \(String(describing: error), privacy: .private)")
       return false
     }
   }
@@ -749,7 +840,7 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
 
     } catch {
       logger.error(
-        "Failed to restore bookmark: \(String(describing: error), privacy: .public)")
+        "Failed to restore bookmark: \(String(describing: error), privacy: .private)")
       invalidateValidation()
       isValidating = false
       selectedFolderURL = nil
@@ -763,6 +854,15 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
       // `ExportRecords/<oldBookmarkHash>/` and would orphan the records. It is cleared only on an
       // explicit `.newDestination` selection or `clearSelection()`.
     }
+  }
+
+  func didEject() {
+    invalidateValidation()
+    isValidating = false
+    recoveryFolder = nil
+    publishValidation(
+      ValidationPresentation(
+        available: false, writable: false, status: .unreachable, identity: .unavailable))
   }
 
   func revalidate() {
@@ -779,15 +879,20 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
   }
 
   private func validate(url: URL, onValidated: @escaping @MainActor () -> Void = {}) {
+    guard driveAccess.enter() else { return }
     invalidateValidation()
     let generation = validationGeneration
     isValidating = true
     let started = validationScopeAcquirer?(url) ?? url.startAccessingSecurityScopedResource()
     guard generation == validationGeneration, selectedFolderURL == url else {
       if started { releaseValidationScope(url) }
+      driveAccess.leave()
       return
     }
     guard started else {
+      driveAccess.leave()
+      recoveryFolder = nil
+      verificationDelivered = false
       isValidating = false
       publishValidation(
         ValidationPresentation(
@@ -799,13 +904,14 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
     let fingerprint = fingerprintProvider.map { $0(url) }
     let probe = validationProbe
     let release = validationScopeReleaser
-    validationTask = Task { [weak self] in
+    validationTask = Task { [weak self, driveAccess] in
       let result = await withCheckedContinuation { continuation in
         DispatchQueue.global(qos: .utility).async {
           continuation.resume(returning: probe.inspect(url))
         }
       }
       if let release { release(url) } else { url.stopAccessingSecurityScopedResource() }
+      driveAccess.leave()
       guard let self else { return }
       self.finishValidation(
         result, url: url, generation: generation, fingerprint: fingerprint,
@@ -827,6 +933,9 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
     fingerprint: DestinationFingerprint??, onValidated: @MainActor () -> Void
   ) {
     guard generation == validationGeneration, selectedFolderURL == url else { return }
+    recoveryFolder = result.folder
+    onValidatedFolder?(result.folder)
+    guard generation == validationGeneration, selectedFolderURL == url else { return }
     var nextIdentity = DestinationIdentity.unavailable
     if result.isAvailable, let fingerprint = fingerprint ?? result.fingerprint {
       if persistedStableId == nil {
@@ -842,6 +951,9 @@ final class ExportDestinationManager: ObservableObject, ExportDestination {
         identity: nextIdentity))
     guard generation == validationGeneration, selectedFolderURL == url else { return }
     onValidated()
+    guard generation == validationGeneration, selectedFolderURL == url else { return }
+    if identity.stableId == nil { verificationDelivered = false }
+    deliverHistoryCheckIfNeeded()
   }
 
   private func observeVolumeChanges() {

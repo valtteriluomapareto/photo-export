@@ -120,6 +120,57 @@ final class ExportQueueCoordinator: ObservableObject {
 
   private var jobStorage: [ExportManager.ExportJob] = []
   private var jobHead = 0
+  private var dispatched: ExportManager.ExportJob?
+  private var dispatchedSettled = false
+
+  func markDispatchedSettled() { dispatchedSettled = true }
+
+  func completeParkedHead() {
+    guard isPaused, let job = pendingJobs.first else { return }
+    jobHead += 1
+    if jobHead == jobStorage.count { removePendingJobs() }
+    let id = job.placement.id
+    adjustPending(job, by: -1)
+    assetActivity.dispatch(job)
+    assetActivity.finish(job)
+    totalJobsCompleted += 1
+    updateQueueCount()
+    refreshMonthState(id)
+  }
+
+  /// The current job was removed from pending storage before any writer ran.
+  /// Put it back without admitting it twice or publishing a transient idle queue.
+  func park() {
+    bumpGeneration()
+    currentTask?.cancel()
+    currentTask = nil
+    if let job = dispatched, dispatchedSettled {
+      dispatched = nil
+      assetActivity.finish(job)
+      totalJobsCompleted += 1
+    } else if let job = dispatched {
+      dispatched = nil
+      jobStorage = [job] + pendingJobs
+      jobHead = 0
+      adjustPending(job, by: 1)
+      assetActivity.finish(job)
+      assetActivity.enqueue([job])
+      refreshMonthState(job.placement.id)
+    }
+    isPaused = true
+    isProcessing = false
+    isRunning = false
+    setActivePlacement(nil)
+    updateQueueCount()
+  }
+
+  func restore(_ jobs: [ExportManager.ExportJob]) {
+    precondition(isPaused && !isProcessing && jobs.count == pendingJobs.count)
+    jobStorage = jobs
+    jobHead = 0
+    assetActivity.clear()
+    assetActivity.enqueue(jobs)
+  }
   var pendingJobs: ArraySlice<ExportManager.ExportJob> { jobStorage[jobHead...] }
 
   /// A month observes only its own queued and active state, published atomically.
@@ -128,10 +179,13 @@ final class ExportQueueCoordinator: ObservableObject {
     struct Snapshot: Equatable {
       var queued = 0
       var isActive = false
+      var groups: [LibrarySelection: Int] = [:]
+      var individuallyQueued: Bool { queued > groups.values.reduce(0, +) }
     }
     var snapshot = Snapshot()
   }
   private var monthStates: [String: MonthQueueState] = [:]
+  let assetActivity = AssetQueueActivity()
   private var activePlacementId: String?
   private var placementRevision = 0
 
@@ -140,7 +194,7 @@ final class ExportQueueCoordinator: ObservableObject {
     let state = MonthQueueState()
     state.snapshot = .init(
       queued: queuedCountsByPlacementId[placementId, default: 0],
-      isActive: activePlacementId == placementId)
+      isActive: activePlacementId == placementId, groups: queuedGroups[placementId] ?? [:])
     monthStates[placementId] = state
     return state
   }
@@ -160,7 +214,7 @@ final class ExportQueueCoordinator: ObservableObject {
     while true {
       let next = MonthQueueState.Snapshot(
         queued: queuedCountsByPlacementId[id, default: 0],
-        isActive: activePlacementId == id)
+        isActive: activePlacementId == id, groups: queuedGroups[id] ?? [:])
       guard state.snapshot != next else { return }
       state.snapshot = next
     }
@@ -179,6 +233,23 @@ final class ExportQueueCoordinator: ObservableObject {
   private(set) var isProcessing: Bool = false
   private(set) var currentTask: Task<Void, Never>?
   private(set) var queuedCountsByPlacementId: [String: Int] = [:]
+
+  private var queuedGroups: [String: [LibrarySelection: Int]] = [:]
+
+  /// Account for grouping alongside pending depth, including parked and resumed work.
+  private func adjustPending(_ job: ExportManager.ExportJob, by delta: Int) {
+    let id = job.placement.id
+    queuedCountsByPlacementId[id, default: 0] += delta
+    if queuedCountsByPlacementId[id, default: 0] <= 0 {
+      queuedCountsByPlacementId[id] = nil
+      queuedGroups[id] = nil
+      return
+    }
+    guard let group = job.request.sidebarGroups[job.placement.collectionLocalIdentifier ?? id]
+    else { return }
+    queuedGroups[id, default: [:]][group, default: 0] += delta
+    if queuedGroups[id]?[group] == 0 { queuedGroups[id]?[group] = nil }
+  }
 
   /// Refresh only when per-placement queue counts changed. Active-placement changes
   /// refresh their old and new month states directly.
@@ -243,13 +314,17 @@ final class ExportQueueCoordinator: ObservableObject {
     host?.beginProgressUpdates()
     defer { host?.endProgressUpdates() }
     let previous = placementRevision
+    let currentGen = generation
     jobStorage.append(contentsOf: jobs)
     if !jobs.isEmpty { placementRevision &+= 1 }
     totalJobsEnqueued += jobs.count
+    guard isCurrent(currentGen) else { return }
     for job in jobs {
-      queuedCountsByPlacementId[job.placement.id, default: 0] += 1
+      adjustPending(job, by: 1)
     }
     updateQueueCount()
+    guard isCurrent(currentGen) else { return }
+    assetActivity.enqueue(jobs)
     refreshMonthStates(since: previous)
   }
 
@@ -271,14 +346,17 @@ final class ExportQueueCoordinator: ObservableObject {
     let previous = placementRevision
     currentTask?.cancel()
     currentTask = nil
+    dispatched = nil
     removePendingJobs()
     if !queuedCountsByPlacementId.isEmpty { placementRevision &+= 1 }
     queuedCountsByPlacementId.removeAll()
+    queuedGroups.removeAll()
     isProcessing = false
     isRunning = false
     isPaused = false
     setActivePlacement(nil)
     queueCount = 0
+    assetActivity.clear()
     refreshMonthStates(since: previous)
   }
 
@@ -292,6 +370,7 @@ final class ExportQueueCoordinator: ObservableObject {
     totalJobsCompleted = 0
     if !queuedCountsByPlacementId.isEmpty { placementRevision &+= 1 }
     queuedCountsByPlacementId.removeAll()
+    queuedGroups.removeAll()
     refreshMonthStates(since: previous)
   }
 
@@ -305,7 +384,6 @@ final class ExportQueueCoordinator: ObservableObject {
     host?.beginProgressUpdates()
     defer { host?.endProgressUpdates() }
     guard !isProcessing else { return }
-    guard !isPaused else { return }
     guard !pendingJobs.isEmpty else {
       // Nothing to process. If an awaitable run is in flight (e.g. `runExport` for an
       // already-complete library), the queue-drain hook in `processNext` won't fire
@@ -315,10 +393,12 @@ final class ExportQueueCoordinator: ObservableObject {
       // doesn't resolve a run whose scan is still queueing. The scan's own end calls
       // this again once the flag has dropped.
       if host?.isPreparingExport == false {
+        if isPaused { isPaused = false }
         host?.didDrainQueue()
       }
       return
     }
+    guard !isPaused else { return }
     isProcessing = true
     isRunning = true
     processNext()
@@ -327,7 +407,8 @@ final class ExportQueueCoordinator: ObservableObject {
   private func processNext() {
     host?.beginProgressUpdates()
     defer { host?.endProgressUpdates() }
-    let previous = placementRevision
+    // A pause can only park work that still exists or is being prepared.
+    if isPaused, pendingJobs.isEmpty, host?.isPreparingExport == false { isPaused = false }
     if isPaused {
       isProcessing = false
       isRunning = false
@@ -347,14 +428,13 @@ final class ExportQueueCoordinator: ObservableObject {
     }
     let currentGen = generation
     let job = jobStorage[jobHead]
+    dispatched = job
+    dispatchedSettled = false
     jobHead += 1
     if jobHead == jobStorage.count { removePendingJobs() }
-    placementRevision &+= 1
-    let key = job.placement.id
-    queuedCountsByPlacementId[key, default: 1] -= 1
-    if queuedCountsByPlacementId[key, default: 0] <= 0 {
-      queuedCountsByPlacementId.removeValue(forKey: key)
-    }
+    adjustPending(job, by: -1)
+    assetActivity.dispatch(job)
+    guard isCurrent(currentGen) else { return }
     host?.setCurrentJob(job)
     guard isCurrent(currentGen) else { return }
     updateQueueCount()
@@ -368,12 +448,16 @@ final class ExportQueueCoordinator: ObservableObject {
         guard let self, self.isCurrent(currentGen) else { return }
         host?.beginProgressUpdates()
         defer { host?.endProgressUpdates() }
+        self.dispatched = nil
         host?.clearCurrentJobIdentifiers(keepingPlacement: true)
+        self.assetActivity.finish(job)
+        guard self.isCurrent(currentGen) else { return }
         self.totalJobsCompleted += 1
         self.processNext()
       }
     }
-    refreshMonthStates(since: previous)
+    // Active placement can stay the same between consecutive jobs. Its depth still changes.
+    refreshMonthState(job.placement.id)
   }
 
   // MARK: - Queue depth

@@ -104,7 +104,7 @@ struct ExportIssuePresentationTests {
     )
     #expect(unknown.variantLabel == "Unknown version" && unknown.id.variantRaw == "futureVersion")
     #expect(unknown.variant == nil)
-    #expect(!unknown.showsRetry && unknown.retrySelection(in: [unknown]) == nil)
+    #expect(!unknown.showsRetry)
   }
 
   @Test
@@ -231,25 +231,10 @@ struct ExportIssuePresentationTests {
     #expect(f.counter.count(for: "issue-metadata:\(f.destinationId):0") == 0)
   }
 
-  @Test func retrySelectionRequiresTheCurrentFailedAttempt() throws {
-    let current = issue(.iCloudTransient)
-    #expect(current.showsRetry)
-    #expect(!issue(nil).showsRetry)
+  @Test func retryVisibilityFollowsCoverage() {
+    #expect(issue(.iCloudTransient).showsRetry)
+    #expect(issue(nil).showsRetry)
     #expect(!issue(.iCloudTransient, reason: .pairedVideoUnavailable).showsRetry)
-    let selected = try #require(current.retrySelection(in: [current]))
-    #expect(selected.scope == .timeline && selected.variant == .original)
-    #expect(selected.retry == current.retry)
-    let enriched = current.enriched(
-      with: .init(creationDate: created, originalFilename: "PHOTO.HEIC"))
-    #expect(enriched.retrySelection(in: [current])?.retry == current.retry)
-    #expect(current.retrySelection(in: []) == nil)
-    #expect(current.retrySelection(in: [issue(.iCloudTransient, destinationId: "other")]) == nil)
-    #expect(
-      current.retrySelection(in: [
-        issue(.iCloudTransient, failureTime: failedAt.addingTimeInterval(1))
-      ]) == nil)
-    #expect(current.retrySelection(in: [issue(.destinationPermission)]) == nil)
-    #expect(issue(nil).retrySelection(in: [issue(nil)]) == nil)
   }
 
   @MainActor
@@ -264,6 +249,7 @@ struct ExportIssuePresentationTests {
     let library: PhotoLibraryManager
     let autoSync = AutoSyncManager()
     let builder = FakeAutoSyncEnvironmentBuilder()
+    let manager: ExportManager
     let counter = BodyInvalidationCounter()
     let window: NSWindow
     let destinationId: String
@@ -313,6 +299,11 @@ struct ExportIssuePresentationTests {
         DestinationSnapshot(
           stableId: destinationId, fingerprint: nil, isAvailable: true, safety: .safe))
       autoSync.attach(to: builder.environment)
+      manager = ExportManager(
+        photoLibraryService: service, exportDestination: destination,
+        exportRecordStore: timeline, collectionExportRecordStore: collections,
+        assetResourceWriter: FakeAssetResourceWriter(), userDefaults: defaults)
+      manager.retryScheduler = autoSync
       window = NSWindow(
         contentRect: NSRect(x: -10_000, y: -10_000, width: 650, height: 500),
         styleMask: [.borderless], backing: .buffered, defer: false)
@@ -320,18 +311,19 @@ struct ExportIssuePresentationTests {
       let content = Group {
         if rowOnly {
           ExportIssueRow(
-            autoSyncManager: autoSync, exportDestinationManager: destination,
+            availability: .selected, exportDestinationManager: destination,
             entry: ExportIssuesProjection.snapshot(
               destinationId: destinationId, timeline: timeline, collections: collections,
               retryState: autoSync.currentRetryState,
               retryDestinationId: autoSync.currentRetryDestinationId
             ).rows[0]
               .enriched(with: .init(creationDate: created, originalFilename: nil)),
-            canRetry: true, autoExportEnabled: true)
+            canRetry: true)
         } else {
           ExportIssuesView()
         }
       }
+      .environment(manager)
       .environmentObject(destination).environment(timeline).environment(collections)
       .environment(library).environmentObject(autoSync)
       .environment(\.bodyInvalidationCounter, counter)
@@ -345,6 +337,7 @@ struct ExportIssuePresentationTests {
       window.contentView = nil
       window.close()
       counter.reset()
+      manager.cancelAndClear()
       autoSync.setEnabled(false)
       timeline.drainSynchronously()
       collections.drainSynchronously()
@@ -369,9 +362,35 @@ struct ExportIssuePresentationTests {
     #expect(button.isAccessibilityEnabled?() == true)
     let press = try #require(button.accessibilityPerformPress)
     _ = press()
+    // Do not acknowledge the failure before a successful durable write.
     #expect(
       f.autoSync.currentRetryState.entry(scope: .timeline, assetId: "asset", variant: .edited)
-        == nil)
+        != nil)
+    #expect(f.builder.exportRunner.receivedContexts.isEmpty)
+  }
+
+  @Test func switchingBackupClearsRetryFeedbackInOpenSettings() async throws {
+    let f = try await Fixture(created: created, failedAt: failedAt)
+    defer { f.close() }
+    let row = try #require(f.rows.first)
+    let choice = try #require(RetryTarget(row, manager: f.manager))
+    f.timeline.removeVariant(assetId: "asset", variant: .edited)
+    #expect(!f.manager.retryFailures([choice]))
+    f.window.orderFront(nil)
+    let message = ExportManager.RetryFeedback.changed.rawValue
+    try #require(
+      await observe(in: f.window) { NativeViewAccess.containsText(message, in: f.window) })
+    let other = f.root.appendingPathComponent("Second")
+    try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+    await f.destination.persistSelectionAndWait(other)
+    f.manager.cancelAndClear(destinationChanged: true)
+    let id = try #require(f.destination.destinationId)
+    try #require(id != f.destinationId)
+    await f.timeline.configureAndWait(for: id)
+    await f.collections.configureAndWait(for: id)
+    try #require(await observe(in: f.window) { f.counter.count(for: "issue-metadata:\(id):0") > 0 })
+    #expect(!NativeViewAccess.containsText(message, in: f.window))
+    #expect(f.manager.retryFeedback == nil)
   }
 
   /// Passes before: a new failed variant appears while the issue list is already mounted.
@@ -410,12 +429,12 @@ struct ExportIssuePresentationTests {
 
   private func issue(
     _ category: AutoSyncFailureCategory?, deadline: Date? = nil,
-    reason: ExportVariantReason? = nil, destinationId: String = "dest", failureTime: Date? = nil
+    reason: ExportVariantReason? = nil
   ) -> ExportIssue {
     ExportIssue(
       id: .init(source: .timeline, assetId: "asset", variantRaw: "original"),
-      destinationId: destinationId, scopeLabel: "Timeline 2026-10", scopeKey: .timeline,
-      message: "Socket is not connected", reason: reason, failedAt: failureTime ?? failedAt,
+      destinationId: "dest", scopeLabel: "Timeline 2026-10", scopeKey: .timeline,
+      message: "Socket is not connected", reason: reason, failedAt: failedAt,
       retry: category.map {
         RetryEntry(
           category: $0, errorSignature: "sig", attemptCount: 1, firstFailedAt: failedAt,
@@ -429,15 +448,26 @@ struct ExportIssuePresentationTests {
   @Test func retryFooterSaysWhatHappensNext() {
     let now = failedAt.addingTimeInterval(120)
     func suffix(_ issue: ExportIssue, enabled: Bool = true) -> String {
-      let footer = issue.timeFooter(autoExportEnabled: enabled, now: now)
+      let footer = issue.timeFooter(availability: enabled ? .selected : .off, now: now)
       guard let range = footer.range(of: " · ") else { return "" }
       return String(footer[range.lowerBound...])
     }
-    #expect(suffix(issue(.destinationUnavailable)) == " · retries on the next Auto Export run")
+    #expect(suffix(issue(.destinationUnavailable)) == " · eligible when the destination returns")
     #expect(suffix(issue(.destinationUnavailable), enabled: false) == " · Auto Export is off")
     #expect(suffix(issue(.destinationPermission)) == " · needs action")
     #expect(
       suffix(issue(.unknown, deadline: now.addingTimeInterval(-1))) == " · eligible to retry now")
+    let delayed = issue(.iCloudTransient, deadline: now.addingTimeInterval(60))
+    #expect(!suffix(delayed).contains("auto-retry"))
+    #expect(suffix(delayed).contains("eligible"))
+    for entry in [delayed, issue(.destinationUnavailable)] {
+      #expect(
+        entry.timeFooter(availability: .held, now: now).hasSuffix(
+          "Waiting for a Photos change or Export Now"))
+      #expect(
+        entry.timeFooter(availability: .excluded, now: now).hasSuffix(
+          "Outside your Auto Export selection"))
+    }
     #expect(suffix(issue(nil)) == "")
     #expect(suffix(issue(.destinationUnavailable, reason: .pairedVideoUnavailable)) == "")
   }

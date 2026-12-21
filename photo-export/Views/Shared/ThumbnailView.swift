@@ -6,9 +6,12 @@ import SwiftUI
 /// cancels the in-flight PhotoKit request when the cell scrolls off-screen
 /// or is reused.
 struct ThumbnailView: View {
+  static let spacing: CGFloat = 16
+  static let columns = [GridItem(.adaptive(minimum: 108, maximum: 144), spacing: spacing)]
+
   let asset: AssetDescriptor
   let isSelected: Bool
-  let isExported: Bool
+  let state: AssetExportStatus.State
 
   @Environment(PhotoLibraryManager.self) private var photoLibraryManager
 
@@ -50,84 +53,75 @@ struct ThumbnailView: View {
       let _ = bodyCounter?.record("thumbnail-body:\(asset.id)")
     #endif
     let identity = loadIdentity
-    ZStack {
-      if let image {
-        Image(decorative: image, scale: 1)
-          .resizable()
-          .scaledToFill()
-          .frame(width: 100, height: 100)
-          .clipped()
-      } else if failed {
-        Rectangle()
-          .fill(Color.gray.opacity(0.2))
-          .frame(width: 100, height: 100)
-          .overlay(
-            VStack(spacing: 4) {
-              Image(systemName: "exclamationmark.triangle")
-                .foregroundColor(.secondary)
-                .accessibilityHidden(true)
-              Button("Retry") { retryToken &+= 1 }
-                .font(.caption2)
-                .buttonStyle(.borderless)
-              // Keep the Retry button independently focusable for VoiceOver — it must
-              // not get rolled into the tile's composed accessibility label/element.
-            }
-          )
-      } else {
-        Rectangle()
-          .fill(Color.gray.opacity(0.3))
-          .frame(width: 100, height: 100)
-          .accessibilityLabel("Loading thumbnail")
-      }
-
-      // Decorations: not-yet-exported dot, selection ring, and a media-kind badge for videos.
-      // These are visual-only — the tile's combined accessibility element (below) describes
-      // all of these states in a single VoiceOver readout.
-      if !isExported {
-        VStack {
-          HStack {
-            Circle()
-              .fill(Color.accentColor.opacity(0.95))
-              .frame(width: 8, height: 8)
-              .accessibilityHidden(true)
-            Spacer()
-          }
-          Spacer()
-        }
-        .padding(6)
-      }
-
-      if isSelected {
-        RoundedRectangle(cornerRadius: 4)
-          .stroke(Color.blue, lineWidth: 3)
-          .frame(width: 100, height: 100)
-          .accessibilityHidden(true)
-      }
-
-      if asset.mediaType == .video {
-        VStack {
-          Spacer()
-          HStack {
-            Image(systemName: "video.fill")
-              .foregroundColor(.white)
-              .padding(4)
-              .background(Color.black.opacity(0.6))
-              .cornerRadius(4)
-              .accessibilityHidden(true)
-            Spacer()
-          }
-          .padding(4)
+    Color.clear.aspectRatio(1, contentMode: .fit)
+      .overlay {
+        if let image {
+          Image(decorative: image, scale: 1)
+            .resizable()
+            .scaledToFill()
+        } else if failed {
+          Rectangle()
+            .fill(Color.gray.opacity(0.2))
+            .overlay(
+              VStack(spacing: 4) {
+                Image(systemName: "exclamationmark.triangle")
+                  .foregroundColor(.secondary)
+                  .accessibilityHidden(true)
+                Button("Retry") { retryToken &+= 1 }
+                  .font(.caption2)
+                  .buttonStyle(.borderless)
+                // Keep the Retry button independently focusable for VoiceOver — it must
+                // not get rolled into the tile's composed accessibility label/element.
+              }
+            )
+        } else {
+          Rectangle()
+            .fill(Color.gray.opacity(0.3))
+            .accessibilityLabel("Loading thumbnail")
         }
       }
-    }
-    .cornerRadius(4)
-    .accessibilityElement(children: .contain)
-    .accessibilityLabel(accessibilityLabel)
-    .accessibilityHint("Open details")
-    .accessibilityAddTraits(accessibilityTraits)
-    .task(id: identity) {
-      await loadThumbnail(for: identity)
-    }
+      .overlay(alignment: .topLeading) {
+        if state != .complete {
+          Image(systemName: state.symbol)
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(state.tint, .white)
+            .font(.system(size: state == .missing ? 9 : 15, weight: .semibold))
+            .background(Circle().fill(.white))
+            .overlay(Circle().stroke(.white, lineWidth: 1))
+            .padding(7)
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+        }
+      }
+      .overlay(alignment: .bottomLeading) {
+        if asset.mediaType == .video {
+          Image(systemName: "video.fill")
+            .foregroundColor(.white)
+            .padding(4)
+            .background(Color.black.opacity(0.6))
+            .cornerRadius(4)
+            .padding(4)
+            .accessibilityHidden(true)
+        }
+      }
+      .clipShape(RoundedRectangle(cornerRadius: 6))
+      .overlay {
+        if isSelected {
+          RoundedRectangle(cornerRadius: 9)
+            .strokeBorder(.blue, lineWidth: 3)
+            .padding(-5)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+      }
+      .accessibilityElement(children: .contain)
+      .help(state.label)
+      .accessibilityLabel(accessibilityLabel)
+      .accessibilityHint("Open details")
+      .accessibilityAddTraits(accessibilityTraits)
+      .task(id: identity) {
+        await loadThumbnail(for: identity)
+      }
   }
 
   private func ownsLoad(_ identity: LoadIdentity) -> Bool {
@@ -205,7 +199,7 @@ struct ThumbnailView: View {
       let seconds = Int(asset.duration.rounded())
       parts.append("duration \(seconds) seconds")
     }
-    parts.append(isExported ? "exported" : "not yet exported")
+    parts.append(state.label)
     if failed { parts.append("thumbnail failed to load") }
     return parts.joined(separator: ", ")
   }
@@ -222,4 +216,16 @@ struct ThumbnailView: View {
     formatter.timeStyle = .none
     return formatter
   }()
+}
+
+extension AssetExportStatus.State {
+  var tint: Color {
+    switch self {
+    case .missing, .active: .blue
+    case .queued: .indigo
+    case .failed, .partial: .orange
+    case .complete: .green
+    case .unavailable: .gray
+    }
+  }
 }

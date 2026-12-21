@@ -37,20 +37,15 @@ struct ManualToolbarPresentation {
     switch action {
     case .timelineAll: return "Export All"
     case .timelineSelection(let buckets):
-      return "Export \(buckets.count) \(buckets.count == 1 ? "Item" : "Items")"
+      return "Export \(buckets.count) \(buckets.count == 1 ? "Selection" : "Selections")"
     case .userCollections: return "Export All Albums"
-    case .collectionsSelection(let items): return "Export \(items.count) Items"
+    case .collectionsSelection(let items): return "Export \(items.count) Selections"
     case .sharedAlbum: return "Export Shared Album"
     }
   }
 
-  /// Stays enabled while Auto Export runs, so a click can show the confirmation that replaces
-  /// that run. Manual work, import, or unavailable destination/history disables it.
-  /// See docs/reference/auto-export-behavior.md#run-ownership-and-presentation.
-  var isEnabled: Bool {
-    availability.canStart && !isImporting
-      && !(hasActiveExportWork && activeRunSource != .autoSync)
-  }
+  /// A manual action appends, while automatic work requires takeover confirmation.
+  var isEnabled: Bool { availability.canStart && !isImporting }
 
   var help: String {
     if let unavailable = availability.unavailableHelp(

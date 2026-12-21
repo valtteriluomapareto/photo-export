@@ -11,19 +11,21 @@ import Testing
     enum Action: CaseIterable { case all, toolbarSelection }
 
     private struct Host: View {
+      @State private var sidebarNavigation = SidebarNavigation()
       let manager: ExportManager
       let action: Action
       @State private var selection: Set<LibrarySelection> = [
         .folder(collectionId: "folder"), .album(collectionId: "B"),
       ]
       var body: some View {
-        CollectionsSidebarView(selectionSet: $selection, exportManager: manager)
-          .toolbar {
-            ExportToolbarView(
-              section: .collections,
-              selectionSet: action == .all ? [] : selection,
-              focusedSelection: nil, historyState: .ready)
-          }
+        CollectionsSidebarView(
+          selectionSet: $selection, exportManager: manager, navigation: sidebarNavigation
+        )
+        .modifier(
+          ExportToolbarView(
+            section: .collections,
+            selectionSet: action == .all ? [] : selection,
+            focusedSelection: nil, historyState: .ready))
       }
     }
 
@@ -33,8 +35,9 @@ import Testing
       let gate = AsyncCheckpoint()
       let window: NSWindow
 
-      init(action: Action) async {
+      init(action: Action, authorized: Bool = true) async {
         h = await ExportManagerHarness(label: "CollectionExportScope")
+        h.photoLib.isAuthorized = authorized
         library = PhotoLibraryManager(overrideService: h.photoLib, refreshClock: TestClock())
         let destination = ExportDestinationManager(skipRestore: true, userDefaults: h.defaults)
         destination.configureForScreenshotMode()
@@ -86,7 +89,7 @@ import Testing
     }
 
     private func pressToolbar(_ f: Fixture, selection: Bool = false) async throws {
-      let title = selection ? "Export 2 Items" : "Export All Albums"
+      let title = selection ? "Export 2 Selections" : "Export All Albums"
       try #require(
         await observe(in: f.window) {
           NativeViewAccess.button(title, in: f.window)?.isAccessibilityEnabled?() == true
@@ -98,6 +101,21 @@ import Testing
       } else {
         let press = try #require(button.accessibilityPerformPress as (() -> Bool)?)
         _ = press()
+      }
+    }
+
+    @Test func toolbarBlocksWhenPhotosAccessIsMissing() async throws {
+      let f = await Fixture(action: .all, authorized: false)
+      try await withCleanup {
+        f.window.orderFront(nil)
+        try #require(
+          await observe(in: f.window) {
+            NativeViewAccess.button("Export All Albums", in: f.window)?.isAccessibilityEnabled?()
+              == false
+          })
+        #expect(!ExportCommands.canStart(f.h.manager, store: .collection))
+      } cleanup: {
+        await f.close()
       }
     }
 

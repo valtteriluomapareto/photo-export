@@ -30,7 +30,7 @@ struct ManualToolbarPresentationTests {
       .timelineYear(year: 2026), .timelineMonth(year: 2026, month: 1), .favorites,
     ])
     #expect(value.action == .timelineSelection(.init(years: [2026], months: [])))
-    #expect(value.label == "Export 1 Item")
+    #expect(value.label == "Export 1 Selection")
     #expect(
       value.help
         == "Export every photo across the selected years and months. Years cover their months — selecting a year and a month inside it exports the whole year."
@@ -65,7 +65,7 @@ struct ManualToolbarPresentationTests {
       section: .collections, items: items.union([.timelineYear(year: 2026)]),
       focused: .sharedAlbum(collectionId: "S"))
     #expect(value.action == .collectionsSelection(items))
-    #expect(value.label == "Export 3 Items")
+    #expect(value.label == "Export 3 Selections")
     #expect(
       value.help
         == "Export every photo in the selected collections. Selected folders are expanded to their nested albums; Favorites and shared albums are included if selected."
@@ -86,11 +86,11 @@ struct ManualToolbarPresentationTests {
     #expect(presentation(availability: .loadingHistory).help == "Loading export history…")
   }
 
-  @Test func manualBusyAndImportDisableWhileAutomaticWorkCanBeSuperseded() {
+  @Test func manualWorkAllowsAppendingWhileImportBlocksAndAutomaticNeedsConsent() {
     #expect(presentation().isEnabled)
     #expect(!presentation(importing: true).isEnabled)
-    #expect(!presentation(active: true).isEnabled)
-    #expect(!presentation(active: true, source: .manual).isEnabled)
+    #expect(presentation(active: true).isEnabled)
+    #expect(presentation(active: true, source: .manual).isEnabled)
     #expect(presentation(active: true, source: .autoSync).isEnabled)
     #expect(
       !presentation(availability: .historyUnavailable, active: true, source: .autoSync).isEnabled)

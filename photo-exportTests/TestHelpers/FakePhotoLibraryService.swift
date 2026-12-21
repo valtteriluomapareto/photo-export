@@ -72,6 +72,7 @@ final class FakePhotoLibraryService: PhotoLibraryService, ThumbnailReading {
   /// Canned collection tree returned by `loadCollectionTree()`. Empty by default.
   var collectionTree: [PhotoCollectionDescriptor] = []
   var collectionTreeError: Error?
+  var beforeTreeRead: (() -> Void)?
   /// Asset IDs that fetchAssetDescriptor should treat as missing, even if they
   /// are present in assetsByYearMonth. Simulates an asset being deleted from the
   /// Photos library after it was enqueued for export.
@@ -143,7 +144,14 @@ final class FakePhotoLibraryService: PhotoLibraryService, ThumbnailReading {
     return sortedAssets(timelineAssets(year: year, month: month), mediaType: mediaType)
   }
 
+  // Opt in only for pre-bucketed, fixed-date performance fixtures. Other tests
+  // intentionally mutate creation dates independently of their canned bucket.
+  var indexedTimeline: [String: AssetDescriptor]?
+
   private func timelineAssets(year: Int, month: Int?) -> [AssetDescriptor] {
+    if indexedTimeline != nil, let month {
+      return assetsByYearMonth["\(year)-\(month)"] ?? []
+    }
     let calendar = Calendar.current
     guard let start = calendar.date(from: DateComponents(year: year, month: month ?? 1, day: 1)),
       let end = calendar.date(byAdding: month == nil ? .year : .month, value: 1, to: start)
@@ -177,6 +185,18 @@ final class FakePhotoLibraryService: PhotoLibraryService, ThumbnailReading {
     }
   }
 
+  func clearJourneyCalls() {
+    scopeFetchCalls.removeAll()
+    fetchAssetsCalls.removeAll()
+    startCachingCalls.removeAll()
+    stopCachingCalls.removeAll()
+    descriptorFetchCalls.removeAll()
+    detailsFetchCalls.removeAll()
+    thumbnailResolveCalls.removeAll()
+    decodedThumbnailCalls.removeAll()
+    previewPixelSizes.removeAll()
+  }
+
   var descriptorFetchCalls: [String] = []
   var descriptorFetchObserver: ((String) -> Void)?
   var detailsFetchCalls: [String] = []
@@ -185,6 +205,7 @@ final class FakePhotoLibraryService: PhotoLibraryService, ThumbnailReading {
     descriptorFetchCalls.append(assetId)
     descriptorFetchObserver?(assetId)
     if missingAssetIds.contains(assetId) { return nil }
+    if let indexedTimeline { return indexedTimeline[assetId] }
     for assets in assetsByYearMonth.values {
       if let found = assets.first(where: { $0.id == assetId }) { return found }
     }
@@ -229,7 +250,8 @@ final class FakePhotoLibraryService: PhotoLibraryService, ThumbnailReading {
 
   nonisolated func loadCollectionTree() async throws -> [PhotoCollectionDescriptor] {
     let (values, error, gate) = await MainActor.run {
-      (self.collectionTree, self.collectionTreeError, self.inventoryCheckpoint)
+      self.beforeTreeRead?()
+      return (self.collectionTree, self.collectionTreeError, self.inventoryCheckpoint)
     }
     return try await runDetached {
       self.inventoryThreads.mutate { $0["tree", default: []].append(Thread.isMainThread) }

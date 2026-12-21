@@ -44,7 +44,7 @@ struct OnboardingExportOptions: View {
 /// The real first-run actions, used inside the scrollable screen.
 struct OnboardingExportActions: View {
   @Environment(ExportManager.self) private var exportManager
-  /// The parent supplies render values; this reference is read only by the action.
+  /// The parent observes folder readiness. Read the current folder again when starting.
   let exportDestinationManager: ExportDestinationManager
   let destinationCanExport: Bool
   let hasDestination: Bool
@@ -59,40 +59,77 @@ struct OnboardingExportActions: View {
       destinationCanExport: destinationCanExport, history: historyState)
   }
 
-  /// Why Start Export is disabled while the picked folder's history loads; empty otherwise.
-  private var startExportHelp: String {
-    guard exportAll, exportAvailability == .loadingHistory else { return "" }
-    return ManualExportAvailability.loadingHistoryText
+  @State private var prompt: ExportCommands.Takeover?
+  @State private var pendingValidation: Int?
+
+  private var startBlocker: String? {
+    guard exportAll, hasDestination else { return nil }
+    return exportAvailability.unavailableHelp(
+      destinationHelp: exportDestinationManager.exportUnavailableHelp)
+      ?? ExportCommands.unavailableReason(exportManager, store: .timeline)
+  }
+
+  private func applyOptions() {
+    exportManager.versionSelection = includeOriginals ? .editedWithOriginals : .edited
+    exportManager.convertHEICToJPEG = convertHEICToJPEG
+  }
+
+  private func proceed() {
+    if !exportAll {
+      pendingValidation = nil
+      applyOptions()
+      onSkip()
+      return
+    }
+    guard exportDestinationManager.canExportNow, startBlocker == nil else { return }
+    // Permissions can change without a volume notification. Use the existing off-main probe.
+    exportDestinationManager.revalidate()
+    pendingValidation = exportDestinationManager.validationGeneration
+  }
+
+  private func startAfterValidation() async {
+    guard let check = pendingValidation else { return }
+    await exportDestinationManager.waitForValidation()
+    guard !Task.isCancelled, check == pendingValidation else { return }
+    pendingValidation = nil
+    guard check == exportDestinationManager.validationGeneration,
+      exportDestinationManager.canExportNow
+    else { return }
+    prompt = ExportCommands.request(exportManager, store: .timeline, label: "Export All") {
+      guard exportDestinationManager.canExportNow else { return }
+      applyOptions()
+      guard exportManager.startExportAll() != nil else { return }
+      onSkip()
+    }
   }
 
   var body: some View {
-    HStack(spacing: 16) {
-      Button("Skip") {
-        onSkip()
+    let blocker = startBlocker
+    let checkingCurrentFolder = pendingValidation == exportDestinationManager.validationGeneration
+    VStack(spacing: 10) {
+      if let blocker {
+        Text(blocker)
+          .font(.callout)
+          .multilineTextAlignment(.center)
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: 360)
       }
-      .buttonStyle(.borderless)
-
-      Button(exportAll ? "Start Export" : "Continue") {
-        // Apply the chosen versions first so the export kicked off below uses the
-        // selection the user made here, not the persisted default.
-        exportManager.versionSelection = includeOriginals ? .editedWithOriginals : .edited
-        exportManager.convertHEICToJPEG = convertHEICToJPEG
-        let currentAvailability = ManualExportAvailability(
-          destinationCanExport: exportDestinationManager.canExportNow, history: historyState)
-        if exportAll && currentAvailability.canStart {
-          exportManager.startExportAll()
+      HStack(spacing: 16) {
+        Button("Skip") {
+          pendingValidation = nil
+          onSkip()
         }
-        onSkip()
+        .buttonStyle(.borderless)
+
+        Button(exportAll ? "Start Export" : "Continue", action: proceed)
+          .exportTakeover($prompt, manager: exportManager)
+          .buttonStyle(.borderedProminent)
+          .accessibilityIdentifier("onboarding-export-primary")
+          .disabled(!hasDestination || blocker != nil || checkingCurrentFolder)
+          .help(blocker ?? "")
       }
-      .buttonStyle(.borderedProminent)
-      // A folder picked here has its history read first; starting meanwhile would drop the
-      // export.
-      .accessibilityIdentifier("onboarding-export-primary")
-      .disabled(
-        !hasDestination
-          || (exportAll && exportAvailability == .loadingHistory)
-      )
-      .help(startExportHelp)
     }
+    .onChange(of: [exportAll, includeOriginals, convertHEICToJPEG]) { pendingValidation = nil }
+    .task(id: pendingValidation) { await startAfterValidation() }
   }
 }

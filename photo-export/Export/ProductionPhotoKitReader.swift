@@ -22,6 +22,23 @@ final class ProductionPhotoKitReader: PhotoKitReading {
     }
   }
 
+  func contains(id: String, in placement: ExportPlacement) async -> Bool {
+    if placement.kind == .timeline { return true }
+    return await io.run {
+      autoreleasepool {
+        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject
+        else { return false }
+        if placement.kind == .favorites { return asset.isFavorite }
+        guard let albumID = placement.collectionLocalIdentifier,
+          let album = PHAssetCollection.fetchAssetCollections(
+            withLocalIdentifiers: [albumID], options: nil
+          ).firstObject
+        else { return false }
+        return PHAsset.fetchAssets(in: album, options: nil).contains(asset)
+      }
+    }
+  }
+
   static func resourceDescriptor(
     type: PHAssetResourceType, filename: String, uniformTypeIdentifier: String, sizeValue: Any?
   ) -> ResourceDescriptor {

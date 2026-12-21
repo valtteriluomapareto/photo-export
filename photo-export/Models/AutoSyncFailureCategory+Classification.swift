@@ -13,6 +13,7 @@ struct ExportFailureSignal: Equatable, Sendable {
   let category: AutoSyncFailureCategory
   let errorSignature: String
   let localizedDescription: String
+  var readOnly = false
 }
 
 extension AutoSyncFailureCategory {
@@ -42,7 +43,22 @@ extension AutoSyncFailureCategory {
     let signature = "\(nsError.domain):\(nsError.code)"
     let localized = error.localizedDescription
     return ExportFailureSignal(
-      category: category(of: error), errorSignature: signature, localizedDescription: localized)
+      category: category(of: error), errorSignature: signature, localizedDescription: localized,
+      readOnly: isReadOnly(error))
+  }
+
+  private static func isReadOnly(_ error: Error) -> Bool {
+    if let failure = error as? ExportDestinationManager.ExportDestinationError,
+      case .failedToCreateFolder(_, let underlying) = failure
+    {
+      return isReadOnly(underlying)
+    }
+    let cause = error as NSError
+    let underlying = cause.userInfo[NSUnderlyingErrorKey] as? NSError
+    return [cause, underlying].compactMap { $0 }.contains {
+      ($0.domain == NSPOSIXErrorDomain && $0.code == Int(EROFS))
+        || ($0.domain == NSCocoaErrorDomain && $0.code == NSFileWriteVolumeReadOnlyError)
+    }
   }
 
   private static let logger = Logger.app(.failureClassification)
@@ -71,7 +87,7 @@ extension AutoSyncFailureCategory {
     else { return outer }
     let classified = category(domain: cause.domain, code: cause.code)
     logger.debug(
-      "Classified \(nsError.domain, privacy: .public):\(nsError.code, privacy: .public) by its POSIX cause errno \(cause.code, privacy: .public) as \(classified.rawValue, privacy: .public)"
+      "Classified \(nsError.domain, privacy: .private):\(nsError.code) by its POSIX cause errno \(cause.code) as \(classified.rawValue, privacy: .private)"
     )
     return classified
   }

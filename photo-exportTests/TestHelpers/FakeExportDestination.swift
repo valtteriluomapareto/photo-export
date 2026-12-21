@@ -3,9 +3,14 @@ import Foundation
 @testable import Photo_Export
 
 @MainActor
-final class FakeExportDestination: ExportDestination {
+final class FakeExportDestination: EjectDestination {
   private typealias ExportDestinationError = ExportDestinationManager.ExportDestinationError
   var selectedFolderURL: URL?
+  let driveAccess = DriveAccess()
+  var recoveryFolder: RecoveryFolder?
+  var verifiesPhysicalFolder = false
+  var recoveryRevision = 0
+  func refreshRecoveryFolder() { recoveryRevision += 1 }
   var canExportNow: Bool = true
   var canImportNow: Bool = true
 

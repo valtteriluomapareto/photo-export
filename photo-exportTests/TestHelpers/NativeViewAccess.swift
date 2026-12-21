@@ -43,10 +43,23 @@ enum NativeViewAccess {
 
   static func texts(in root: AnyObject) -> [String] {
     elements(in: root).flatMap { element -> [String] in
-      var result = [element.accessibilityLabel?(), element.accessibilityTitle?()].compactMap { $0 }
-      if element.accessibilityRole?() == .staticText {
-        let value: (() -> String?)? = element.accessibilityValue
-        if let text = value?() { result.append(text) }
+      guard let node = element as? NSObject else { return [] }
+      // SwiftUI can return attributed text even for an accessibility getter
+      // imported as NSString. Read the object before bridging the string.
+      func text(_ selector: Selector) -> String? {
+        guard node.responds(to: selector),
+          let raw = node.perform(selector)?.takeUnretainedValue()
+        else { return nil }
+        return (raw as? NSAttributedString)?.string ?? (raw as? String)
+      }
+      var result = [
+        text(#selector(NSView.accessibilityLabel)),
+        text(#selector(NSView.accessibilityTitle)),
+      ].compactMap { $0 }
+      if element.accessibilityRole?() == .staticText,
+        let value = text(#selector(NSView.accessibilityValue))
+      {
+        result.append(value)
       }
       return result
     }

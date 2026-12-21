@@ -68,7 +68,7 @@ struct FilenameClaims<Folder: Hashable> {
     let milliseconds =
       Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15
     logger.debug(
-      "Built filename claims for \(recordCount, privacy: .public) records in \(milliseconds, format: .fixed(precision: 1), privacy: .public) ms"
+      "Built filename claims for \(recordCount) records in \(milliseconds, format: .fixed(precision: 1)) ms"
     )
     return claims
   }

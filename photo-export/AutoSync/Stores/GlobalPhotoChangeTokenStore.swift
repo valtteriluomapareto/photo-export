@@ -36,7 +36,7 @@ final class GlobalPhotoChangeTokenStore {
       return token
     } catch {
       logger.error(
-        "Failed to load persistent-change token at \(self.fileURL.path, privacy: .public): \(error.localizedDescription, privacy: .public). Starting fresh."
+        "Failed to load persistent-change token at \(self.fileURL.path, privacy: .private): \(error.localizedDescription, privacy: .private). Starting fresh."
       )
       return nil
     }
@@ -50,7 +50,7 @@ final class GlobalPhotoChangeTokenStore {
       try data.write(to: fileURL, options: .atomic)
     } catch {
       logger.error(
-        "Failed to save persistent-change token: \(error.localizedDescription, privacy: .public)"
+        "Failed to save persistent-change token: \(error.localizedDescription, privacy: .private)"
       )
     }
   }

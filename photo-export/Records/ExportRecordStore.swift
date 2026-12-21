@@ -37,16 +37,8 @@ final class ExportRecordStore {
     configurationPending ? [:] : storedRecords
   }
 
-  /// Incrementally-maintained per-`(year, month)` counters that back the sidebar count
-  /// queries. Without these, `sidebarSummary` and the year roll-up each iterate
-  /// `recordsById.values` once per call — a 500k-record library × ~5 visible years on
-  /// screen × every coalesced `mutationCounter` bump turned the timeline sidebar into a
-  /// multi-second stall during exports. The counters are rebuilt from scratch at
-  /// `beginConfigure(for:)` time and updated incrementally on every `apply(_:)` thereafter
-  /// (every public mutation routes through `apply` via `append`).
-  ///
-  /// `ExportRecordStoreQueryGoldenTests` pins the exact counter values against
-  /// hand-checked fixtures so any drift here surfaces immediately.
+  /// Per-month history snapshots invalidate retained partial labels and back
+  /// saved-file queries without observing unrelated months. They never certify coverage.
   struct MonthKey: Hashable, Sendable {
     let year: Int
     let month: Int
@@ -54,43 +46,11 @@ final class ExportRecordStore {
   struct MonthCounters: Sendable, Equatable {
     /// Per-variant, per-status occurrence count.
     var variantStatus: [ExportVariant: [ExportStatus: Int]] = [:]
-    /// Records where both `.original` and `.edited` variants are `.done`.
+    /// Keep these distinctions in snapshot equality. A change to accepted
+    /// variants or fallback reasons can leave the raw status totals unchanged.
     var bothVariantsDone: Int = 0
-    /// Records where `.original.done` at a natural-stem filename (not `_orig`-companion)
-    /// AND `.edited` is not `.done`. The records-only sidebar formula's "unedited asset
-    /// exported once" estimator depends on this.
     var originalDoneAtNaturalStem: Int = 0
-    /// Records covered by the fallback: `.original.done` AND
-    /// `.edited.failed` with the explicit
-    /// `editedUnavailableOriginalBackedUpMessage` sentinel that
-    /// `runEditedFallbackOriginal` writes after a successful `_orig` write.
-    /// These represent adjusted assets where Photos refused the edit and the
-    /// pipeline wrote the original as a fallback. Without this counter, the
-    /// sidebar's records-only formula would never count fallback-covered
-    /// records, leaving years stuck at 99% even after `isExported` correctly
-    /// recognises them as covered.
     var editedFallbackCovered: Int = 0
-    /// Records that have at least one paired-video variant
-    /// (`.originalPairedVideo` or `.editedPairedVideo`) whose status is not
-    /// `.done`. Subtracted from the records-only sidebar formula when the
-    /// caller passes `livePhotosPaired: true` so a Live Photo whose still
-    /// landed but whose paired video is still pending no longer over-reports.
-    ///
-    /// Transient over-reporting during active export: the variant order writes
-    /// `.original` before `.originalPairedVideo`, so between
-    /// `markVariantExported(.original)` and `markVariantInProgress(.originalPairedVideo)`
-    /// the record has `.original.done` but no paired-video variant yet — the
-    /// counter is 0, the legacy formula counts the record, and the sidebar
-    /// reads it as fully exported even though the asset isn't complete under
-    /// `livePhotosPaired`. Self-corrects on the next `markVariantInProgress`
-    /// call when the paired-video variant lands and the counter increments.
-    ///
-    /// `.failed` paired-video variants are counted as incomplete with one
-    /// exception: a `.failed` whose `lastError` is
-    /// `pairedVideoUnavailableMessage` is treated as covered (the still landed
-    /// and Photos has no motion file to give — analogous to
-    /// `editedFallbackCovered`). Every other failure mode stays incomplete so
-    /// the sidebar reflects asset state that the user can act on.
     var pairedVideoIncomplete: Int = 0
     static let zero = MonthCounters()
   }
@@ -110,6 +70,48 @@ final class ExportRecordStore {
     state.counters = monthCounters[key] ?? .zero
     sidebarMonths[key] = state
     return state
+  }
+
+  /// Scope retained partial labels to this history and the months they describe.
+  struct SidebarHistory: Equatable {
+    let generation: UInt64
+    let reset: Int
+    let months: [MonthKey: MonthCounters]
+
+    /// An active write may advance while Photos revalidates membership. Counters
+    /// can revoke a previous fraction, but never establish a new asset count.
+    func supportsPartial(from previous: Self, active: ExportPlacement?) -> Bool {
+      if self == previous { return true }
+      guard generation == previous.generation, reset == previous.reset,
+        months.keys == previous.months.keys, let (year, month) = active?.timelineYearMonth
+      else { return false }
+      let key = MonthKey(year: year, month: month)
+      guard let old = previous.months[key], let current = months[key],
+        months.allSatisfy({ $0.key == key || previous.months[$0.key] == $0.value })
+      else { return false }
+      return ExportVariant.allCases.allSatisfy { variant in
+        let before = old.variantStatus[variant] ?? [:]
+        let after = current.variantStatus[variant] ?? [:]
+        return after[.done, default: 0] >= before[.done, default: 0]
+          && after[.failed, default: 0] <= before[.failed, default: 0]
+      }
+    }
+  }
+
+  func sidebarHistory(for placements: [ExportPlacement]) -> SidebarHistory {
+    var months: [MonthKey: MonthCounters] = [:]
+    for placement in placements {
+      guard let (year, month) = placement.timelineYearMonth else { continue }
+      months[MonthKey(year: year, month: month)] = sidebarMonth(year: year, month: month).counters
+    }
+    return SidebarHistory(generation: loadGeneration, reset: tileHistoryRevision, months: months)
+  }
+
+  func hasSavedFiles(year: Int, month: Int) -> Bool {
+    _ = sidebarMonth(year: year, month: month).counters
+    guard !configurationPending, let counts = monthCounters[MonthKey(year: year, month: month)]
+    else { return false }
+    return counts.variantStatus.values.contains { ($0[.done] ?? 0) > 0 }
   }
 
   private func publishSidebarMonths() {
@@ -159,6 +161,12 @@ final class ExportRecordStore {
   )
   @ObservationIgnored private var commitsLandedWhileLoading: [String: [HeldLanding]] = [:]
   @ObservationIgnored private var configuredDestinationId: String?
+  /// Menu readiness follows configuration changes, independent of individual file writes.
+  func isConfigured(for id: String?) -> Bool {
+    _ = state
+    return id != nil && configuredDestinationId == id
+  }
+
   var destinationId: String? {
     trackRecords()
     return configuredDestinationId
@@ -258,7 +266,7 @@ final class ExportRecordStore {
         guard jsonl === file, loadGeneration == generation, recordsEpoch == epoch else { return }
         try await file.checkpoint(storedRecords)
       } catch {
-        logger.error("History checkpoint failed: \(error.localizedDescription, privacy: .public)")
+        logger.error("History checkpoint failed: \(error.localizedDescription, privacy: .private)")
       }
     }
   }
@@ -504,7 +512,7 @@ final class ExportRecordStore {
       // initializing empty. `resetHistory()` is the path that renames the file out
       // of the way after the user chooses recovery in RecordStoreAlertHost.
       logger.error(
-        "Timeline records snapshot at \(ticket.file.snapshotURL.path, privacy: .public) failed to decode; store transitioning to .failed."
+        "Timeline records snapshot at \(ticket.file.snapshotURL.path, privacy: .private) failed to decode; store transitioning to .failed."
       )
       setState(.failed)
     case .loaded(let prepared):
@@ -638,7 +646,7 @@ final class ExportRecordStore {
           self.changeNotifier.notifyNow()
         }
       } catch {
-        logger.error("History reset failed: \(String(describing: error), privacy: .public)")
+        logger.error("History reset failed: \(String(describing: error), privacy: .private)")
       }
     }
     await operation?.value
@@ -754,12 +762,13 @@ final class ExportRecordStore {
     variant: ExportVariant,
     error: String,
     reason: ExportVariantReason? = nil,
-    at date: Date
+    at date: Date, placement: ExportPlacement? = nil
   ) {
     var record =
       recordsById[assetId]
       ?? ExportRecord(
-        id: assetId, year: 0, month: 0, relPath: "")
+        id: assetId, year: placement?.timelineYearMonth?.year ?? 0,
+        month: placement?.timelineYearMonth?.month ?? 0, relPath: placement?.relativePath ?? "")
     var variantRecord =
       record.variants[variant]
       ?? ExportVariantRecord(
@@ -838,15 +847,37 @@ final class ExportRecordStore {
       convertHEIC: convertHEIC)
   }
 
-  /// Observes this tile's record without subscribing the grid to all record changes.
-  func isExportedForTile(
-    asset: AssetDescriptor, selection: ExportVersionSelection, livePhotosPaired: Bool
-  ) -> Bool {
-    _ = tileHistoryRevision
-    access(keyPath: \.recordsById[asset.id])
+  /// Planning uses the request's settings, even if coverage for the next export has changed.
+  func isExported(asset: AssetDescriptor, settings: ExportSettingsSnapshot) -> Bool {
+    trackRecords()
     return isExportedUntracked(
-      asset: asset, selection: selection, livePhotosPaired: livePhotosPaired,
-      convertHEIC: convertHEICToJPEG)
+      asset: asset, selection: settings.selection, livePhotosPaired: settings.livePhotosPaired,
+      convertHEIC: settings.convertHEICToJPEG)
+  }
+
+  /// Observes this tile's record without subscribing the grid to all record changes.
+  func tileHistory(assetId: String) -> AssetHistory {
+    _ = tileHistoryRevision
+    access(keyPath: \.recordsById[assetId])
+    let record = recordsById[assetId]
+    return AssetHistory(
+      variants: record?.variants ?? [:], destination: configuredDestinationId,
+      ready: state == .ready,
+      recordedYear: record?.year, recordedMonth: record?.month)
+  }
+
+  let coverageIndex = CoverageIndex()
+
+  /// Photos dates can change. Timeline records follow the asset even across months.
+  private(set) var hasSidebarHistory = false
+
+  func coverageStatus(
+    _ asset: AssetDescriptor, settings: ExportSettingsSnapshot
+  ) -> AssetExportStatus.State {
+    guard let record = recordsById[asset.id] else { return .missing }
+    return AssetExportStatus(
+      asset: asset, kind: .timeline, variants: record.variants, settings: settings
+    ).state
   }
 
   private func isExportedUntracked(
@@ -955,91 +986,6 @@ final class ExportRecordStore {
     return makeSummary(year: year, month: month, exported: exported, total: assets.count)
   }
 
-  /// Records-only approximation of "fully exported under this selection," capped by the
-  /// count of unedited assets in scope so that natural-stem `.original.done` records
-  /// belonging to currently-adjusted assets cannot over-contribute past the number of
-  /// assets that could legitimately be original-only.
-  ///
-  /// `adjustedCount` is required for both modes. Pass nil when the count hasn't loaded yet —
-  /// callers should render a neutral "loading" state in that case rather than treat nil as
-  /// zero.
-  ///
-  /// `livePhotosPaired` is REQUIRED — no default. When true, records with
-  /// any paired-video variant in a non-`.done` state are subtracted from the exported
-  /// total so a Live Photo whose still landed but whose motion file is still pending
-  /// no longer over-reports against the per-asset
-  /// `isExported(asset:selection:livePhotosPaired:)`. Forcing every caller to pass
-  /// the flag prevents silent regressions at the UI seam.
-  func sidebarSummary(
-    year: Int, month: Int, totalCount: Int, adjustedCount: Int?,
-    selection: ExportVersionSelection,
-    livePhotosPaired: Bool
-  ) -> MonthStatusSummary? {
-    _ = sidebarMonth(year: year, month: month).counters
-    return sidebarSummaryUntracked(
-      year: year, month: month, totalCount: totalCount,
-      adjustedCount: adjustedCount, selection: selection, livePhotosPaired: livePhotosPaired)
-  }
-
-  private func sidebarSummaryUntracked(
-    year: Int, month: Int, totalCount: Int, adjustedCount: Int?,
-    selection: ExportVersionSelection, livePhotosPaired: Bool
-  ) -> MonthStatusSummary? {
-    let counters =
-      configurationPending ? .zero : monthCounters[MonthKey(year: year, month: month)] ?? .zero
-    guard let adjustedCount else { return nil }
-    let uneditedCount = max(0, totalCount - adjustedCount)
-    let origOnlyAtStem = counters.originalDoneAtNaturalStem
-    let pairedIncomplete =
-      livePhotosPaired ? counters.pairedVideoIncomplete : 0
-    switch selection {
-    case .edited:
-      let editedDone = counters.variantStatus[.edited]?[.done] ?? 0
-      let fallbackCovered = counters.editedFallbackCovered
-      let legacy = editedDone + min(origOnlyAtStem, uneditedCount) + fallbackCovered
-      let exported = max(0, legacy - pairedIncomplete)
-      return makeSummary(year: year, month: month, exported: exported, total: totalCount)
-    case .editedWithOriginals:
-      // `editedFallbackCovered` is intentionally NOT added here:
-      // `satisfiesEditedFallback` is gated to `selection == .edited`, so the
-      // asset-aware `isExported(asset:selection:)` keeps re-queueing fallback
-      // records under `.editedWithOriginals`. The sidebar must agree, or a
-      // year that's actually 0% covered would advertise as 100%.
-      let bothDone = counters.bothVariantsDone
-      let legacy = bothDone + min(origOnlyAtStem, uneditedCount)
-      let exported = max(0, legacy - pairedIncomplete)
-      return makeSummary(year: year, month: month, exported: exported, total: totalCount)
-    }
-  }
-
-  /// Year-scope variant. Iterates each month with its (totalCount, adjustedCount) pair, sums
-  /// the per-month exported counts, and returns the rolled-up total. Months whose
-  /// adjustedCount is nil contribute zero to the total — callers should suppress the
-  /// year-level badge until all populated months have reported.
-  func sidebarYearExportedCount(
-    year: Int,
-    totalCountsByMonth: [Int: Int],
-    adjustedCountsByMonth: [Int: Int?],
-    selection: ExportVersionSelection,
-    livePhotosPaired: Bool
-  ) -> Int {
-    trackRecords()
-    var total = 0
-    for month in 1...12 {
-      let monthTotal = totalCountsByMonth[month] ?? 0
-      if monthTotal == 0 { continue }
-      let monthAdjusted = adjustedCountsByMonth[month].flatMap { $0 }
-      guard
-        let summary = sidebarSummaryUntracked(
-          year: year, month: month, totalCount: monthTotal,
-          adjustedCount: monthAdjusted, selection: selection,
-          livePhotosPaired: livePhotosPaired)
-      else { continue }
-      total += summary.exportedCount
-    }
-    return total
-  }
-
   private func makeSummary(year: Int, month: Int, exported: Int, total: Int)
     -> MonthStatusSummary
   {
@@ -1085,14 +1031,14 @@ final class ExportRecordStore {
   /// `!hasActiveExportWork`). Reconfiguration, concurrent mutations, replacement
   /// reconciliation, Task cancellation or loss of caller ownership discard the batch.
   func reconcileAgainstFilesystem(
-    at root: URL, isCurrent: @MainActor () -> Bool = { true }
+    at root: URL, recovery: RecoveryScope? = nil, isCurrent: @MainActor () -> Bool = { true }
   ) async throws -> ReconcileSummary {
     guard isCurrent(), !Task.isCancelled, state == .ready else { return .zero }
     reconciliationRevision &+= 1
     let revision = reconciliationRevision
 
     // Snapshot on main: capture every .done variant's expected on-disk path.
-    let probes = try completedVariantProbes(root: root)
+    let probes = try completedVariantProbes(root: root, recovery: recovery)
 
     // Probe off-main: preserve errors until ownership has been checked.
     let probesCopy = probes
@@ -1109,6 +1055,7 @@ final class ExportRecordStore {
         }
         try Task.checkCancellation()
         try await fileChecker.validateRoot(atPath: root.path)
+        try recovery?.verify(root)
         return .success(keys)
       } catch { return .failure(error) }
     }
@@ -1146,7 +1093,9 @@ final class ExportRecordStore {
     let path: String
   }
 
-  private func completedVariantProbes(root: URL) throws -> [CompletedVariantProbe] {
+  private func completedVariantProbes(root: URL, recovery: RecoveryScope? = nil) throws
+    -> [CompletedVariantProbe]
+  {
     var probes: [CompletedVariantProbe] = []
     for (assetId, record) in recordsById {
       for (variant, vr) in record.variants where vr.status == .done {
@@ -1157,6 +1106,11 @@ final class ExportRecordStore {
         // can live in different subfolders — using a shared `record.relPath` here
         // would mis-probe whichever variant didn't match the last write.
         let placement = ExportPlacement.timeline(year: record.year, month: record.month)
+        if let recovery,
+          recovery.placements[placement.id]?[assetId]?.contains(variant.rawValue) != true
+        {
+          continue
+        }
         let path = try ReconciliationFileChecker.filePath(
           root: root, placement: placement, filename: vr.filename, subfolder: vr.subfolder)
         probes.append(CompletedVariantProbe(assetId: assetId, variant: variant, path: path))
@@ -1244,7 +1198,7 @@ final class ExportRecordStore {
   /// when nothing was committed.
   func captureFinalCommit(
     assetId: String, variant: ExportVariant, year: Int, month: Int, relPath: String,
-    subfolder: String?, acceptsEditedFallback: Bool
+    subfolder: String?, acceptsEditedFallback: Bool, onDurable: (() -> Void)? = nil
   ) throws -> (_ finalFilename: String?) async -> Void {
     guard state == .ready, let destinationId = configuredDestinationId, let file = jsonl else {
       throw RecordPersistenceUnavailable()
@@ -1305,6 +1259,7 @@ final class ExportRecordStore {
       guard landing != .held else { return }
       do {
         try await context.file.flush()
+        onDurable?()
       } catch {
         retainFinalCommitFailure(error, context: context)
       }
@@ -1556,7 +1511,7 @@ final class ExportRecordStore {
     if !fileManager.fileExists(atPath: url.path) {
       do { try fileManager.createDirectory(at: url, withIntermediateDirectories: true) } catch {
         logger.error(
-          "Failed to create store directory: \(String(describing: error), privacy: .public)"
+          "Failed to create store directory: \(String(describing: error), privacy: .private)"
         )
       }
     }
@@ -1567,11 +1522,14 @@ final class ExportRecordStore {
     let assets = pendingTileAssets
     invalidatesAllTiles = false
     pendingTileAssets = []
+    if hasSidebarHistory != !recordsById.isEmpty { hasSidebarHistory = !recordsById.isEmpty }
     publishSidebarMonths()
     mutationCounter &+= 1
     if allTiles {
+      coverageIndex.reset()
       tileHistoryRevision &+= 1
     } else {
+      coverageIndex.changed(assets)
       for assetId in assets { withMutation(keyPath: \.recordsById[assetId]) {} }
     }
   }

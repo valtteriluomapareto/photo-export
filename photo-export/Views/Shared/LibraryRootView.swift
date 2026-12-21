@@ -17,7 +17,10 @@ struct LibraryRootView: View {
 
   let timelineHistoryState: RecordStoreState
 
+  @State private var libraryWidth: CGFloat = 0
+  @State private var stripInset: CGFloat = 0
   @State private var section: LibrarySection
+  @State private var sidebarNavigation = SidebarNavigation()
 
   /// Active multi-select for the current section. Bound into each sidebar via
   /// `List(selection:)`; `focusedSelection` drives the content pane. The pair is
@@ -81,10 +84,11 @@ struct LibraryRootView: View {
   /// "Choose Another Folder…" was picked on the Import sheet; open the panel once it has closed.
   @State private var choosesFolderAfterImportSheet: Bool = false
 
-  private var canImport: Bool {
-    hasCompletedOnboarding && photoLibraryManager.isAuthorized
-      && exportDestinationManager.canImportNow && !exportManager.hasActiveExportWork
-      && !exportManager.isImporting
+  private var importAction: ImportBackupAction? {
+    ImportBackupAction.available(
+      drive: exportDestinationManager, manager: exportManager,
+      allowed: { hasCompletedOnboarding && photoLibraryManager.isAuthorized },
+      present: { isShowingImportSheet = true })
   }
 
   var body: some View {
@@ -92,39 +96,57 @@ struct LibraryRootView: View {
       // swiftlint:disable:next redundant_discardable_let
       let _ = bodyCounter?.record("library-root")
     #endif
-    NavigationSplitView(
-      sidebar: {
-        sidebar
-      },
-      content: {
-        // Persistent progress strip sits above the content column only —
-        // not above the sidebar, where it would visually attach to the
-        // year/month tree it has nothing to do with. Using
-        // `safeAreaInset` here means the inset auto-collapses to zero
-        // height when the bar is hidden, so an idle queue gives the
-        // grid its full real estate back.
-        contentArea
-          .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 0) {
-              DestinationStatusBanner()
-              ExportProgressBar()
+    VStack(spacing: 0) {
+      NavigationSplitView(
+        sidebar: {
+          sidebar
+        },
+        content: {
+          contentArea
+            .onGeometryChange(for: CGFloat.self) { proxy in
+              max(0, proxy.frame(in: .named("library")).minX)
+            } action: {
+              stripInset = $0
             }
-          }
-      },
-      detail: {
-        SelectedAssetDetailPane(selection: assetSelection, focusedSelection: focusedSelection)
-          .environment(photoLibraryManager)
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-      }
-    )
+            .safeAreaInset(edge: .top, spacing: 0) {
+              // A zero-width sizing probe can wrap the warning word by word, pushing it
+              // above the window. Measure it with the same minimum as the middle column.
+              DestinationStatusBanner().frame(minWidth: Self.contentMinWidth)
+            }
+        },
+        detail: {
+          SelectedAssetDetailPane(selection: assetSelection, focusedSelection: focusedSelection)
+            .environment(photoLibraryManager)
+            .environment(
+              \.revealDestination,
+              exportDestinationManager.canRevealFiles ? exportDestinationManager.destinationId : nil
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+      )
+      ExportProgressBar()
+        .padding(.leading, libraryWidth - stripInset >= 900 ? stripInset : 0)
+        .environment(
+          \.revealDestination,
+          exportDestinationManager.canRevealFiles ? exportDestinationManager.destinationId : nil)
+    }
+    .coordinateSpace(name: "library")
+    .onGeometryChange(for: CGFloat.self) {
+      $0.size.width
+    } action: {
+      libraryWidth = $0
+    }
     .toolbar {
       ToolbarItem(placement: .navigation) {
         sectionPicker
       }
+    }
+    .modifier(
       LibraryExportToolbar(
         section: section, selectionSet: selectionSet, focusedSelection: focusedSelection,
-        timelineHistoryState: timelineHistoryState)
-    }
+        timelineHistoryState: timelineHistoryState, destinationSelection: { focusedSelection },
+        importAction: importAction)
+    )
     .sheet(
       isPresented: $isShowingImportSheet,
       onDismiss: {
@@ -147,6 +169,12 @@ struct LibraryRootView: View {
     )
     // An import the app started itself (checking the history after "Same Folder") shows the
     // same sheet, so its progress, result or refusal is visible.
+    .onChange(of: exportDestinationManager.destinationId) { previous, current in
+      guard previous == nil, current != nil, let reason = exportManager.recovery.reason,
+        reason == .offline || reason == .ejected, !exportManager.recovery.idleEject
+      else { return }
+      Task { await exportManager.checkRecovery(resume: false) }
+    }
     .onChange(of: exportManager.importSheetRequest) { _, request in
       if request != nil { isShowingImportSheet = true }
     }
@@ -188,14 +216,7 @@ struct LibraryRootView: View {
       }
       AppDiagnostics.selectionChanged(kind: kind)
     }
-    .focusedSceneValue(
-      \.importBackupAction,
-      canImport
-        ? ImportBackupAction {
-          isShowingImportSheet = true
-          exportManager.startImport()
-        } : nil
-    )
+    .focusedSceneValue(\.importBackupAction, importAction)
     .focusedSceneValue(\.selectAllSidebarItemsAction, sidebarSelectAllAction)
     .frame(
       minWidth: Self.minimumWindowSize.width, minHeight: Self.minimumWindowSize.height
@@ -212,7 +233,6 @@ struct LibraryRootView: View {
       Text("Collections").tag(LibrarySection.collections)
     }
     .pickerStyle(.segmented)
-    .frame(width: 220)
     .onChange(of: section) { _, newSection in
       restoreSelection(forSection: newSection)
       assetSelection.asset = nil
@@ -289,9 +309,11 @@ struct LibraryRootView: View {
       switch section {
       case .timeline:
         TimelineSidebarView(
-          selectionSet: $selectionSet, photoLibraryService: photoLibraryManager)
+          selectionSet: $selectionSet, photoLibraryService: photoLibraryManager,
+          navigation: sidebarNavigation)
       case .collections:
-        CollectionsSidebarView(selectionSet: $selectionSet, exportManager: exportManager)
+        CollectionsSidebarView(
+          selectionSet: $selectionSet, exportManager: exportManager, navigation: sidebarNavigation)
       }
     }
     // Sidebar shows "Photos by Year" + album titles without truncation at
@@ -496,20 +518,24 @@ struct LibraryRootView: View {
   /// the title via the placement metadata anyway.
   private func albumTitle(forCollectionId id: String) -> String {
     let tree = photoLibraryManager.libraryRefresh.tree ?? []
-    return findTitle(kind: .album, id: id, in: tree) ?? "Album"
+    return PhotoCollectionDescriptor.findTitle(kind: .album, id: id, in: tree) ?? "Album"
   }
 
   private func folderTitle(forCollectionId id: String) -> String {
     let tree = photoLibraryManager.libraryRefresh.tree ?? []
-    return findTitle(kind: .folder, id: id, in: tree) ?? "Folder"
+    return PhotoCollectionDescriptor.findTitle(kind: .folder, id: id, in: tree) ?? "Folder"
   }
 
   private func sharedAlbumTitle(forCollectionId id: String) -> String {
     let tree = photoLibraryManager.libraryRefresh.tree ?? []
-    return findTitle(kind: .sharedAlbum, id: id, in: tree) ?? "Shared Album"
+    return PhotoCollectionDescriptor.findTitle(kind: .sharedAlbum, id: id, in: tree)
+      ?? "Shared Album"
   }
 
-  private func findTitle(
+}
+
+extension PhotoCollectionDescriptor {
+  fileprivate static func findTitle(
     kind: PhotoCollectionDescriptor.Kind, id: String,
     in tree: [PhotoCollectionDescriptor]
   ) -> String? {
@@ -532,7 +558,25 @@ private struct SelectedAssetDetailPane: View {
   @Environment(CollectionExportRecordStore.self) private var collectionExportRecordStore
   let selection: AssetSelectionModel
   let focusedSelection: LibrarySelection?
-  var body: some View { AssetDetailView(asset: selection.asset, placement: placement) }
+  var body: some View {
+    AssetDetailView(asset: selection.asset, placement: placement, scope: scope)
+  }
+
+  private var scope: AssetDetailScope? {
+    switch focusedSelection {
+    case let .timelineMonth(year, month):
+      return .init(kind: .timeline, title: "\(MonthFormatting.name(for: month)) \(year)")
+    case .favorites: return .init(kind: .favorites, title: "Favorites")
+    case .album(let id), .sharedAlbum(let id):
+      let shared = focusedSelection == .sharedAlbum(collectionId: id)
+      guard let tree = photoLibraryManager.libraryRefresh.tree,
+        let title = PhotoCollectionDescriptor.findTitle(
+          kind: shared ? .sharedAlbum : .album, id: id, in: tree)
+      else { return nil }
+      return .init(kind: shared ? .sharedAlbum : .album, title: title.isEmpty ? "Untitled" : title)
+    default: return nil
+    }
+  }
 
   private var placement: ExportPlacement? {
     guard let focusedSelection else { return nil }
@@ -554,16 +598,21 @@ private struct SelectedAssetDetailPane: View {
 }
 
 /// Collection readiness is owned beside the controls that consume it.
-private struct LibraryExportToolbar: ToolbarContent {
+private struct LibraryExportToolbar: ViewModifier {
   @Environment(CollectionExportRecordStore.self) private var collectionExportRecordStore
   let section: LibrarySection
   let selectionSet: Set<LibrarySelection>
   let focusedSelection: LibrarySelection?
   let timelineHistoryState: RecordStoreState
-  var body: some ToolbarContent {
-    ExportToolbarView(
-      section: section, selectionSet: selectionSet, focusedSelection: focusedSelection,
-      historyState: section == .timeline ? timelineHistoryState : collectionExportRecordStore.state)
+  let destinationSelection: () -> LibrarySelection?
+  let importAction: ImportBackupAction?
+  func body(content: Content) -> some View {
+    content.modifier(
+      ExportToolbarView(
+        section: section, selectionSet: selectionSet, focusedSelection: focusedSelection,
+        historyState: section == .timeline
+          ? timelineHistoryState : collectionExportRecordStore.state,
+        destinationSelection: destinationSelection, importAction: importAction))
   }
 }
 

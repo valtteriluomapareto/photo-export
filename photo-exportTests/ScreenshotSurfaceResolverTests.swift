@@ -116,7 +116,7 @@ struct ScreenshotSurfaceResolverTests {
   /// Timeline multi-select demo: focused previous month + the two prior years.
   /// Tests pin (a) the exact focus + extra set so the marketing capture is
   /// reproducible across runs, and (b) that the buckets dedup count yields
-  /// "Export 3 Items" in the toolbar (year–month overlap protection).
+  /// "Export 3 Selections" in the toolbar (year–month overlap protection).
   @Test func timelineMultiSelectKey() {
     let date = Calendar(identifier: .gregorian).date(
       from: DateComponents(year: 2026, month: 5, day: 16))!

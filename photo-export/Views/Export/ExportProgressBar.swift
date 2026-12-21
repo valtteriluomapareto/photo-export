@@ -1,25 +1,13 @@
 import SwiftUI
 
-/// Persistent, full-width progress strip that lives between the toolbar
-/// and the NavigationSplitView content area.
-///
-/// Why this lives outside the toolbar: macOS's toolbar overflow logic
-/// pushes whole `ToolbarItem`s into the `≫` menu when the toolbar is too
-/// narrow to fit them all, with no per-item-priority hook. A progress
-/// indicator that only shows up while you're hovering an overflow menu
-/// is worse than no indicator — the user can't tell if anything is
-/// happening. Anchoring the bar to the window via `safeAreaInset` means
-/// it survives every toolbar overflow state and any sidebar/detail
-/// width.
-///
-/// The bar auto-hides when there is no work and no transient empty-run
-/// message. While hidden it occupies zero height — the content area
-/// keeps its full real estate when the queue is idle.
+/// The library window reserves space below all three columns only while showing feedback.
 struct ExportProgressBar: View {
-  @Environment(ExportManager.self) private var exportManager
   /// Display progress through the owner's coalesced snapshot while actions validate
   /// against the exact current summary identity.
   @Environment(ExportProgressState.self) private var progressState
+  @Environment(ExportManager.self) private var manager
+  @State private var detailsID: UUID?
+  @FocusState private var detailsFocused: Bool
 
   #if DEBUG
     @Environment(\.bodyInvalidationCounter) private var counter
@@ -27,14 +15,19 @@ struct ExportProgressBar: View {
   @Environment(\.openSettings) private var openSettings
   @AppStorage(SettingsTab.storageKey) private var selectedSettingsTab: SettingsTab = .autoExport
   private let successDelay: @Sendable () async throws -> Void
+  private let announce: @MainActor (String) -> Void
   private let settingsOpener: (@MainActor () -> Void)?
 
   init(
     successDelay: @escaping @Sendable () async throws -> Void = {
       try await Task.sleep(for: .seconds(5))
     },
+    announce: @escaping @MainActor (String) -> Void = {
+      AccessibilityNotification.Announcement($0).post()
+    },
     settingsOpener: (@MainActor () -> Void)? = nil
   ) {
+    self.announce = announce
     self.successDelay = successDelay
     self.settingsOpener = settingsOpener
   }
@@ -44,73 +37,194 @@ struct ExportProgressBar: View {
       // swiftlint:disable:next redundant_discardable_let
       let _ = counter?.record("export-progress-body")
     #endif
-    Group {
-      switch ExportProgressPresentation.content(for: progressState.presentation) {
-      case .hidden:
-        EmptyView()
-      case .summary(let summary):
-        terminalSummary(summary)
-      case .active:
-        VStack(alignment: .leading, spacing: 0) {
-          if let warning = progressState.presentation.queueWarningMessage {
-            queueWarningBanner(message: warning)
+    VStack(spacing: 0) {
+      if let reason = manager.recovery.reason {
+        DriveRecoveryRow(
+          reason: reason, snapshot: progressState.presentation, detailsID: $detailsID)
+      } else {
+        switch ExportProgressPresentation.content(for: progressState.presentation) {
+        case .hidden:
+          EmptyView()
+        case .summary(let summary):
+          terminalSummary(summary)
+        case .active:
+          VStack(alignment: .leading, spacing: 0) {
+            if let warning = progressState.presentation.queueWarningMessage {
+              queueWarningBanner(message: warning)
+            }
+            QueueProgressRow(detailsID: $detailsID, snapshot: progressState.presentation)
           }
-          progressContent
+        case .notice(let notice):
+          HStack {
+            Label(notice.message, systemImage: "stop.circle")
+            Spacer()
+            detailsButton
+            dismissButton {
+              if progressState.notice?.id == notice.id { progressState.notice = nil }
+            }
+          }
+          .padding(12)
+          .background(.bar)
+        case .empty(let message):
+          emptyRunBanner(message: message)
         }
-      case .empty(let message):
-        emptyRunBanner(message: message)
       }
     }
+    .onChange(of: manager.recovery.reason) { _, reason in
+      if let reason, let message = manager.recovery.announcement(for: reason) { announce(message) }
+    }
     .transaction { $0.animation = nil }
-    .task(id: progressState.presentation.manualSummary?.id) {
+    .popover(
+      isPresented: Binding(
+        get: { detailsID != nil && detailsID == progressState.presentation.receipt?.id },
+        set: { if !$0 { detailsID = nil } }
+      )
+    ) {
+      if let receipt = progressState.presentation.receipt, receipt.id == detailsID {
+        let report = terminalReport
+        let title = report?.title ?? (receipt.source == .autoSync ? "Auto Export" : "Export queue")
+        ExportDetailsPanel(title: title, destination: report?.root ?? receipt.root) {
+          if let report {
+            LastExportSummary(
+              result: report, manager: manager, showIssues: issueAction(for: receipt))
+          } else {
+            QueueDetails(
+              snapshot: progressState.presentation, receipt: receipt,
+              showIssues: issueAction(for: receipt))
+          }
+        }
+        #if DEBUG
+          .onAppear { counter?.record("details-open") }
+          .onDisappear { counter?.record("details-closed") }
+        #endif
+      }
+    }
+    .onChange(of: progressState.presentation) { _, snapshot in
+      guard snapshot == progressState.presentation,
+        let message = progressState.announcements.next(snapshot)
+      else { return }
+      announce(message)
+    }
+    .onChange(of: progressState.presentation.receipt?.id) { _, id in
+      if detailsID != id { detailsID = nil }
+    }
+    .onChange(of: detailsID) { old, new in
+      if new == nil && old == progressState.presentation.receipt?.id { detailsFocused = true }
+    }
+    .task(id: detailsID == nil ? progressState.presentation.manualSummary?.id : nil) {
+      guard detailsID == nil else { return }
       guard let summary = progressState.presentation.manualSummary,
-        !summary.isDismissed, summary.result == .completed
+        !summary.isDismissed, isSuccess(summary)
       else { return }
       do { try await successDelay() } catch { return }
       #if DEBUG
         counter?.record("progress-expiry-finished:\(summary.id)")
       #endif
-      guard !Task.isCancelled else { return }
+      guard !Task.isCancelled, detailsID == nil, isSuccess(summary) else { return }
       progressState.dismissManualSummary(id: summary.id)
     }
   }
 
-  private func terminalSummary(_ summary: ManualExportSummary) -> some View {
-    let dismiss = {
-      progressState.dismissManualSummary(id: summary.id)
+  private var terminalReport: LastExport? {
+    guard let receipt = progressState.presentation.receipt, let id = receipt.destinationID,
+      let report = manager.lastExport.current(id), let group = receipt.groups.last,
+      report.groups.last?.id == group.id
+    else { return nil }
+    return report
+  }
+
+  @ViewBuilder private var detailsButton: some View {
+    if let receipt = progressState.presentation.receipt {
+      Button {
+        guard progressState.presentation.receipt?.id == receipt.id else { return }
+        detailsID = receipt.id
+      } label: {
+        Text(terminalReport == nil ? "Details" : "View Summary")
+          .frame(minHeight: 30).contentShape(Rectangle())
+      }
+      .buttonStyle(.borderless)
+      .focused($detailsFocused)
+      if let report = terminalReport { OpenHistoryFolder(result: report, manager: manager) }
     }
-    let showIssues = {
-      guard progressState.canShowIssues(for: summary.id) else { return }
+  }
+
+  private func issueAction(for receipt: QueueReceipt) -> (() -> Void)? {
+    guard manager.hasIssues(for: receipt) else { return nil }
+    return {
+      guard manager.hasIssues(for: receipt) else { return }
+      detailsID = nil
       selectedSettingsTab = .exportIssues
       if let settingsOpener { settingsOpener() } else { openSettings() }
     }
+  }
+
+  private func dismissButton(_ action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Label("Dismiss", systemImage: "xmark").labelStyle(.iconOnly)
+        .frame(width: 30, height: 30).contentShape(Rectangle())
+    }
+    .buttonStyle(.borderless)
+    .help("Dismiss export summary")
+  }
+
+  private func isSuccess(_ summary: ManualExportSummary) -> Bool {
+    guard summary.result == .completed else { return false }
+    guard let report = terminalReport else { return true }
+    return !report.stopped && !report.incomplete && report.unfinished == 0 && report.failed == 0
+  }
+
+  private func terminalSummary(_ summary: ManualExportSummary) -> some View {
+    let success = isSuccess(summary)
+    let dismiss = {
+      progressState.dismissManualSummary(id: summary.id)
+    }
+    let showIssues = progressState.presentation.receipt.flatMap(issueAction)
     return VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 8) {
         Image(
-          systemName: summary.result == .completed
+          systemName: success
             ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
         )
-        .foregroundStyle(summary.result == .completed ? Color.green : .orange)
-        Text(summary.message)
+        .foregroundStyle(success ? Color.green : .orange)
+        if let report = terminalReport {
+          VStack(alignment: .leading, spacing: 2) {
+            Text(
+              summary.failureMessage != nil && report.failed == 0 ? summary.message : report.title
+            )
+            .fontWeight(.semibold)
+            Text(report.totals).monospacedDigit()
+            let folder = report.root?.lastPathComponent
+            Text(
+              [folder, report.endedAt.formatted(date: .omitted, time: .shortened)]
+                .compactMap { $0 }.joined(separator: " · ")
+            )
+            .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+          }
+        } else {
+          Text(summary.message)
+        }
         Spacer(minLength: 0)
-        if summary.result == .failed { Button("View Issues", action: showIssues) }
-        Button("Dismiss", systemImage: "xmark", action: dismiss)
-          .labelStyle(.iconOnly)
-          .help("Dismiss export summary")
+        detailsButton
+        if !success, let showIssues {
+          Button("View Issues") {
+            if progressState.canShowIssues(for: summary.id) { showIssues() }
+          }
+        }
+        dismissButton(dismiss)
       }
       if let message = summary.failureMessage {
         Text(message).foregroundStyle(.secondary)
       }
     }
-    .font(.caption)
-    .padding(.horizontal, 16)
+    .font(.body)
+    .padding(.horizontal, 20)
     .padding(.vertical, 6)
     .frame(maxWidth: .infinity, alignment: .leading)
     // Keep complete wrapped recovery text at its ideal height. A truncating fitted view
     // can otherwise shrink its window again on each layout pass.
     .fixedSize(horizontal: false, vertical: true)
     .background(.bar)
-    .overlay(alignment: .bottom) { Divider() }
+    .overlay(alignment: .top) { Divider() }
   }
 
   /// Persistent warning rendered above the progress strip when an enqueue partially
@@ -132,87 +246,8 @@ struct ExportProgressBar: View {
     .padding(.vertical, 6)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(.bar)
-    .overlay(alignment: .bottom) {
+    .overlay(alignment: .top) {
       Divider()
-    }
-  }
-
-  // MARK: - Active progress
-
-  private var progressContent: some View {
-    let total = progressState.presentation.totalJobsEnqueued
-    let done = progressState.presentation.totalJobsCompleted
-    let fraction = total > 0 ? Double(done) / Double(total) : 0
-
-    return HStack(alignment: .center, spacing: 12) {
-      ProgressView(value: fraction)
-        .progressViewStyle(.linear)
-        .frame(maxWidth: 240)
-        .layoutPriority(2)
-
-      Text("\(done)/\(total) assets")
-        .font(.caption)
-        .monospacedDigit()
-        .fixedSize()
-        .layoutPriority(2)
-        .help(progressCountTooltip)
-
-      currentAssetLabel
-        .layoutPriority(1)
-
-      Spacer(minLength: 0)
-    }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 6)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(.bar)
-    .overlay(alignment: .bottom) {
-      Divider()
-    }
-  }
-
-  /// Filename + render-activity hint. The hint is a separate Text so it
-  /// stays visible when the filename middle-truncates.
-  private var currentAssetLabel: some View {
-    HStack(alignment: .center, spacing: 4) {
-      Text(progressState.presentation.currentAssetFilename ?? "")
-        .font(.caption)
-        .foregroundColor(.secondary)
-        .lineLimit(1)
-        .truncationMode(.middle)
-      if let hint = renderActivityHint {
-        Text(hint)
-          .font(.caption)
-          .foregroundColor(.secondary)
-          .lineLimit(1)
-          .fixedSize()
-      }
-    }
-    .accessibilityLabel(
-      ExportProgressPresentation.currentAssetLabel(
-        filename: progressState.presentation.currentAssetFilename,
-        activity: progressState.presentation.renderActivity))
-  }
-
-  private var renderActivityHint: String? {
-    switch progressState.presentation.renderActivity {
-    case .none: return nil
-    case .downloading: return "(downloading…)"
-    case .rendering: return "(rendering…)"
-    }
-  }
-
-  private var progressCountTooltip: String {
-    switch exportManager.versionSelection {
-    case .editedWithOriginals:
-      return
-        "Counts assets, not files. Each adjusted asset writes both an edited file and a "
-        + "_orig companion but counts once. The filename is whichever file is currently "
-        + "being written."
-    case .edited:
-      return
-        "Counts assets. The filename is the file currently being written for the asset "
-        + "in progress."
     }
   }
 
@@ -233,12 +268,13 @@ struct ExportProgressBar: View {
         .lineLimit(1)
         .truncationMode(.tail)
       Spacer(minLength: 0)
+      detailsButton
     }
     .padding(.horizontal, 16)
     .padding(.vertical, 6)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(.bar)
-    .overlay(alignment: .bottom) {
+    .overlay(alignment: .top) {
       Divider()
     }
   }

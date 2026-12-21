@@ -32,6 +32,17 @@ class SwiftLintScopeTests(unittest.TestCase):
         result = self.run_lint()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_public_log_field_fails(self):
+        source = r'logger.info("Exported \(filename, privacy: .public)")' + "\n"
+        result = self.run_lint(app_source=source)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("(private_log_data)", result.stdout)
+
+    def test_private_log_field_and_count_pass(self):
+        source = r'logger.info("Saved \(count) files to \(url.path, privacy: .private)")' + "\n"
+        result = self.run_lint(app_source=source)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_app_violation_fails(self):
         result = self.run_lint(app_source=VIOLATION)
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)

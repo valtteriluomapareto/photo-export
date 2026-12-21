@@ -59,9 +59,7 @@ struct ExportProgressStateTests {
     func enqueue() {
       manager.queueCoordinator.enqueue(
         (1...3).map {
-          .init(
-            assetLocalIdentifier: "queued-\($0)", placement: .timeline(year: 2026, month: 9),
-            selection: .edited)
+          manager.queuedTestJob("queued-\($0)", placement: .timeline(year: 2026, month: 9))
         })
     }
 
@@ -95,9 +93,7 @@ struct ExportProgressStateTests {
         ]
         f.writer.checkpoint = gate
         queue.enqueue([
-          .init(
-            assetLocalIdentifier: "completing",
-            placement: .timeline(year: 2026, month: 9), selection: .edited)
+          f.manager.queuedTestJob("completing", placement: .timeline(year: 2026, month: 9))
         ])
         queue.processQueueIfNeeded()
         try #require(await gate.waitForEnter(count: 1))
@@ -170,6 +166,21 @@ struct ExportProgressStateTests {
     }
   }
 
+  @Test func scanningWithAllKnownJobsSettledCannotDisplaySuccess() {
+    let clock = TestClock()
+    let progress = ExportProgressState(clock: clock)
+    progress.queue.preparing = true
+    #expect(progress.presentation.phase == .preparing)
+    #expect(ExportProgressPresentation.content(for: progress.presentation) == .active)
+    progress.totalJobsEnqueued = 3
+    progress.totalJobsCompleted = 3
+    #expect(progress.presentation.phase == .preparing)
+    #expect(progress.presentation.remaining == 0)
+    progress.queue.preparing = false
+    #expect(progress.presentation.phase == .idle)
+    #expect(ExportProgressPresentation.content(for: progress.presentation) == .hidden)
+  }
+
   @Test func presentationPublishesOncePerWindowWithTheLatestSources() {
     let clock = TestClock()
     let progress = ExportProgressState(clock: clock)
@@ -204,7 +215,8 @@ struct ExportProgressStateTests {
       #expect(progress.presentation.currentAssetFilename == nil)
       f.manager.queueCoordinator.processQueueIfNeeded()
       #expect(f.manager.isRunning)
-      #expect(progress.presentation.currentAssetFilename == "before-start.JPG")
+      #expect(progress.presentation.currentAssetFilename == nil)
+      #expect(progress.presentation.group == "\(MonthFormatting.name(for: 9)) 2026")
       progress.totalJobsCompleted = 1
       progress.currentAssetFilename = "before-pause.JPG"
       #expect(f.manager.totalJobsCompleted == 1)

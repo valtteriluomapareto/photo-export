@@ -9,6 +9,10 @@ final class PhotoLibraryQueryObservations<Snapshot> {
     let owner: UUID
   }
 
+  private let limit: Int
+
+  init(limit: Int = 1024) { self.limit = limit }
+
   private var consumers: [PhotoLibraryQuery: Int] = [:]
   private var owners: [PhotoLibraryQuery: UUID] = [:]
   private(set) var snapshots: [PhotoLibraryQuery: Snapshot] = [:]
@@ -40,8 +44,18 @@ final class PhotoLibraryQueryObservations<Snapshot> {
     guard ticket.revision == revision, owners[ticket.query] == ticket.owner,
       isObserved(ticket.query)
     else { return false }
+    // A later consumer can fetch post-change content before PhotoKit delivers
+    // the callback. Only changes() may advance an existing observation baseline.
+    guard snapshots[ticket.query] == nil, snapshots.count < limit else { return false }
     snapshots[ticket.query] = snapshot
     return true
+  }
+
+  /// Use the same result that supplied the count, including a real empty result.
+  /// A missing collection cannot certify an empty query. Bound additional sidebar
+  /// snapshots independently of the size of the library.
+  func countTicket(for scope: PhotoFetchScope, revision: Int) -> Ticket? {
+    ticket(for: PhotoLibraryQuery(scope: scope), revision: revision)
   }
 
   func changes(_ update: (Snapshot) -> (snapshot: Snapshot, affected: Bool)) -> [PhotoLibraryQuery:
@@ -54,5 +68,26 @@ final class PhotoLibraryQueryObservations<Snapshot> {
       changed[query] = result.affected
     }
     return changed
+  }
+}
+
+/// One owner per mounted count consumer. A grid, overview and sidebar can all
+/// share the same query. Empty scopes stay observed to detect the first insertion.
+@MainActor
+final class SidebarQueryDemand {
+  private var scopes: Set<PhotoFetchScope> = []
+
+  func update(_ next: Set<PhotoFetchScope>, library: PhotoLibraryManager) {
+    for scope in scopes.subtracting(next) {
+      library.endObservingQuery(PhotoLibraryQuery(scope: scope))
+    }
+    for scope in next.subtracting(scopes) {
+      library.beginObservingQuery(PhotoLibraryQuery(scope: scope))
+    }
+    scopes = next
+  }
+
+  func clear(library: PhotoLibraryManager) {
+    update([], library: library)
   }
 }

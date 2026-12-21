@@ -1,70 +1,143 @@
 import SwiftUI
 
-/// Button wrapper that mirrors the toolbar's "supersede an active AutoSync run"
-/// confirmation for any in-pane manual export action (Export Year, Export Month,
-/// Export Folder, Export Album). Without this, the in-pane buttons silently
-/// enqueued onto the AutoSync queue, while pressing the toolbar's Cmd+E surfaced
-/// the supersede dialog — an inconsistency the user reported.
-///
-/// Behavior:
-/// - If `ExportManager.activeRunContext?.source == .autoSync`, presents the same
-///   confirmation dialog the toolbar uses. On "Run X Now" the action proceeds via
-///   `supersedeForManualRun` so AutoSync yields to the manual run.
-/// - Otherwise dispatches the action immediately.
-///
-/// The button tracks the manager values its body reads through the typed environment.
-/// Its parent grid retains its separate value-input and equatable rendering boundary.
-struct AutoSyncAwareExportButton<Label: View>: View {
-  @Environment(ExportManager.self) private var exportManager
-
-  /// Short verb-phrase used in the dialog's "Run X Now" confirm button. Should
-  /// match the visible label (e.g. "Export Year", "Export 3 Albums").
-  let actionName: String
-  /// What to dispatch on confirm (or immediately if AutoSync isn't running).
+struct AutoSyncAwareExportButton: View {
+  @Environment(\.isEnabled) private var enabled
+  @Environment(ExportManager.self) private var manager
+  @State private var prompt: ExportCommands.Takeover?
+  let title: String
+  let store: ExportRequest.Store
+  let scope: String
   let action: () -> Void
-  @ViewBuilder let label: () -> Label
 
-  @State private var isShowingSupersedeConfirm = false
-
-  init(
-    actionName: String,
-    action: @escaping () -> Void,
-    @ViewBuilder label: @escaping () -> Label
-  ) {
-    self.actionName = actionName
+  init(_ title: String, store: ExportRequest.Store, scope: String, action: @escaping () -> Void) {
+    self.title = title
+    self.store = store
+    self.scope = scope
     self.action = action
-    self.label = label
   }
 
   var body: some View {
-    Button(action: dispatch, label: label)
-      .confirmationDialog(
-        "Auto Export is running",
-        isPresented: $isShowingSupersedeConfirm,
-        titleVisibility: .visible
-      ) {
-        Button("Run \(actionName) Now", role: .destructive) {
-          ExportCommands.startManual(exportManager, confirm: true, perform: action)
-        }
-        Button("Cancel", role: .cancel) {}
-      } message: {
-        Text(
-          "Auto Export is currently running. Cancel it and run your manual export instead? Any in-progress file finishes; any remaining queued items stay pending and Auto Export will resume once your manual run completes."
-        )
-      }
+    let reason = ExportCommands.unavailableReason(manager, store: store)
+    let command = ManualExportCommand(title: title, enabled: enabled && reason == nil) {
+      prompt = ExportCommands.request(
+        manager, store: store, label: title, scope: scope, perform: action)
+    }
+    Button(title, action: command.perform)
+      .disabled(!command.enabled)
+      .modifier(ExportActionHelp(reason: reason))
+      .focusedSceneValue(\.paneExport, command)
+      .exportTakeover($prompt, manager: manager)
   }
+}
 
-  private func dispatch() {
-    if !ExportCommands.startManual(exportManager, perform: action) {
-      isShowingSupersedeConfirm = true
+private struct ExportActionHelp: ViewModifier {
+  let reason: String?
+  func body(content: Content) -> some View {
+    if let reason { content.help(reason) } else { content }
+  }
+}
+
+extension View {
+  func exportTakeover(
+    _ prompt: Binding<ExportCommands.Takeover?>, manager: ExportManager
+  ) -> some View {
+    sheet(item: prompt) { item in
+      VStack(alignment: .leading, spacing: 16) {
+        Text("Replace the current Auto Export?").font(.headline)
+        if let scope = item.scope { Text(scope).fixedSize(horizontal: false, vertical: true) }
+        Text(
+          "“\(item.label)” will stop the automatic queue. Files already saved will stay on disk. Auto Export stays on and can continue after your manual export."
+        )
+        .fixedSize(horizontal: false, vertical: true)
+        HStack {
+          Spacer()
+          Button("Cancel", role: .cancel) { prompt.wrappedValue = nil }
+            .keyboardShortcut(.cancelAction)
+          Button(item.label, role: .destructive) {
+            prompt.wrappedValue = nil
+            item.confirm(manager)
+          }
+          .disabled(!item.canConfirm(manager))
+        }
+      }
+      .padding(22).frame(width: 416)
     }
   }
 }
 
-/// Convenience overload for the common "plain text label" case so call sites
-/// don't have to spell out the `label:` view builder.
-extension AutoSyncAwareExportButton where Label == Text {
-  init(_ title: String, action: @escaping () -> Void) {
-    self.init(actionName: title, action: action) { Text(title) }
+struct QueueStopConfirmation: View {
+  @Environment(ExportManager.self) private var manager
+  @EnvironmentObject private var autoSync: AutoSyncManager
+  @Environment(\.dismiss) private var dismiss
+  let stop: ExportCommands.Stop
+
+  var body: some View {
+    let receipt = manager.progressState.presentation.receipt
+    let remaining = receipt?.id == stop.id ? stop.remaining(manager) : nil
+    VStack(alignment: .leading, spacing: 14) {
+      Text("Stop the entire export queue?").font(.headline)
+      if let remaining {
+        let count = remaining == 1 ? "1 item" : "\(remaining.formatted()) items"
+        let scope =
+          manager.isPreparingExport
+          ? "\(count) remaining so far. The scan will stop."
+          : "\(count) remaining."
+        let write = manager.progressState.queue.writing ? " The current item may finish." : ""
+        Text(scope + " Files already saved will stay on disk." + write)
+        if stop.automatic {
+          Text("This also turns off future Auto Exports until you enable them again in Settings.")
+        } else if autoSync.isEnabled {
+          Text("Auto Export stays on and waits for new Photos changes or Export Now.")
+        }
+      } else {
+        Text("This queue has ended.")
+      }
+      HStack {
+        Spacer()
+        Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+        Button(stop.automatic ? "Stop and Turn Off Auto Export" : "Stop Queue", role: .destructive)
+        {
+          stop.confirm(manager, autoSync: autoSync)
+          dismiss()
+        }
+        .foregroundStyle(.red)
+        .disabled(remaining == nil)
+      }
+    }
+    .fixedSize(horizontal: false, vertical: true)
+    .padding(22).frame(width: 440)
+  }
+}
+
+struct ManualExportCommand {
+  let title: String
+  let enabled: Bool
+  let action: () -> Void
+
+  func perform() {
+    if enabled { action() }
+  }
+}
+
+extension FocusedValues {
+  @Entry var toolbarExport: ManualExportCommand?
+  @Entry var paneExport: ManualExportCommand?
+}
+
+struct ManualExportMenu: View {
+  @FocusedValue(\.toolbarExport) private var toolbar
+  @FocusedValue(\.paneExport) private var pane
+
+  var body: some View {
+    if let toolbar {
+      Button(toolbar.title, action: toolbar.perform)
+        .disabled(!toolbar.enabled)
+        .keyboardShortcut("e", modifiers: .command)
+    }
+    if let pane {
+      Button(pane.title, action: pane.perform)
+        .disabled(!pane.enabled)
+        .keyboardShortcut("e", modifiers: [.command, .option])
+    }
   }
 }

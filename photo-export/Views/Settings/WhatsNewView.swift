@@ -68,8 +68,16 @@ struct WhatsNewView: View {
         "Use the segmented control above the sidebar to switch between **Timeline** (year + month) and **Collections** (Favorites + your albums)."
       )
       bullet(
-        "Manual or automatic",
-        "Click **Export All / Export Album / Export Favorites** in the toolbar to back up immediately. Or open **Settings → Auto Export** to keep your destination automatically in sync as new photos appear in Photos."
+        "Export one album or Favorites",
+        "Select it in Collections, then click **Export Album** or **Export Favorites** above the grid. For a shared album, choose **Export Shared Album**."
+      )
+      bullet(
+        "Export in bulk",
+        "In Timeline, **Export All** backs up your library. In Collections, **Export All Albums** in the toolbar backs up Favorites and all your albums, even those inside folders. It skips shared albums."
+      )
+      bullet(
+        "Keep your backup up to date",
+        "Open **Settings → Auto Export** to export new photos automatically."
       )
       bullet(
         "Your files are safe",

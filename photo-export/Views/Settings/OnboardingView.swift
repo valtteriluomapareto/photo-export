@@ -60,9 +60,8 @@ struct OnboardingView: View {
 
             if let url = exportDestinationManager.selectedFolderURL {
               HStack(spacing: 6) {
-                Image(systemName: "checkmark.circle.fill")
-                  .foregroundColor(.green)
-                  .accessibilityLabel("Export destination selected")
+                Image(systemName: "folder")
+                  .accessibilityHidden(true)
                 Text(url.lastPathComponent)
                   .lineLimit(1)
                   .truncationMode(.middle)

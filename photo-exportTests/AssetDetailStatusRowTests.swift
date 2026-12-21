@@ -17,24 +17,29 @@ struct AssetDetailStatusRowTests {
       .edited: record(.failed, error: "Disk full"), .editedPairedVideo: record(.inProgress),
     ]
     for kind: ExportPlacement.Kind in [.timeline, .favorites, .album] {
-      let rows = AssetDetailStatusRow.rows(asset: asset, kind: kind, variants: variants)
+      let rows = AssetDetailStatusRow.rows(
+        asset: asset, kind: kind, variants: variants,
+        settings: .init(selection: .editedWithOriginals, livePhotosPaired: true))
       #expect(
         rows.map(\.text) == [
           "Original: Exported", "Live Photo video: Pending", "Edited failed: Disk full",
-          "Edited Live Photo video: In progress",
+          "Edited Live Photo video: Pending",
         ])
       #expect(rows.map(\.color) == [.primary, .primary, .red, .primary])
     }
     #expect(
       AssetDetailStatusRow.rows(asset: asset, kind: .sharedAlbum, variants: variants)
-        == [.init(text: "Original: Exported", color: .primary)])
+        == [.init(text: "Shared copy: Exported", color: .primary)])
   }
 
   @Test func recordedVersionsRemainVisibleWhenPhotosReportsNoEditOrLivePhoto() {
     let asset = TestAssetFactory.makeAsset()
     #expect(
       AssetDetailStatusRow.rows(asset: asset, kind: .album, variants: [.edited: record(.done)])
-        == [.init(text: "Edited: Exported", color: .primary)])
+        == [
+          .init(text: "Original: Not exported", color: .secondary),
+          .init(text: "Edited: Exported", color: .primary),
+        ])
     let rows = AssetDetailStatusRow.rows(
       asset: asset, kind: .timeline,
       variants: [
@@ -43,10 +48,9 @@ struct AssetDetailStatusRowTests {
       ])
     #expect(
       rows.map(\.text) == [
-        "Live Photo video: Pending", "Edited: Exported",
-        "Edited Live Photo video failed: Unknown error",
+        "Original: Not exported", "Edited: Exported",
       ])
-    #expect(rows.last?.color == .red)
+    #expect(rows.last?.color == .primary)
     #expect(AssetDetailStatusRow.rows(asset: asset, kind: .album, variants: [:]).isEmpty)
   }
 
@@ -57,14 +61,15 @@ struct AssetDetailStatusRowTests {
         .original: record(.done),
         .originalPairedVideo: record(.failed, reason: .pairedVideoUnavailable),
         .edited: record(.failed, reason: .editedUnavailableOriginalBackedUp),
-      ])
+      ], settings: .init(selection: .editedWithOriginals, livePhotosPaired: true))
     #expect(
       rows.map(\.text) == [
         "Original: Exported",
         "Live Photo video: Photos doesn't currently expose a paired video for this Live Photo. The still was exported.",
         "Edited version was unavailable. The original was saved as a `_orig` companion.",
+        "Edited Live Photo video: Not exported",
       ])
-    #expect(rows.map(\.color) == [.primary, .secondary, .secondary])
+    #expect(rows.map(\.color) == [.primary, .secondary, .secondary, .secondary])
   }
 
   @Test func exportedDateAppendsTheExistingDateLabel() throws {
@@ -77,5 +82,47 @@ struct AssetDetailStatusRowTests {
     #expect(row.text.hasPrefix("Original: Exported "))
     #expect(row.text.count > "Original: Exported ".count)
     #expect(row.color == .primary)
+  }
+
+  @Test func noRecordStillShowsRequiredFileAndInterruptedHistoryIsNotActive() {
+    let asset = TestAssetFactory.makeAsset(hasAdjustments: true)
+    let empty = AssetDetailStatusRow.rows(asset: asset, kind: .album, variants: [:])
+    #expect(empty.map(\.text) == ["Edited: Not exported"])
+    let stale = AssetDetailStatusRow.rows(
+      asset: asset, kind: .timeline,
+      variants: [
+        .edited: record(.inProgress), .original: record(.failed, error: "Optional original"),
+      ])
+    #expect(stale.map(\.text) == ["Edited: Pending"])
+  }
+
+  @Test func savedFormatsAndSerialTransfersUseFactsRatherThanCurrentPreferences() {
+    let source = TestAssetFactory.makeAsset(
+      hasAdjustments: true, originalUTI: "public.heic", isLivePhoto: true)
+    let converted = ExportSettingsSnapshot(
+      selection: .editedWithOriginals, livePhotosPaired: true, convertHEICToJPEG: true)
+    var edited = record(.done)
+    edited.filename = "original_edit.HEIC"
+    let existing = AssetDetailStatusRow.rows(
+      asset: source, kind: .album, variants: [.edited: edited], settings: converted)
+    #expect(existing.contains { $0.text == "Edited: Exported" })
+    edited.filename = "original_edit.JPEG"
+    let jpeg = AssetDetailStatusRow.rows(
+      asset: TestAssetFactory.makeAsset(originalUTI: "public.heic"),
+      kind: .album, variants: [.edited: edited])
+    #expect(jpeg.contains { $0.text == "JPEG: Exported" })
+    let variants: [ExportVariant: ExportVariantRecord] = [
+      .original: record(.failed),
+      .originalPairedVideo: record(.failed, reason: .pairedVideoUnavailable),
+      .edited: record(.inProgress),
+    ]
+    let status = AssetExportStatus(
+      asset: source, kind: .album, variants: variants, settings: converted,
+      activity: .init(active: [.original, .edited, .editedPairedVideo], writing: .edited))
+    let rows = AssetDetailStatusRow.rows(
+      asset: source, kind: .album, variants: variants, settings: converted, status: status)
+    #expect(rows.filter { $0.text.contains("Exporting") }.map(\.text) == ["Edited: Exporting"])
+    #expect(rows.first?.text.hasPrefix("Original failed") == true)
+    #expect(!rows.contains { $0.text.contains("still was exported") })
   }
 }

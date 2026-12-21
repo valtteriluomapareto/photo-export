@@ -152,10 +152,10 @@ import Testing
         }
       }
 
-      func show(_ surface: Surface, screenshotSurfaceKey: String? = nil) {
+      func show(_ surface: Surface, screenshotSurfaceKey: String? = nil, width: CGFloat = 1200) {
         let hosted = NSHostingView(
           rootView: pane(surface, screenshotSurfaceKey: screenshotSurfaceKey).frame(
-            width: 1200, height: 800
+            width: width, height: 800
           )
           .overlay(alignment: .bottomTrailing) {
             ExportManagerRenderProbe(manager: manager, counter: counter)
@@ -173,7 +173,7 @@ import Testing
           .environment(\.accessibilityEnabled, true)
           .environment(\.screenshotSurfaceKey, screenshotSurfaceKey).defaultAppStorage(defaults))
         let owned = HostedViewHarness.makeWindow(
-          contentRect: NSRect(x: -10000, y: -10000, width: 1200, height: 800),
+          contentRect: NSRect(x: -10000, y: -10000, width: width, height: 800),
           styleMask: [.titled, .closable])
         owned.contentView = hosted
         window = owned
@@ -410,7 +410,8 @@ import Testing
         try #require(
           await observe(in: f.window) {
             f.window.map { NativeViewAccess.containsText("Family", in: $0) } == true
-              && f.window.map { NativeViewAccess.containsText("0/0 exported", in: $0) } == true
+              && f.window.map { NativeViewAccess.containsText("0 of 0 photos exported", in: $0) }
+                == true
           })
         try await f.barrier()
         let bodies = f.counter.count(for: "library-root")
@@ -623,6 +624,24 @@ import Testing
     }
 
     @Test(arguments: [LibrarySection.timeline, .collections])
+    func compactLibraryKeepsPrimaryVisible(section: LibrarySection) async throws {
+      let f = try await Fixture()
+      try await withCleanup {
+        f.show(
+          .mainWindow, screenshotSurfaceKey: section == .timeline ? nil : "collections-favorites",
+          width: 1000)
+        let window = try #require(f.window)
+        try #require(await observe(in: window) { f.counter.count(for: "main-window-root") > 0 })
+        await f.quiesce()
+        let frame = try #require(exportControl(f)?.accessibilityFrame?())
+        #expect(
+          frame.width > 0 && frame.minX >= window.frame.minX && frame.maxX <= window.frame.maxX)
+      } cleanup: {
+        await f.close()
+      }
+    }
+
+    @Test(arguments: [LibrarySection.timeline, .collections])
     func toolbarSkipsRecordMutationsDuringExport(section: LibrarySection) async throws {
       let f = try await Fixture()
       let gate = AsyncCheckpoint()
@@ -644,9 +663,7 @@ import Testing
         ]
         f.writer.checkpoint = gate
         f.manager.queueCoordinator.enqueue([
-          .init(
-            assetLocalIdentifier: "held", placement: .timeline(year: 2026, month: 9),
-            selection: .edited)
+          f.manager.queuedTestJob("held", placement: .timeline(year: 2026, month: 9))
         ])
         f.manager.queueCoordinator.processQueueIfNeeded()
         try #require(await gate.waitForEnter(count: 1))
@@ -701,7 +718,7 @@ import Testing
           ])
         }
         #expect(
-          await observe(in: f.window) { exportControl(f)?.isAccessibilityEnabled?() == false })
+          await observe(in: f.window) { exportControl(f)?.isAccessibilityEnabled?() == true })
         try #require(
           await observe(in: f.window) {
             f.window.map { NativeViewAccess.button("Pause export", in: $0) != nil } == true

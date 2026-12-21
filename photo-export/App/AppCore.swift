@@ -64,7 +64,8 @@ final class AppCore {
       assetResourceWriter: composition.assetResourceWriter,
       mediaRenderer: composition.mediaRenderer,
       fileSystem: composition.fileSystem,
-      phAssetCacheControl: composition.phAssetCacheControl(plm), userDefaults: defaults)
+      phAssetCacheControl: composition.phAssetCacheControl(plm),
+      lastExport: LastExportHistory(root: composition.appStateRoot), userDefaults: defaults)
     #if DEBUG
       if composition.makeControlDestination != nil {
         em.controlSettlingWork = ControlSettlingWork()
@@ -83,8 +84,20 @@ final class AppCore {
         collectionStore: cers
       )
     }
+    edm.onValidatedFolder = { [weak em] folder in
+      guard let em, em.hasActiveExportWork, !em.recovery.isHolding,
+        let expected = em.recovery.original, expected.verifiable, !expected.matches(folder)
+      else { return }
+      em.interruptForDestinationUnavailable()
+    }
     let coordinator = AppLifecycleCoordinator(
-      cancelActiveWork: { [em] in em.cancelAndClear() },
+      cancelActiveWork: { [em] in
+        if em.recovery.isHolding {
+          em.interruptForDestinationUnavailable()
+        } else {
+          em.cancelAndClear()
+        }
+      },
       interruptForDestinationUnavailable: { [em] in em.interruptForDestinationUnavailable() },
       configureRecordStores: configure,
       gcLegacyState: { [composition] legacyId in composition.removeLegacyState(for: legacyId) }
@@ -127,6 +140,7 @@ final class AppCore {
       safetyMonitor: safetyMonitor)
     let scopeStore = UserDefaultsAutoExportScopeStore(userDefaults: defaults)
     let asm = AutoSyncManager()
+    em.retryScheduler = asm
     // AutoSync retry eligibility for ExportManager, evaluated at enqueue time and before each
     // variant attempt. `AutoSyncManager` reads its current retry state, kept up to date after
     // every recorded failure and on destination change. `[weak asm]` so the closure doesn't
@@ -164,7 +178,7 @@ final class AppCore {
       runSummaryStore: runSummaryStore,
       clock: clock,
       photosAuthorization: plm,
-      userDefaults: defaults)
+      userDefaults: defaults, lastExport: em.lastExport)
   }
 
   private static func makeDestinationManager(for composition: AppComposition)
@@ -265,7 +279,7 @@ final class AppCore {
       try record.write(to: file, options: .atomic)
     } catch {
       Logger.app(.screenshot).error(
-        "Could not write the screenshot window file: \(error.localizedDescription, privacy: .public)"
+        "Could not write the screenshot window file: \(error.localizedDescription, privacy: .private)"
       )
     }
   }
@@ -293,9 +307,25 @@ final class AppCore {
     destinationManager: ExportDestinationManager, exportManager: ExportManager,
     hasMigrationConflict: @escaping @MainActor () -> Bool
   ) {
+    exportManager.importCoordinator.onHistoryVerified = { [weak destinationManager] in
+      destinationManager?.historyCheckCompleted()
+    }
+    destinationManager.onHistoryCheckSuperseded = { [weak exportManager] in
+      exportManager?.clearPreviousBackupMissing()
+    }
     destinationManager.onAmbiguousSameFolderChosen = { [weak exportManager] in
-      guard !hasMigrationConflict() else { return }
-      exportManager?.startImportForConfirmedSameFolder()
+      guard let exportManager else { return }
+      // A stable ID can survive a path change. Jobs planned for the old root must
+      // not resume in the newly selected folder before it has been checked.
+      if exportManager.hasActiveExportWork || exportManager.activeRunContext != nil {
+        exportManager.interruptForDestinationUnavailable()
+      }
+      if hasMigrationConflict() {
+        exportManager.importCoordinator.deferHistoryCheckToRecovery()
+        return
+      }
+      if exportManager.isImporting { exportManager.cancelImport() }
+      exportManager.startImportForConfirmedSameFolder()
     }
   }
 

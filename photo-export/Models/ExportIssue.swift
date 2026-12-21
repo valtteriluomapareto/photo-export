@@ -20,6 +20,8 @@ struct ExportIssue: Identifiable, Equatable {
   let retry: RetryEntry?
   var filename: String?
   var creationDate: Date?
+  var attempt: ExportVariantRecord?
+  var path: String?
 
   struct AssetMetadata: Equatable, Sendable {
     let creationDate: Date?
@@ -53,13 +55,6 @@ struct ExportIssue: Identifiable, Equatable {
     return result
   }
 
-  /// Presentation refreshes do not replace the authoritative failed attempt.
-  func matchesFailure(_ other: Self) -> Bool {
-    id == other.id && destinationId == other.destinationId && scopeLabel == other.scopeLabel
-      && scopeKey == other.scopeKey && message == other.message && reason == other.reason
-      && failedAt == other.failedAt && retry == other.retry
-  }
-
   func primaryLine(locale: Locale) -> String {
     let date =
       creationDate.map {
@@ -69,17 +64,7 @@ struct ExportIssue: Identifiable, Equatable {
   }
 
   var showsRetry: Bool {
-    retry != nil && scopeKey != nil && variant != nil && !isCovered
-  }
-
-  /// A displayed retry must still refer to the authoritative failed attempt.
-  func retrySelection(in currentRows: [Self]) -> (
-    scope: AutoSyncRetryScopeKey, variant: ExportVariant, retry: RetryEntry
-  )? {
-    guard currentRows.contains(where: { $0.matchesFailure(self) }),
-      let scopeKey, let variant, let retry
-    else { return nil }
-    return (scopeKey, variant, retry)
+    scopeKey != nil && variant != nil && !isCovered
   }
 
   var category: AutoSyncFailureCategory { retry?.category ?? .unknown }
@@ -114,6 +99,14 @@ enum ExportIssuesProjection {
       } else {
         metadata = nil
       }
+      let path: String?
+      switch source {
+      case .timeline:
+        path = timeline[assetId].map {
+          ExportPlacement.timeline(year: $0.year, month: $0.month).relativePath
+        }
+      case .collection(let id): path = placements[id]?.relativePath
+      }
       result.append(
         ExportIssue(
           id: .init(source: source, assetId: assetId, variantRaw: rawVariant),
@@ -121,7 +114,7 @@ enum ExportIssuesProjection {
           message: record.lastError ?? "Failure details unavailable", reason: record.reason,
           failedAt: record.failureDate, retry: metadata,
           filename: ExportIssue.nonemptyFilename(record.filename)
-            ?? ExportIssue.nonemptyFilename(originalFilename)
+            ?? ExportIssue.nonemptyFilename(originalFilename), attempt: record, path: path
         ).enriched(with: assetMetadata[assetId]))
     }
     for record in timeline.values {
@@ -129,7 +122,9 @@ enum ExportIssuesProjection {
         append(
           source: .timeline, assetId: record.id, rawVariant: variant.rawValue, record: value,
           scope: .timeline,
-          label: "Timeline \(String(format: "%04d-%02d", record.year, record.month))",
+          label: (1...9999).contains(record.year) && (1...12).contains(record.month)
+            ? "Timeline \(String(format: "%04d-%02d", record.year, record.month))"
+            : "Timeline · Month unknown",
           originalFilename: record.variants[.original]?.filename)
       }
     }
@@ -159,7 +154,7 @@ enum ExportIssuesProjection {
   /// JSONL ISO8601 records retain whole seconds; retry JSON retains fractions.
   /// Only a whole-second record may match its persisted second. Subsecond memory
   /// values must match exactly. Legacy schemas cannot disambiguate events in one second.
-  private static func samePersistedFailureTime(record: Date, retry: Date) -> Bool {
+  static func samePersistedFailureTime(record: Date, retry: Date) -> Bool {
     if record == retry { return true }
     let seconds = record.timeIntervalSince1970
     return seconds.rounded(.down) == seconds

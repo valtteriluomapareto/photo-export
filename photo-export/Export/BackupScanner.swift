@@ -412,9 +412,9 @@ struct BackupScanner {
         if assetsByYearMonth[k] == nil {
           try Task.checkCancellation()
           await progress(.readingPhotosLibrary)
-          let assets =
-            (try? await collectAssets(in: .timeline(year: y, month: m), from: photoLibraryService))
-            ?? []
+          // A missing neighbor could turn an ambiguous match into a false unique match.
+          let assets = try await collectAssets(
+            in: .timeline(year: y, month: m), from: photoLibraryService)
           assetsByYearMonth[k] = assets
           // Build fingerprints once — this is the only resource call site
           fingerprintsByYearMonth[k] = await cache.fingerprints(
@@ -502,6 +502,7 @@ struct BackupScanner {
     _ files: [ScannedFile],
     fingerprints: [AssetFingerprint],
     assetById: [String: AssetDescriptor],
+    collection: Bool = false,
     beforeEachFile: (_ groupMatched: Int) async -> Void = { _ in }
   ) async throws -> MatchResult {
     var result = MatchResult()
@@ -514,7 +515,7 @@ struct BackupScanner {
     // Stems are case-folded so a mixed-case sibling pair (e.g. `IMG_1.heic` next to
     // `IMG_1_orig.HEIC`) still pairs up — case varies in real exports.
     var stemsWithOrigSibling = Set<String>()
-    for file in files {
+    for file in files where file.fileSize != 0 {
       if let parsed = ExportFilenamePolicy.parseOriginalCandidate(filename: file.filename) {
         stemsWithOrigSibling.insert(parsed.groupStem.lowercased())
         stemsWithOrigSibling.insert(parsed.canonicalOriginalStem.lowercased())
@@ -531,7 +532,7 @@ struct BackupScanner {
     // variant on import.
     var filenamesAtBare = Set<String>()
     var filenamesInVideos = Set<String>()
-    for file in files {
+    for file in files where file.fileSize != 0 {
       if file.subfolder == nil { filenamesAtBare.insert(file.baseFilename) }
       if file.subfolder == "videos" { filenamesInVideos.insert(file.baseFilename) }
     }
@@ -541,7 +542,7 @@ struct BackupScanner {
       try Task.checkCancellation()
       await beforeEachFile(result.matched.count)
 
-      if fingerprints.isEmpty {
+      if file.fileSize == 0 || fingerprints.isEmpty {
         result.unmatched.append(file)
         continue
       }
@@ -551,11 +552,20 @@ struct BackupScanner {
         fingerprints: fingerprints,
         assetById: assetById,
         stemsWithOrigSibling: stemsWithOrigSibling,
-        filenamesWithSubfolderSplit: filenamesWithSubfolderSplit
+        filenamesWithSubfolderSplit: filenamesWithSubfolderSplit, collection: collection
       )
       switch matchOutcome {
       case .matched(let matched):
-        result.matched.append(matched)
+        // Membership may have changed since export. Dimensions or duration cannot
+        // establish ownership when the recorded dates disagree, for any variant.
+        if collection, let modified = file.modificationDate,
+          let created = matched.asset.creationDate,
+          abs(modified.timeIntervalSince(created)) > 1
+        {
+          result.ambiguous.append(file)
+        } else {
+          result.matched.append(matched)
+        }
       case .ambiguous:
         result.ambiguous.append(file)
       case .unmatched:
@@ -598,7 +608,7 @@ struct BackupScanner {
     fingerprints: [AssetFingerprint],
     assetById: [String: AssetDescriptor],
     stemsWithOrigSibling: Set<String>,
-    filenamesWithSubfolderSplit: Set<String> = []
+    filenamesWithSubfolderSplit: Set<String> = [], collection: Bool = false
   ) -> SingleMatchOutcome {
     // Step 1: `_orig` companion. Filename ends with `_orig` (with optional ` (N)`).
     if let parsed = ExportFilenamePolicy.parseOriginalCandidate(filename: file.filename) {
@@ -631,6 +641,25 @@ struct BackupScanner {
     // names (see `AssetFingerprint` for why case must be folded).
     let fileFilenameLower = file.filename.lowercased()
     let fileBaseFilenameLower = file.baseFilename.lowercased()
+
+    // A natural collection filename can also be the only rendered edit. After
+    // history loss, guessing original here could skip the only copy of the original.
+    func naturalMatch(_ candidates: [AssetFingerprint]) -> SingleMatchOutcome {
+      let outcome = narrow(
+        file: file, candidates: candidates, assetById: assetById, variant: .original)
+      guard collection, case .matched(let match) = outcome,
+        let owner = candidates.first(where: { $0.localIdentifier == match.asset.id })
+      else { return outcome }
+      if owner.hasAdjustments, !filenamesWithSubfolderSplit.contains(file.baseFilename),
+        owner.editedResources.isEmpty
+          || owner.editedResources.contains(where: {
+            ($0.filename as NSString).pathExtension.lowercased() == file.fileExtension
+          })
+      {
+        return .ambiguous
+      }
+      return outcome
+    }
 
     // Step 2: exact match to a known original-resource filename.
     let originalExactCandidates = fingerprints.filter {
@@ -668,9 +697,7 @@ struct BackupScanner {
             assetById: assetById, variant: .edited)
         }
       }
-      return narrow(
-        file: file, candidates: originalExactCandidates,
-        assetById: assetById, variant: .original)
+      return naturalMatch(originalExactCandidates)
     }
 
     // Step 3: collision-stripped match to a known original-resource filename.
@@ -694,9 +721,7 @@ struct BackupScanner {
               assetById: assetById, variant: .edited)
           }
         }
-        return narrow(
-          file: file, candidates: baseCandidates,
-          assetById: assetById, variant: .original)
+        return naturalMatch(baseCandidates)
       }
     }
 
@@ -768,6 +793,13 @@ struct BackupScanner {
         $0.isLivePhoto && $0.pairedVideoResourceFilenamesLowercased.contains(fileFilenameLower)
       }
       if !pairedCandidates.isEmpty {
+        if collection, !hasOrigSibling,
+          pairedCandidates.contains(where: {
+            $0.hasAdjustments && !$0.editedPairedVideoResources.isEmpty
+          })
+        {
+          return .ambiguous
+        }
         let variant: ExportVariant =
           hasOrigSibling ? .editedPairedVideo : .originalPairedVideo
         return narrow(

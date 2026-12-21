@@ -32,6 +32,7 @@ import Testing
     }
 
     private struct Host: View {
+      @State private var sidebarNavigation = SidebarNavigation()
       let surface: Surface
       let service: FakePhotoLibraryService
       let manager: ExportManager
@@ -67,13 +68,19 @@ import Testing
           HStack {
             VStack {
               YearRow(
-                year: 2026, totalAssets: 2, totalCountsByMonth: [9: 2],
-                adjustedCountsByMonth: [9: 0])
-              MonthRow(year: 2026, month: 9, total: 2, adjusted: 0)
+                year: 2026, totalAssets: 2,
+                months: Dictionary(
+                  uniqueKeysWithValues: (1...12).map {
+                    ($0, TimelineSidebarCounts.MonthCounts(total: $0 == 9 ? 2 : 0, revision: 0))
+                  }))
+              MonthRow(year: 2026, month: 9, count: .init(total: 2, revision: 0))
               Spacer()
             }.frame(width: 260)
-            CollectionsSidebarView(selectionSet: $collectionSelection, exportManager: manager)
-              .frame(width: 300)
+            CollectionsSidebarView(
+              selectionSet: $collectionSelection, exportManager: manager,
+              navigation: sidebarNavigation
+            )
+            .frame(width: 300)
           }
         }
       }
@@ -289,12 +296,43 @@ import Testing
     }
 
     @Test(arguments: [false, true])
+    func unavailableHistoryIsNotZeroCoverage(collection: Bool) async throws {
+      let f = await Fixture(collection ? .collection : .month)
+      try await withCleanup {
+        try #require(
+          await observe(in: f.window) {
+            NativeViewAccess.containsText("0 of 2 photos exported", in: f.window)
+          })
+        f.write("first", collection: collection)
+        if collection {
+          try await f.collections.flush()
+          await f.collections.configureAndWait(for: nil)
+        } else {
+          try await f.timeline.flush()
+          await f.timeline.configureAndWait(for: nil)
+        }
+        try await f.barrier()
+        #expect(NativeViewAccess.containsText("Export history unavailable", in: f.window))
+        #expect(!NativeViewAccess.containsText("0 of 2 photos exported", in: f.window))
+        if collection {
+          await f.collections.configureAndWait(for: "A")
+        } else {
+          await f.timeline.configureAndWait(for: "A")
+        }
+        try await f.barrier()
+        #expect(NativeViewAccess.containsText("1 of 2 photos exported", in: f.window))
+      } cleanup: {
+        await f.close()
+      }
+    }
+
+    @Test(arguments: [false, true])
     func oneRecordPublicationLeavesGridAndSiblingTileQuiet(collection: Bool) async throws {
       let f = await Fixture(collection ? .collection : .month)
       try await withCleanup {
         try #require(
           await observe(in: f.window) {
-            NativeViewAccess.containsText("0/2 exported", in: f.window)
+            NativeViewAccess.containsText("0 of 2 photos exported", in: f.window)
               && ["first", "second"].allSatisfy {
                 f.counter.count(for: "asset-tile-body:\($0)") > 0
               }
@@ -318,7 +356,7 @@ import Testing
         }
         try #require(
           await observe(in: f.window) {
-            NativeViewAccess.containsText("1/2 exported", in: f.window)
+            NativeViewAccess.containsText("1 of 2 photos exported", in: f.window)
           })
         try await f.barrier()
         #expect(f.count(bodyKey) - bodies == PerformanceBudgets.gridBodiesPerRecordPublication)
@@ -336,7 +374,7 @@ import Testing
       try await withCleanup {
         try #require(
           await observe(in: f.window) {
-            NativeViewAccess.containsText("0/2 exported", in: f.window)
+            NativeViewAccess.containsText("0 of 2 photos exported", in: f.window)
               && f.navigation.asset?.id == "first"
               && !f.service.startCachingCalls.isEmpty && f.counter.count(for: "summaryScan") > 0
           })
@@ -365,7 +403,7 @@ import Testing
         try await f.barrier()
         try #require(
           await observe(in: f.window) {
-            NativeViewAccess.containsText("0/2 exported", in: f.window)
+            NativeViewAccess.containsText("0 of 2 photos exported", in: f.window)
               && f.assetSelection.asset?.id == "first"
               && !f.service.startCachingCalls.isEmpty && f.counter.count(for: "summaryScan") > 0
           })
@@ -393,7 +431,7 @@ import Testing
       let f = await Fixture(collection ? .collection : .month, stream: stream.stream)
       try await withCleanup {
         try #require(
-          await observe(in: f.window) { NativeViewAccess.containsText("0 photos", in: f.window) })
+          await observe(in: f.window) { NativeViewAccess.containsText("0 items", in: f.window) })
         for batch in 0..<10 {
           stream.continuation.yield(
             (0..<200).map {
@@ -402,13 +440,13 @@ import Testing
           let count = ((batch + 1) * 200).formatted(.number.locale(Locale(identifier: "en_US")))
           try #require(
             await observe(in: f.window) {
-              NativeViewAccess.containsText(count + " photos", in: f.window)
+              NativeViewAccess.containsText(count + " items", in: f.window)
             })
           try await f.barrier()
           #expect(f.counter.count(for: "summaryScan") == 0)
         }
         stream.continuation.finish()
-        let expected = "0/2,000 exported"
+        let expected = "0 of 2,000 photos exported"
         try #require(
           await observe(in: f.window) {
             !f.service.startCachingCalls.isEmpty
@@ -424,13 +462,84 @@ import Testing
       }
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func refreshingGridKeepsSubtitleAndButtonVisibility(collection: Bool, queued: Bool) async throws
+    {
+      let f = await Fixture(collection ? .collection : .month)
+      let stream = AsyncThrowingStream<[AssetDescriptor], any Error>.makeStream()
+      let button = collection ? "collection-export-primary" : "month-export-primary"
+      let scope: PhotoFetchScope = collection ? .favorites : .timeline(year: 2026, month: 9)
+      try await withCleanup {
+        f.write("first", collection: collection)
+        f.timeline.flushPendingNotifications()
+        f.collections.flushPendingNotifications()
+        try #require(
+          await observe(in: f.window) {
+            NativeViewAccess.containsText("1 of 2 photos exported", in: f.window)
+          })
+        f.manager.queueCoordinator.pause()
+        if queued {
+          if collection {
+            f.manager.startExportFavorites()
+          } else {
+            f.manager.startExportMonth(year: 2026, month: 9)
+          }
+          for task in f.manager.currentPreparationTasks { await task.value }
+          try #require(
+            await observe(in: f.window) {
+              NativeViewAccess.containsText("1 queued", in: f.window)
+                && NativeViewAccess.element(button, in: f.window) == nil
+            })
+        }
+        var refreshing = false
+        f.service.progressiveStreamOverride = { current in
+          guard current == scope else { return nil }
+          refreshing = true
+          return stream.stream
+        }
+        f.library.invalidateCache(queryChanges: [PhotoLibraryQuery(scope: scope): true])
+        f.library.libraryRefresh.flush()
+        try #require(await observe(in: f.window) { refreshing })
+        let scans = f.count("summaryScan")
+        for publish in [false, true] {
+          if publish {
+            // A write to the same placement must not promote the held list
+            // to a verified 2 of 2 or make an append command available.
+            f.write("second", collection: collection)
+            f.timeline.flushPendingNotifications()
+            f.collections.flushPendingNotifications()
+          }
+          try await f.barrier()
+          #expect(f.count("summaryScan") == scans)
+          #expect(NativeViewAccess.containsText("1 of 2 photos exported", in: f.window))
+          if queued {
+            #expect(NativeViewAccess.containsText("1 queued", in: f.window))
+            #expect(NativeViewAccess.element(button, in: f.window) == nil)
+          } else {
+            #expect(
+              NativeViewAccess.element(button, in: f.window)?.isAccessibilityEnabled?() == false)
+          }
+        }
+        stream.continuation.yield([TestAssetFactory.makeAsset(id: "replacement")])
+        stream.continuation.finish()
+        try #require(
+          await observe(in: f.window) {
+            NativeViewAccess.containsText("0 of 1 photo exported", in: f.window)
+              && NativeViewAccess.element(button, in: f.window)?.isAccessibilityEnabled?() == true
+          })
+      } cleanup: {
+        stream.continuation.finish()
+        await f.close()
+      }
+    }
+
     /// Passes before: badges change only when the coalesced record publication reaches the grid.
     @Test func monthPaneRendersOncePerRecordPublication() async throws {
       let f = await Fixture(.month)
       try await withCleanup {
         try #require(
           await observe(in: f.window) {
-            NativeViewAccess.containsText("0/2 exported", in: f.window)
+            NativeViewAccess.containsText("0 of 2 photos exported", in: f.window)
               && ["first", "second"].allSatisfy {
                 f.counter.count(for: "asset-tile-body:\($0)") > 0
               }
@@ -445,7 +554,7 @@ import Testing
         f.clock.advance(by: 0.201)
         try #require(
           await observe(in: f.window) {
-            NativeViewAccess.containsText("2/2 exported", in: f.window)
+            NativeViewAccess.containsText("2 of 2 photos exported", in: f.window)
               && ["first", "second"].allSatisfy {
                 f.counter.count(for: "asset-tile-body:\($0)") > 0
               }
@@ -475,7 +584,11 @@ import Testing
           f.expectBodies(before, atMost: 0)
         }
         f.clock.advance(by: 0.201)
-        try #require(await observe(in: f.window) { f.greenPixels(in: cover) > 5 })
+        try #require(
+          await observe(in: f.window) {
+            f.greenPixels(in: cover) > 5
+              && NativeViewAccess.containsText("2 of 2 photos exported", in: f.window)
+          })
         try await f.barrier()
         f.expectBodies(before, atMost: 1)
       } cleanup: {
@@ -513,14 +626,14 @@ import Testing
             await observe(in: f.window) {
               collection
                 ? NativeViewAccess.texts(identifiedBy: "collection-row:favorites", in: f.window)
-                  .contains("Fully exported")
+                  .contains("Favorites, 2 of 2 photos exported")
                   && NativeViewAccess.texts(
                     identifiedBy: "collection-row:folder:trips", in: f.window
-                  ).contains { $0.hasSuffix("Fully exported") }
+                  ).contains { $0.hasSuffix("Trips, 2 of 2 photos exported") }
                 : NativeViewAccess.texts(identifiedBy: "timeline-month:2026-9", in: f.window)
-                  .contains("September 2026: 2 of 2 photos exported.")
+                  .contains("September 2026, 2 of 2 photos exported")
                   && NativeViewAccess.texts(identifiedBy: "timeline-year:2026", in: f.window)
-                    .contains("2 of 2 photos exported in 2026.")
+                    .contains("2026, 2 of 2 photos exported")
             })
           try await f.barrier()
           f.expectBodies(own, atMost: 1)

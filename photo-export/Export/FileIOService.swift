@@ -68,7 +68,7 @@ struct FileIOService: FileSystemService, AtomicFileReplacing {
     guard status == 0 else {
       let code = errno
       logger.debug(
-        "getattrlist failed for \(directory.path, privacy: .public): errno \(code, privacy: .public)"
+        "getattrlist failed for \(directory.path, privacy: .private): errno \(code)"
       )
       return false
     }
@@ -97,7 +97,7 @@ struct FileIOService: FileSystemService, AtomicFileReplacing {
     let isFirst = unsupportedVolumesLogged.withLock { $0.insert(device).inserted }
     guard isFirst else { return }
     logger.notice(
-      "Exclusive rename rejected in \(folder.path, privacy: .public) (errno \(code, privacy: .public)); checking, then moving on this volume"
+      "Exclusive rename rejected in \(folder.path, privacy: .private) (errno \(code)); checking, then moving on this volume"
     )
   }
 
@@ -127,7 +127,7 @@ struct FileIOService: FileSystemService, AtomicFileReplacing {
       try mutableURL.setResourceValues(values)
     } catch {
       Self.logger.error(
-        "Failed setting URLResourceValues timestamps: \(error.localizedDescription, privacy: .public)"
+        "Failed setting URLResourceValues timestamps: \(error.localizedDescription, privacy: .private)"
       )
     }
     do {
@@ -138,7 +138,7 @@ struct FileIOService: FileSystemService, AtomicFileReplacing {
         ], ofItemAtPath: url.path)
     } catch {
       Self.logger.error(
-        "Failed setting FileManager attributes timestamps: \(error.localizedDescription, privacy: .public)"
+        "Failed setting FileManager attributes timestamps: \(error.localizedDescription, privacy: .private)"
       )
     }
   }
@@ -187,14 +187,14 @@ struct FileIOService: FileSystemService, AtomicFileReplacing {
         Self.noteUnsupportedExclusiveRename(in: folder, code: code)
       default:
         Self.logger.error(
-          "Exclusive rename failed in \(folder.path, privacy: .public): errno \(code, privacy: .public)"
+          "Exclusive rename failed in \(folder.path, privacy: .private): errno \(code)"
         )
         throw NSError(
           domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [NSFilePathErrorKey: dst.path])
       }
     } else {
       Self.logger.debug(
-        "No exclusive rename on the volume of \(folder.path, privacy: .public); checking, then moving"
+        "No exclusive rename on the volume of \(folder.path, privacy: .private); checking, then moving"
       )
     }
     if fm.fileExists(atPath: dst.path) {
@@ -358,7 +358,11 @@ struct FileIOService: FileSystemService, AtomicFileReplacing {
   }
 
   func removeItem(at url: URL) throws {
-    try FileManager.default.removeItem(at: url)
+    let code = url.withUnsafeFileSystemRepresentation { path -> Int32 in
+      guard let path else { return EINVAL }
+      return Darwin.unlink(path) == 0 ? 0 : errno
+    }
+    guard code == 0 else { throw Self.posixError(code, url) }
   }
 
   func copyItem(from src: URL, to dst: URL) throws {
@@ -411,5 +415,92 @@ private final class OpenDirectoryHandle: FileDirectoryHandle, @unchecked Sendabl
       throw NSError(domain: NSPOSIXErrorDomain, code: Int(EILSEQ))
     }
     return URL(fileURLWithPath: path, isDirectory: true)
+  }
+}
+
+/// Delayed producers use private temporary storage during verified recovery.
+/// Deliver the completed file through a retained directory, even if its path moves.
+struct RecoveryStage: Sendable {
+  let url: URL
+  let validate: @Sendable () throws -> Void
+  let remove: @Sendable () -> Void
+}
+
+extension FileSystemService {
+  var recoveryTemporaryDirectory: URL { FileManager.default.temporaryDirectory }
+
+  func stageForRecovery(
+    source: URL, directory: URL, root: URL, folder: RecoveryFolder
+  ) throws -> RecoveryStage {
+    try folder.verifyPhysicalIdentity(at: root)
+    let parent = try OpenDirectoryHandle(url: directory)
+    let physicalRoot = try openDirectory(at: root)
+    let base = try physicalRoot.physicalPath().path
+    let dest = try parent.physicalPath().path
+    guard physicalRoot.identity.inode == folder.file,
+      dest.hasPrefix(base == "/" ? "/" : base + "/"),
+      try directoryIdentity(at: directory) == parent.identity
+    else { throw RecoveryScope.ChangedFolder() }
+    try folder.verifyPhysicalIdentity(at: root)
+    let stage = try parent.copyStage(source, into: directory, expectedPath: dest)
+    do {
+      try stage.validate()
+      return stage
+    } catch {
+      stage.remove()
+      throw error
+    }
+  }
+}
+
+extension OpenDirectoryHandle {
+  fileprivate func copyStage(_ source: URL, into directory: URL, expectedPath: String) throws
+    -> RecoveryStage
+  {
+    let input = open(source.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+    guard input >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+    defer { close(input) }
+    let name = ".photo-export-\(UUID().uuidString).tmp"
+    var sourceInfo = stat()
+    guard fstat(input, &sourceInfo) == 0 else {
+      throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+    }
+    let output = openat(
+      descriptor, name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC,
+      mode_t(sourceInfo.st_mode & 0o666))
+    guard output >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+    var info = stat()
+    guard fstat(output, &info) == 0 else {
+      let code = errno
+      close(output)
+      unlinkat(descriptor, name, 0)
+      throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+    }
+    let inode = info.st_ino
+    let device = info.st_dev
+    let url = directory.appendingPathComponent(name)
+    let stage = RecoveryStage(url: url) { [self] in
+      var pathInfo = stat()
+      var fileInfo = stat()
+      guard try physicalPath().path == expectedPath,
+        stat(directory.path, &pathInfo) == 0,
+        Int64(pathInfo.st_dev) == identity.device, UInt64(pathInfo.st_ino) == identity.inode,
+        lstat(url.path, &fileInfo) == 0, fileInfo.st_dev == device, fileInfo.st_ino == inode
+      else { throw RecoveryScope.ChangedFolder() }
+    } remove: { [self] in
+      var current = stat()
+      if fstatat(descriptor, name, &current, AT_SYMLINK_NOFOLLOW) == 0, current.st_ino == inode {
+        unlinkat(descriptor, name, 0)
+      }
+    }
+    let result = fcopyfile(input, output, nil, copyfile_flags_t(COPYFILE_DATA))
+    let copyError = errno
+    let closed = close(output)
+    guard result == 0, closed == 0 else {
+      let code = result == 0 ? errno : copyError
+      stage.remove()
+      throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+    }
+    return stage
   }
 }

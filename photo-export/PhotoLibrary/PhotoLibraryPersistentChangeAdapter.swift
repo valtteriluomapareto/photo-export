@@ -75,7 +75,7 @@ final class PhotoLibraryPersistentChangeAdapter: NSObject, StartablePhotoLibrary
   /// (e.g. an in-progress export) of XPC bandwidth.
   ///
   /// The guard collapses N stacked triggers into at most two catch-ups: the
-  /// running one + at most one follow-up (driven by `pendingFollowUpTrigger`).
+  /// running one + at most one follow-up (driven by `pendingFollowUp`).
   /// If further triggers arrive while the follow-up is running, the coalesce
   /// loop continues.
   private var inFlightCatchUp = false
@@ -85,7 +85,28 @@ final class PhotoLibraryPersistentChangeAdapter: NSObject, StartablePhotoLibrary
   /// `Self.coalescePending(_:incoming:)` so a non-observer trigger (which
   /// wants the UI bridge to fire) survives any observer triggers arriving
   /// alongside it.
-  private var pendingFollowUpTrigger: ReconcileTrigger?
+  private var pendingFollowUp: PendingCatchUp?
+
+  /// Coalescing a safety check must not give an old Photos callback a new timestamp.
+  struct PendingCatchUp {
+    private(set) var trigger: ReconcileTrigger
+    private(set) var observedAt: Date
+    private var hasObserver: Bool
+
+    init(trigger: ReconcileTrigger, observedAt: Date) {
+      self.trigger = trigger
+      self.observedAt = observedAt
+      hasObserver = trigger == .observer
+    }
+
+    mutating func merge(_ incoming: ReconcileTrigger, at time: Date) {
+      trigger = PhotoLibraryPersistentChangeAdapter.coalescePending(trigger, incoming: incoming)
+      if incoming == .observer {
+        observedAt = hasObserver ? max(observedAt, time) : time
+        hasObserver = true
+      }
+    }
+  }
 
   /// Timestamp of the most recent successful `fetchPersistentChanges` call,
   /// whether or not it turned up changes. Drives the "Last checked iCloud …"
@@ -219,8 +240,9 @@ final class PhotoLibraryPersistentChangeAdapter: NSObject, StartablePhotoLibrary
   // MARK: - PHPhotoLibraryChangeObserver
 
   nonisolated func photoLibraryDidChange(_ changeInstance: PHChange) {
+    let observedAt = Date()
     Task { @MainActor [weak self] in
-      self?.fetchAndEmit(trigger: .observer)
+      self?.fetchAndEmit(trigger: .observer, observedAt: observedAt)
     }
   }
 
@@ -303,15 +325,18 @@ final class PhotoLibraryPersistentChangeAdapter: NSObject, StartablePhotoLibrary
   /// already invalidated its caches via its own `photoLibraryDidChange`
   /// callback, so this method skips the bridge to avoid double-bumping
   /// `libraryRevision`.
-  private func fetchAndEmit(trigger: ReconcileTrigger) {
+  private func fetchAndEmit(trigger: ReconcileTrigger, observedAt: Date = Date()) {
     // Coalesce against an in-flight catch-up. The baseline-capture branch below
     // doesn't dispatch a Task, so it's exempt from this guard (the token check
     // is synchronous and free).
     if inFlightCatchUp {
-      pendingFollowUpTrigger = Self.coalescePending(
-        pendingFollowUpTrigger, incoming: trigger)
+      if pendingFollowUp == nil {
+        pendingFollowUp = PendingCatchUp(trigger: trigger, observedAt: observedAt)
+      } else {
+        pendingFollowUp?.merge(trigger, at: observedAt)
+      }
       logger.debug(
-        "Catch-up: trigger=\(trigger.displayLabel, privacy: .public) arrived while in flight; coalesced (pending=\(self.pendingFollowUpTrigger?.displayLabel ?? "nil", privacy: .public))"
+        "Catch-up: trigger=\(trigger.displayLabel, privacy: .private) arrived while in flight; coalesced (pending=\(self.pendingFollowUp?.trigger.displayLabel ?? "nil", privacy: .private))"
       )
       return
     }
@@ -335,7 +360,7 @@ final class PhotoLibraryPersistentChangeAdapter: NSObject, StartablePhotoLibrary
         trigger: trigger.displayLabel,
         result: .capturedBaseline)
       logger.info(
-        "Catch-up: captured baseline token (no prior token); trigger=\(trigger.displayLabel, privacy: .public)"
+        "Catch-up: captured baseline token (no prior token); trigger=\(trigger.displayLabel, privacy: .private)"
       )
       return
     }
@@ -348,12 +373,12 @@ final class PhotoLibraryPersistentChangeAdapter: NSObject, StartablePhotoLibrary
     let signposter = Self.signposter
     inFlightCatchUp = true
     logger.info(
-      "Catch-up: dispatching off-main fetch (trigger=\(trigger.displayLabel, privacy: .public))"
+      "Catch-up: dispatching off-main fetch (trigger=\(trigger.displayLabel, privacy: .private))"
     )
 
     Task.detached(priority: .utility) {
       let outcome = Self.runCatchUp(
-        baseline: baseline, library: libraryRef,
+        observedAt: observedAt, baseline: baseline, library: libraryRef,
         logger: loggerRef, signposter: signposter)
       let finishedAt = Date()
       await MainActor.run { [weak self] in
@@ -435,12 +460,12 @@ final class PhotoLibraryPersistentChangeAdapter: NSObject, StartablePhotoLibrary
     // running, fire one (and only one — coalesced) follow-up. Subsequent
     // triggers arriving during this follow-up will re-coalesce against it.
     inFlightCatchUp = false
-    if let follow = pendingFollowUpTrigger {
-      pendingFollowUpTrigger = nil
+    if let follow = pendingFollowUp {
+      pendingFollowUp = nil
       logger.debug(
-        "Catch-up: draining coalesced follow-up (trigger=\(follow.displayLabel, privacy: .public))"
+        "Catch-up: draining coalesced follow-up (trigger=\(follow.trigger.displayLabel, privacy: .private))"
       )
-      fetchAndEmit(trigger: follow)
+      fetchAndEmit(trigger: follow.trigger, observedAt: follow.observedAt)
     }
   }
 
@@ -468,6 +493,7 @@ final class PhotoLibraryPersistentChangeAdapter: NSObject, StartablePhotoLibrary
   /// `FetchPersistentChanges`, `EnumerateChanges`) so Instruments traces show
   /// the per-phase timing.
   nonisolated private static func runCatchUp(
+    observedAt: Date,
     baseline: PHPersistentChangeToken,
     library: PHPhotoLibrary,
     logger: Logger,
@@ -486,7 +512,7 @@ final class PhotoLibraryPersistentChangeAdapter: NSObject, StartablePhotoLibrary
       signposter.endInterval("FetchPersistentChanges", fetchInterval)
       let mapped = Self.mapFetchError(error)
       logger.error(
-        "Catch-up: fetchPersistentChanges failed in \(Int(Date().timeIntervalSince(fetchStart) * 1000))ms: \(error.localizedDescription, privacy: .public) → \(String(describing: mapped), privacy: .public)"
+        "Catch-up: fetchPersistentChanges failed in \(Int(Date().timeIntervalSince(fetchStart) * 1000))ms: \(error.localizedDescription, privacy: .private) → \(String(describing: mapped), privacy: .private)"
       )
       return .fetchError(mapped: mapped, rebaseToken: library.currentChangeToken)
     }
@@ -541,7 +567,7 @@ final class PhotoLibraryPersistentChangeAdapter: NSObject, StartablePhotoLibrary
 
     if detailsFailures > 0 {
       logger.error(
-        "Catch-up: per-change detail fetches failed (count=\(detailsFailures, privacy: .public)); rebasing token"
+        "Catch-up: per-change detail fetches failed (count=\(detailsFailures)); rebasing token"
       )
       return .detailsUnavailable(
         failureCount: detailsFailures, rebaseToken: library.currentChangeToken)
@@ -552,7 +578,7 @@ final class PhotoLibraryPersistentChangeAdapter: NSObject, StartablePhotoLibrary
       updatedLocalIdentifiers: updated,
       deletedLocalIdentifiers: deleted,
       collectionChangesPresent: collectionChangesPresent,
-      observedAt: Date())
+      observedAt: observedAt)
 
     return .success(event: event, newestToken: newestToken)
   }

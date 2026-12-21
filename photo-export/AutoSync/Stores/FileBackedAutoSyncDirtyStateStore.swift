@@ -30,7 +30,7 @@ final class FileBackedAutoSyncDirtyStateStore: AutoSyncDirtyStateStore {
       return try file(for: destinationId).load() ?? .empty
     } catch {
       logger.error(
-        "Failed to load Auto Export metadata: \(error.localizedDescription, privacy: .public). Original preserved."
+        "Failed to load Auto Export metadata: \(error.localizedDescription, privacy: .private). Original preserved."
       )
       throw error
     }

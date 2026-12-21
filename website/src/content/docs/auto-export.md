@@ -9,7 +9,7 @@ Auto Export runs while Photo Export is open. Turn on **Open Photo Export at logi
 
 ## Turn it on
 
-Open **Photo Export → Settings…** (Cmd+,) and switch to the **Auto Export** tab.
+Click the Auto Export status in the toolbar to open **Settings → Auto Export**, even if Settings is already open on another tab. You can also press **⌘,** and select **Auto Export**.
 
 1. **Enable Auto Export** — turn the toggle on.
 2. **What to Export** — pick at least one of:
@@ -25,7 +25,7 @@ That's it. Once a destination is selected and at least one category is on, Photo
 
 Three places surface Auto Export status, all reading the same state:
 
-- **Toolbar pill** (small status badge in the main window) — short label like _Up to date_, _Scheduled_, _Exporting_, _Waiting_, or _Action needed — no destination_. Click it to open Settings.
+- **Toolbar pill** (small status badge in the main window) — short label like _Up to date_, _Scheduled_, _Exporting_, _Waiting_, or _Action needed — no destination_. If it says _Action needed — pick what to export_, click it and choose at least one category under **What to Export**.
 - **Menu bar item** — a small icon that's always present while Photo Export is running. Click for a menu with the same status, an enable/disable toggle, and an **Export Now** shortcut. Especially useful when the main window isn't open.
 - **Settings → Auto Export** — a status row with a live countdown when a run is scheduled, plus the last-run summary once the first run finishes. A **Last updated** line shows when Photo Export last checked iCloud for new photos — it ages on its own so you can tell at a glance whether the background-check loop is alive.
 
@@ -52,7 +52,10 @@ Manual exports (any **Export Year / Month / Folder / Album** button, in the tool
 
 ## Stopping a run
 
-The toolbar's **Cancel** button stops the current export and also **turns Auto Export off** so it doesn't restart itself a few seconds later. The reasoning: pressing Cancel during an automatic run usually means "stop, don't keep going" — not "pause for 30 seconds." Re-enable Auto Export from **Settings → Auto Export** whenever you're ready to resume the watch.
+Choose **Pause** if you want to resume this queue later. **Stop Queue** clears the entire queue, including pending scans. Saved files stay on disk and a write in progress may finish.
+
+- When you stop a manual export, Auto Export keeps its setting and remembers pending changes. For that destination it waits for a new Photos change or **Export Now**, even if you quit and reopen the app.
+- During an automatic run, **Stop and Turn Off Auto Export** stops this queue and future automatic runs. Re-enable it in **Settings → Auto Export** when you're ready.
 
 Turning Auto Export off in **Settings** or from the menu bar also stops an automatic run that is in progress. Files already exported stay where they are, and the rest is exported the next time Auto Export runs. A manual export you started yourself keeps going.
 
@@ -92,7 +95,11 @@ You can see failed versions recorded by both manual and automatic exports in **S
 - _iCloud / Network_ — couldn't download an iCloud-only original
 - _Other_ — any other error, including a file that went missing during export; retries on its own
 
-Each row identifies the photo or video by its recorded filename, photo creation date when available, and a readable version name. If a filename was never recorded, Photo Export uses the original filename available from Photos; deleted or inaccessible assets can show **Filename unavailable** or **Date unavailable**. The full asset identifier remains selectable for diagnostics. The saved failure and its last recorded failure time appear separately. Matching Auto Export history adds attempt counts, retry eligibility, and a **Retry** button that clears backoff and requests a run using your configured Auto Export scopes. This button is available while Auto Export is enabled and the destination records are ready. For other failures, start a normal manual export, which bypasses automatic backoff. Clearing retry history alone does not remove a failed record from the list; the row disappears when its version succeeds or its record is removed.
+Each row identifies the photo or video by its recorded filename, photo creation date when available, and a readable version name. If a filename was never recorded, Photo Export uses the original filename available from Photos; deleted or inaccessible assets can show **Filename unavailable** or **Date unavailable**. The full asset identifier remains selectable for diagnostics. The saved failure and its last recorded failure time appear separately. Matching Auto Export history shows attempts and the earliest eligible retry time. If you stopped a manual queue, Auto Export waits for a new Photos change or **Export Now**. Files outside your Auto Export selection can still be retried manually.
+
+Choose **Retry** to retry just that file. This works with Auto Export off and with a scope you haven’t enabled. You can also retry matching failures from the photo inspector or the export summary. Retry uses your current export settings and checks that the original failure, photo and backup location still match. If a folder is unavailable, restore access first. If a scan failed before any files were identified, start that export again.
+
+Retry leaves existing successful files alone. A successful retry removes the matching failure after Photo Export saves the result. Unrelated automatic retry times stay in place.
 
 Versions covered by an original fallback or an unavailable Live Photo paired video remain visible with their coverage explanation. They keep their existing completion rules; a normal export may skip these accepted states. Recovered interrupted exports show an unknown failure time when the saved date belongs to a previous attempt. Older record files retain only whole-second timestamps, so matching retry history has that precision after reopening.
 
@@ -141,9 +148,9 @@ Before anything else: **Photo Export never deletes, overwrites, or moves files a
 
 After updating, you'll see three new surfaces — even with Auto Export turned off:
 
-- A **small status pill** in the main-window toolbar, between the Destination indicator and Include Originals. Reads _Auto Export off_ in a subdued grey until you enable Auto Export. Click any time to open Settings.
+- A **small status pill** in the main-window toolbar, next to the destination. It reads _Auto Export off_ until you enable Auto Export. Click it to open **Settings → Auto Export**.
 - A **menu bar icon** that appears whenever Photo Export is running. Same status info as the pill, plus a quick Enable / Disable toggle and an Export Now shortcut.
-- A **Settings window** (Cmd+, or **Photo Export → Settings…**) with two tabs: Auto Export and Export Issues.
+- A **Settings window** (Cmd+, or **Photo Export → Settings…**) with three tabs. Choose **Auto Export**, **Export Issues** or **Advanced**.
 
 Your manual export workflow is unchanged — same toolbar buttons, same Include Originals toggle, same Import Existing Backup… menu item, same Help → Save Diagnostic Report….
 

@@ -150,7 +150,7 @@ import Testing
       try #require(
         await observe(in: f.window) {
           f.counter.count(for: "grid-load-finished") > 0
-            && NativeViewAccess.containsText("0/10,000 exported", in: f.window)
+            && NativeViewAccess.containsText("0 of 10,000 photos exported", in: f.window)
         })
       try await f.renderBarrier()
       let beyondInitialWindow = Set(f.service.favoritesAssets.dropFirst(500).map(\.id))
@@ -180,7 +180,7 @@ import Testing
       defer { f.close() }
       f.show()
       let loaded = await observe(in: f.window) {
-        NativeViewAccess.containsText("0/10,000 exported", in: f.window)
+        NativeViewAccess.containsText("0 of 10,000 photos exported", in: f.window)
           && f.service.startCachingCalls.count == 1
       }
       let diagnostics = f.readinessDescription
@@ -221,9 +221,74 @@ import Testing
 #if DEBUG
   extension CollectionContentObservationTests {
     @Test(.timeLimit(.minutes(2)))
+    func paneCanAppendDuringAnEarlierScan() async throws {
+      let f = await Fixture()
+      let gate = AsyncCheckpoint()
+      let asset = TestAssetFactory.makeAsset(id: "favorite")
+      f.service.favoritesAssets = [asset]
+      f.destination.configureForScreenshotMode()
+      f.show()
+      do {
+        try #require(await observe(in: f.window) { f.counter.count(for: "grid-load-finished") > 0 })
+        f.service.fetchAssetsCheckpointByYear[2025] = gate
+        f.manager.queueCoordinator.pause()
+        f.manager.startExportYear(year: 2025)
+        try #require(await gate.waitForEnter(count: 1))
+        try await f.renderBarrier()
+        let button = try #require(NativeViewAccess.button("Add to Queue", in: f.window))
+        try #require(button.isAccessibilityEnabled?() == true)
+        let press = try #require(button.accessibilityPerformPress as (() -> Bool)?)
+        _ = press()
+        await gate.releaseAll()
+        for task in f.manager.currentPreparationTasks { await task.value }
+        #expect(f.manager.isPaused)
+        #expect(f.manager.pendingJobs.map(\.assetLocalIdentifier) == ["favorite"])
+      } catch {
+        await gate.releaseAll()
+        f.close()
+        throw error
+      }
+      f.close()
+    }
+
+    @Test(.timeLimit(.minutes(2)))
+    func mixedPaneExplainsWhatCanBeAddedWhilePaused() async throws {
+      let f = await Fixture()
+      defer { f.close() }
+      let assets = Array(f.service.favoritesAssets.prefix(4))
+      f.destination.configureForScreenshotMode()
+      f.service.favoritesAssets = assets
+      f.records.markVariantExported(
+        assetId: assets[0].id, placement: f.favorite, variant: .original,
+        filename: "done.JPG", exportedAt: Date())
+      f.records.flushPendingNotifications()
+      f.show()
+      try #require(await observe(in: f.window) { f.counter.count(for: "grid-load-finished") > 0 })
+      f.service.favoritesAssets = Array(assets.prefix(3))
+      f.manager.queueCoordinator.pause()
+      f.manager.startExportFavorites()
+      for task in f.manager.currentPreparationTasks { await task.value }
+      f.service.favoritesAssets = assets
+      try await f.renderBarrier()
+      let mixed = NativeViewAccess.texts(in: f.window)
+      #expect(mixed.contains("2 queued") && mixed.contains("1 of 4 photos exported"))
+      #expect(
+        NativeViewAccess.element("collection-export-primary", in: f.window)?
+          .isAccessibilityEnabled?() == true)
+      f.manager.startExportFavorites()
+      for task in f.manager.currentPreparationTasks { await task.value }
+      try await f.renderBarrier()
+      let allQueued = NativeViewAccess.texts(in: f.window)
+      #expect(allQueued.contains("3 queued"))
+      #expect(NativeViewAccess.element("collection-export-primary", in: f.window) == nil)
+      #expect(f.manager.isPaused && f.manager.queueCount == 3)
+    }
+
+    @Test(.timeLimit(.minutes(2)))
     func settingsRecordsMembershipAndLiveBindingStillRender() async throws {
       let f = await Fixture()
       defer { f.close() }
+      f.destination.configureForScreenshotMode()
       let adjusted = TestAssetFactory.makeAsset(
         id: "adjusted", creationDate: Date(timeIntervalSince1970: 1_700_000_000),
         hasAdjustments: true)
@@ -243,10 +308,11 @@ import Testing
       f.records.flushPendingNotifications()
       f.show()
       let initial = await observe(in: f.window) {
-        NativeViewAccess.containsText("3/3 exported", in: f.window)
+        NativeViewAccess.containsText("3 of 3 photos exported", in: f.window)
           && f.counter.count(for: "thumbnail-body:adjusted") > 0
       }
       try #require(initial)
+      #expect(NativeViewAccess.element("collection-export-primary", in: f.window) == nil)
       let selectedBefore = f.counter.count(for: "thumbnail-body:live")
       f.navigation.asset = live
       let rebound = await observe(in: f.window) {
@@ -257,12 +323,12 @@ import Testing
 
       f.manager.versionSelection = .editedWithOriginals
       let originals = await observe(in: f.window) {
-        NativeViewAccess.containsText("2/3 exported", in: f.window)
+        NativeViewAccess.containsText("2 of 3 photos exported", in: f.window)
       }
       try #require(originals)
       f.manager.livePhotosPairedExport = true
       let paired = await observe(in: f.window) {
-        NativeViewAccess.containsText("1/3 exported", in: f.window)
+        NativeViewAccess.containsText("1 of 3 photos exported", in: f.window)
       }
       try #require(paired)
       f.records.markVariantExported(
@@ -270,14 +336,17 @@ import Testing
         filename: "ORIGINAL.HEIC", exportedAt: Date())
       f.records.flushPendingNotifications()
       let status = await observe(in: f.window) {
-        NativeViewAccess.containsText("2/3 exported", in: f.window)
+        NativeViewAccess.containsText("2 of 3 photos exported", in: f.window)
       }
       try #require(status)
-      f.service.favoritesAssets.append(TestAssetFactory.makeAsset(id: "new-member"))
+      f.service.favoritesAssets.append(
+        TestAssetFactory.makeAsset(id: "new-member", mediaType: .video))
       f.library.libraryRevision += 1
       f.library.libraryRefresh.flush()
       let refreshed = await observe(in: f.window) {
-        NativeViewAccess.containsText("2/4 exported", in: f.window)
+        NativeViewAccess.containsText("2 of 4 items exported", in: f.window)
+          && NativeViewAccess.element("collection-export-primary", in: f.window)?
+            .isAccessibilityEnabled?() == true
       }
       try #require(refreshed)
       #expect(f.navigation.asset == live)
@@ -303,7 +372,7 @@ import Testing
       f.navigation.selection = .sharedAlbum(collectionId: "shared")
       f.navigation.title = "Updated shared title"
       let sharedRendered = await observe(in: f.window) {
-        NativeViewAccess.containsText("1/1 exported", in: f.window)
+        NativeViewAccess.containsText("1 of 1 photo exported", in: f.window)
           && NativeViewAccess.containsText("Shared albums export at reduced quality", in: f.window)
           && NativeViewAccess.containsText("Updated shared title", in: f.window)
       }
@@ -373,7 +442,9 @@ import Testing
         f.navigation.selection = selection
         let title = kind == .sharedAlbum ? "Export Shared Album" : "Export Album"
         try #require(
-          await observe(in: f.window) { NativeViewAccess.button(title, in: f.window) != nil })
+          await observe(in: f.window) {
+            NativeViewAccess.button(title, in: f.window)?.isAccessibilityEnabled?() == true
+          })
         let button = try #require(NativeViewAccess.button(title, in: f.window))
         let press = try #require(button.accessibilityPerformPress as (() -> Bool)?)
         _ = press()

@@ -49,6 +49,15 @@ final class ImportCoordinator: ObservableObject {
   /// files in the folder. Nothing was imported or pruned, and exports wait until the user picks
   /// another folder or starts a new history (`clearPreviousBackupMissing()`).
   @Published private(set) var previousBackupMissing: Bool = false
+  // Separate from the mismatch prompt. A refusal, cancellation or error still needs
+  // verification, but the UI must be able to show the error and offer Retry.
+  private let verification = CurrentValueSubject<Bool, Never>(false)
+  var verificationPublisher: AnyPublisher<Bool, Never> { verification.eraseToAnyPublisher() }
+  private(set) var requiresHistoryCheck: Bool {
+    get { verification.value }
+    set { if newValue != verification.value { verification.send(newValue) } }
+  }
+  var onHistoryVerified: (() -> Void)?
 
   /// Why `startImport` didn't start.
   enum StartRefusal: Equatable {
@@ -117,7 +126,9 @@ final class ImportCoordinator: ObservableObject {
   /// pruned and `previousBackupMissing` is set. A refusal also sets `importError`, so the user
   /// learns why the check didn't run.
   @discardableResult
-  func startImport(requiringPreviousBackup: Bool = false) -> StartRefusal? {
+  func startImport(requiringPreviousBackup requested: Bool? = nil) -> StartRefusal? {
+    if requested == true { requiresHistoryCheck = true }
+    let requiringPreviousBackup = requested ?? requiresHistoryCheck
     guard !isImporting else { return .alreadyImporting }
     guard let host else { return .noDestination }
     let refusal: StartRefusal?
@@ -154,6 +165,7 @@ final class ImportCoordinator: ObservableObject {
     host.setImportResult(nil)
     importStage = .scanningBackupFolder
     isImporting = true
+    if requested == false { requiresHistoryCheck = false }
     // After `isImporting`, so exports stay held without a gap when a re-pick checks again.
     previousBackupMissing = false
 
@@ -212,7 +224,7 @@ final class ImportCoordinator: ObservableObject {
           }
           if hasHistory, !found {
             self.logger.info(
-              "Import skipped: none of the export history's files are in \(rootURL.path, privacy: .public)"
+              "Import skipped: none of the export history's files are in \(rootURL.path, privacy: .private)"
             )
             self.previousBackupMissing = true
             self.finishOwnedImport(operationID)
@@ -279,7 +291,7 @@ final class ImportCoordinator: ObservableObject {
             guard self.isCurrentImport(operationID, generation: importGen) else { return }
           } else {
             self.logger.warning(
-              "Album history isn't ready (state=\(String(describing: collectionStore.state), privacy: .public)); importing the timeline only"
+              "Album history isn't ready (state=\(String(describing: collectionStore.state), privacy: .private)); importing the timeline only"
             )
             collectionsSkipped = true
           }
@@ -409,6 +421,12 @@ final class ImportCoordinator: ObservableObject {
 
         host.exportRecordStore.requestHistoryCheckpoint()
         host.collectionExportRecordStore.requestHistoryCheckpoint()
+        if requiringPreviousBackup, self.isCurrentImport(operationID, generation: importGen),
+          host.exportDestination.selectedFolderURL == rootURL
+        {
+          self.onHistoryVerified?()
+          self.requiresHistoryCheck = false
+        }
         self.finishOwnedImport(operationID, stage: .done)
 
         self.logger.info(
@@ -421,7 +439,7 @@ final class ImportCoordinator: ObservableObject {
       } catch {
         guard self.isCurrentImport(operationID, generation: importGen) else { return }
         self.logger.error(
-          "Import failed: \(error.localizedDescription, privacy: .public)")
+          "Import failed: \(error.localizedDescription, privacy: .private)")
         self.finishOwnedImport(operationID, error: "Import failed: \(error.localizedDescription)")
       }
     }
@@ -437,7 +455,7 @@ final class ImportCoordinator: ObservableObject {
     let state = host.exportRecordStore.state
     guard state == .ready else {
       logger.error(
-        "Cannot import: timeline record store state=\(String(describing: state), privacy: .public) (need .ready)"
+        "Cannot import: timeline record store state=\(String(describing: state), privacy: .private) (need .ready)"
       )
       return false
     }
@@ -459,7 +477,14 @@ final class ImportCoordinator: ObservableObject {
   /// Ends the wait after a "previous backup missing" result: the user chose what to do, or the
   /// destination changed.
   func clearPreviousBackupMissing() {
+    requiresHistoryCheck = false
     previousBackupMissing = false
+  }
+
+  /// Migration recovery owns the next import. Keep verification and the export
+  /// hold in force until that import completes against the saved selection.
+  func deferHistoryCheckToRecovery() {
+    requiresHistoryCheck = true
   }
 
   /// Cancels an in-progress import. Bumps the queue coordinator's generation so any

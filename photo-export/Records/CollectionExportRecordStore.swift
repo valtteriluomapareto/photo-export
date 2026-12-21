@@ -185,6 +185,12 @@ final class CollectionExportRecordStore {
   private typealias HeldLanding = (context: FinalCommitContext<Snapshot, LogOp>, replay: () -> Void)
   @ObservationIgnored private var commitsLandedWhileLoading: [String: [HeldLanding]] = [:]
   @ObservationIgnored private var configuredDestinationId: String?
+  /// Menu readiness follows configuration changes, independent of individual file writes.
+  func isConfigured(for id: String?) -> Bool {
+    _ = state
+    return id != nil && configuredDestinationId == id
+  }
+
   var destinationId: String? {
     trackRecords()
     return configuredDestinationId
@@ -284,7 +290,7 @@ final class CollectionExportRecordStore {
             version: Constants.snapshotVersion, placements: storedPlacements,
             records: storedRecordBodies))
       } catch {
-        logger.error("History checkpoint failed: \(error.localizedDescription, privacy: .public)")
+        logger.error("History checkpoint failed: \(error.localizedDescription, privacy: .private)")
       }
     }
   }
@@ -530,7 +536,7 @@ final class CollectionExportRecordStore {
       setState(.persistenceFailed)
     case .corrupt:
       logger.error(
-        "Collection records snapshot at \(ticket.file.snapshotURL.path, privacy: .public) failed to decode; store transitioning to .failed."
+        "Collection records snapshot at \(ticket.file.snapshotURL.path, privacy: .private) failed to decode; store transitioning to .failed."
       )
       setState(.failed)
     case .loaded(let prepared):
@@ -579,115 +585,33 @@ final class CollectionExportRecordStore {
   @ObservationIgnored private var placementCounts: [String: PlacementCounts] = [:]
   @ObservationIgnored private var placementCandidates: [CollectionKey: [String: ExportPlacement]] =
     [:]
-  @ObservationIgnored private var sidebarDescriptors: [String: PhotoCollectionDescriptor] = [:]
-  @ObservationIgnored private var sidebarStatuses: [String: SidebarStatus] = [:]
-  @ObservationIgnored private var isPublishingSidebarChanges = false
+  /// Membership is worth reading even for failed-only history. Observe only
+  /// first/last record transitions here. CoverageIndex handles changes to individual assets.
+  @ObservationIgnored private var publishedHistory: Set<String> = []
 
-  /// A row observes one committed badge value, independently of record revisions.
-  @Observable @MainActor
-  final class SidebarStatus {
-    struct Value: Equatable {
-      let hasPlacement: Bool
-      let exportedCount: Int
-    }
-    @ObservationIgnored private var committed: Value
-    @ObservationIgnored fileprivate var needsPublication = false
-    var value: Value {
-      access(keyPath: \.value)
-      return committed
-    }
-    fileprivate init(_ value: Value) { committed = value }
-    fileprivate func stage(_ value: Value) {
-      guard committed != value else { return }
-      committed = value
-      needsPublication = true
-    }
-    fileprivate func publishIfNeeded() {
-      guard needsPublication else { return }
-      // A synchronous observer can stage another value that still needs delivery.
-      needsPublication = false
-      withMutation(keyPath: \.value) {}
-    }
+  func hasSidebarHistory(for placement: ExportPlacement) -> Bool {
+    access(keyPath: \.placementCounts[placement.id])
+    return publishedHistory.contains(placement.id)
   }
 
-  func sidebarStatus(for descriptor: PhotoCollectionDescriptor) -> SidebarStatus {
-    if let status = sidebarStatuses[descriptor.id] { return status }
-    let status = SidebarStatus(sidebarValue(for: descriptor))
-    sidebarDescriptors[descriptor.id] = descriptor
-    sidebarStatuses[descriptor.id] = status
-    return status
-  }
-
-  /// The tree owner replaces metadata and releases badges for collections that disappeared.
-  func updateSidebarCollections(_ collections: [PhotoCollectionDescriptor]) {
-    var current: [String: PhotoCollectionDescriptor] = [:]
-    func append(_ descriptors: [PhotoCollectionDescriptor]) {
-      for descriptor in descriptors {
-        current[descriptor.id] = descriptor
-        append(descriptor.children)
+  private func publishHistoryChanges(_ records: Set<TileRecordKey>, reset: Bool) {
+    var changed = Set<String>()
+    if reset {
+      let next = Set(placementCounts.compactMap { $0.value.total > 0 ? $0.key : nil })
+      changed = publishedHistory.symmetricDifference(next)
+      publishedHistory = next
+    } else {
+      for record in records {
+        let id = record.placementId
+        if (placementCounts[id]?.total ?? 0) > 0 {
+          if publishedHistory.insert(id).inserted { changed.insert(id) }
+        } else if publishedHistory.remove(id) != nil {
+          changed.insert(id)
+        }
       }
     }
-    append(collections)
-    sidebarDescriptors = current
-    sidebarStatuses = sidebarStatuses.filter { current[$0.key] != nil }
-    publishSidebarChanges()
-  }
-
-  private func sidebarValue(for descriptor: PhotoCollectionDescriptor) -> SidebarStatus.Value {
-    let selection: LibrarySelection
-    switch descriptor.kind {
-    case .favorites: selection = .favorites
-    case .album:
-      guard let id = descriptor.localIdentifier else {
-        return .init(hasPlacement: false, exportedCount: 0)
-      }
-      selection = .album(collectionId: id)
-    case .sharedAlbum:
-      guard let id = descriptor.localIdentifier else {
-        return .init(hasPlacement: false, exportedCount: 0)
-      }
-      selection = .sharedAlbum(collectionId: id)
-    case .folder:
-      return .init(hasPlacement: true, exportedCount: sidebarAlbumCount(in: descriptor.children))
-    }
-    let placement = indexedPlacement(for: selection, collections: [descriptor])
-    return .init(
-      hasPlacement: placement != nil,
-      exportedCount: placement.flatMap { placementCounts[$0.id]?.done } ?? 0)
-  }
-
-  private func sidebarAlbumCount(in descriptors: [PhotoCollectionDescriptor]) -> Int {
-    descriptors.reduce(0) { sum, descriptor in
-      switch descriptor.kind {
-      case .folder: return sum + sidebarAlbumCount(in: descriptor.children)
-      case .album:
-        guard let id = descriptor.localIdentifier,
-          let placement = indexedPlacement(for: .album(collectionId: id), collections: [descriptor])
-        else { return sum }
-        return sum + (placementCounts[placement.id]?.done ?? 0)
-      case .favorites, .sharedAlbum: return sum
-      }
-    }
-  }
-
-  private func publishSidebarChanges() {
-    // Stage the entire committed projection before invoking synchronous observers.
-    for (id, status) in sidebarStatuses {
-      guard let descriptor = sidebarDescriptors[id] else { continue }
-      status.stage(sidebarValue(for: descriptor))
-    }
-    guard !isPublishingSidebarChanges else { return }
-    isPublishingSidebarChanges = true
-    defer { isPublishingSidebarChanges = false }
-    while true {
-      let pending = sidebarStatuses.compactMap { id, status in
-        status.needsPublication ? (id, status) : nil
-      }
-      guard !pending.isEmpty else { return }
-      for (id, status) in pending where sidebarStatuses[id] === status {
-        status.publishIfNeeded()
-      }
-    }
+    // Commit the entire batch before a synchronous observer can reconfigure the store.
+    for id in changed { withMutation(keyPath: \.placementCounts[id]) {} }
   }
 
   private func indexedPlacement(
@@ -879,7 +803,7 @@ final class CollectionExportRecordStore {
           self.changeNotifier.notifyNow()
         }
       } catch {
-        logger.error("History reset failed: \(String(describing: error), privacy: .public)")
+        logger.error("History reset failed: \(String(describing: error), privacy: .private)")
       }
     }
     await operation?.value
@@ -1089,7 +1013,7 @@ final class CollectionExportRecordStore {
       if let saved = placements[batch.placement.id] {
         guard saved.relativePath == batch.placement.relativePath else {
           logger.warning(
-            "Skipped importing \(variantCount) variants for \(saved.id, privacy: .public): its saved folder differs from the folder they were found in"
+            "Skipped importing \(variantCount) variants for \(saved.id, privacy: .private): its saved folder differs from the folder they were found in"
           )
           rejected += variantCount
           continue
@@ -1101,6 +1025,16 @@ final class CollectionExportRecordStore {
         isNew = true
       }
 
+      // Count before appending. Two incoming owners of the same name are ambiguous
+      // even when neither has history yet. Do not let dictionary order choose the winner.
+      var proposed = FilenameClaims<ClaimFolder>()
+      for variants in batch.records.values {
+        for record in variants.values {
+          proposed.add(
+            record.filename, in: ClaimFolder(placementId: placement.id, subfolder: record.subfolder)
+          )
+        }
+      }
       var changedBodies: [(assetId: String, body: RecordBody)] = []
       for assetId in batch.records.keys.sorted() {
         var body = recordBodies[placement.id]?[assetId] ?? RecordBody(variants: [:])
@@ -1108,6 +1042,15 @@ final class CollectionExportRecordStore {
         for (variant, incoming) in batch.records[assetId] ?? [:] {
           if body.variants[variant.rawValue]?.status == .done {
             alreadyDone += 1
+            continue
+          }
+          let folder = ClaimFolder(placementId: placement.id, subfolder: incoming.subfolder)
+          guard let name = incoming.filename, proposed.count(name, in: folder) == 1,
+            !isFilenameClaimed(
+              name, placement: placement, subfolder: incoming.subfolder,
+              exceptVariant: variant, of: assetId)
+          else {
+            rejected += 1
             continue
           }
           body.variants[variant.rawValue] = incoming
@@ -1167,14 +1110,14 @@ final class CollectionExportRecordStore {
   /// must run this only when no export is active. Obsolete configurations, mutations,
   /// replacement reconciliation or cancelled callers cannot apply the snapshot.
   func reconcileAgainstFilesystem(
-    at root: URL, isCurrent: @MainActor () -> Bool = { true }
+    at root: URL, recovery: RecoveryScope? = nil, isCurrent: @MainActor () -> Bool = { true }
   ) async throws -> ReconcileSummary {
     guard isCurrent(), !Task.isCancelled, state == .ready else { return .zero }
     reconciliationRevision &+= 1
     let revision = reconciliationRevision
 
     // Snapshot on main: invalid placement metadata cannot prove a file missing.
-    let probes = try completedVariantProbes(root: root)
+    let probes = try completedVariantProbes(root: root, recovery: recovery)
 
     // Probe off-main: preserve errors until ownership has been checked.
     let probesCopy = probes
@@ -1192,6 +1135,7 @@ final class CollectionExportRecordStore {
           }
           try Task.checkCancellation()
           try await fileChecker.validateRoot(atPath: root.path)
+          try recovery?.verify(root)
           return .success(keys)
         } catch { return .failure(error) }
       }
@@ -1231,15 +1175,22 @@ final class CollectionExportRecordStore {
     let path: String
   }
 
-  private func completedVariantProbes(root: URL) throws -> [CompletedVariantProbe] {
+  private func completedVariantProbes(root: URL, recovery: RecoveryScope? = nil) throws
+    -> [CompletedVariantProbe]
+  {
     var probes: [CompletedVariantProbe] = []
     for (placementId, byAsset) in recordBodies {
+      if let recovery, recovery.placements[placementId] == nil { continue }
       guard let placement = placements[placementId] else {
         throw ReconciliationVerificationError(
           path: root.path, detail: "History is missing a placement")
       }
       for (assetId, body) in byAsset {
         for (variantKey, vr) in body.variants where vr.status == .done {
+          if let recovery, recovery.placements[placementId]?[assetId]?.contains(variantKey) != true
+          {
+            continue
+          }
           // per-variant subfolder. A standalone-video asset's variants
           // may live in `<placement>/videos/`, while image-asset variants live at
           // the bare placement path. Probe each variant against its own stored
@@ -1365,16 +1316,36 @@ final class CollectionExportRecordStore {
       livePhotosPaired: livePhotosPaired, convertHEIC: convertHEIC)
   }
 
-  /// Observes one asset within one placement; aggregate queries retain their shared revision.
-  func isExportedForTile(
-    asset: AssetDescriptor, placement: ExportPlacement,
-    selection: ExportVersionSelection, livePhotosPaired: Bool
+  /// Planning uses the request's settings, even if coverage for the next export has changed.
+  func isExported(
+    asset: AssetDescriptor, placement: ExportPlacement, settings: ExportSettingsSnapshot
   ) -> Bool {
-    _ = tileHistoryRevision
-    access(keyPath: \.recordBodies[placement.id]?[asset.id])
+    trackRecords()
     return isExportedUntracked(
-      asset: asset, placement: placement, selection: selection,
-      livePhotosPaired: livePhotosPaired, convertHEIC: convertHEICToJPEG)
+      asset: asset, placement: placement, selection: settings.selection,
+      livePhotosPaired: settings.livePhotosPaired, convertHEIC: settings.convertHEICToJPEG)
+  }
+
+  /// Observes one asset within one placement; aggregate queries retain their shared revision.
+  func tileHistory(assetId: String, placement: ExportPlacement) -> AssetHistory {
+    _ = tileHistoryRevision
+    access(keyPath: \.recordBodies[placement.id]?[assetId])
+    return AssetHistory(
+      variants: recordBodies[placement.id]?[assetId]?.typedVariants ?? [:],
+      destination: configuredDestinationId, ready: state == .ready)
+  }
+
+  let coverageIndex = CoverageIndex()
+
+  func coverageStatus(
+    _ asset: AssetDescriptor, placement: ExportPlacement, settings: ExportSettingsSnapshot
+  ) -> AssetExportStatus.State {
+    guard accept(placement), let body = recordBodies[placement.id]?[asset.id] else {
+      return .missing
+    }
+    return AssetExportStatus(
+      asset: asset, kind: placement.kind, variants: body.typedVariants, settings: settings
+    ).state
   }
 
   private func isExportedUntracked(
@@ -1479,7 +1450,7 @@ final class CollectionExportRecordStore {
   /// when nothing was committed.
   func captureFinalCommit(
     assetId: String, variant: ExportVariant, placement: ExportPlacement,
-    subfolder: String?, acceptsEditedFallback: Bool
+    subfolder: String?, acceptsEditedFallback: Bool, onDurable: (() -> Void)? = nil
   ) throws -> (_ finalFilename: String?) async -> Void {
     guard state == .ready, let destinationId = configuredDestinationId, let file = jsonl else {
       throw RecordPersistenceUnavailable()
@@ -1544,6 +1515,7 @@ final class CollectionExportRecordStore {
       guard landing != .held else { return }
       do {
         try await context.file.flush()
+        onDurable?()
       } catch {
         retainFinalCommitFailure(error, context: context)
       }
@@ -1660,7 +1632,7 @@ final class CollectionExportRecordStore {
   private func accept(_ placement: ExportPlacement) -> Bool {
     if placement.kind == .timeline {
       logger.error(
-        "CollectionExportRecordStore received a .timeline placement \(placement.id, privacy: .public); routing bug — drop and ignore. Timeline placements belong in ExportRecordStore."
+        "CollectionExportRecordStore received a .timeline placement \(placement.id, privacy: .private); routing bug — drop and ignore. Timeline placements belong in ExportRecordStore."
       )
       return false
     }
@@ -1743,7 +1715,7 @@ final class CollectionExportRecordStore {
       // placement must never enter the collection store, even via log replay.
       if placement.kind == .timeline {
         logger.error(
-          "Skipping .timeline placement \(placementId, privacy: .public) on apply; collection store does not hold timeline placements."
+          "Skipping .timeline placement \(placementId, privacy: .private) on apply; collection store does not hold timeline placements."
         )
         return
       }
@@ -1757,7 +1729,7 @@ final class CollectionExportRecordStore {
       // observable but doesn't corrupt the store.
       guard placements[placementId] != nil else {
         logger.error(
-          "Skipping upsertRecord for unknown placementId \(placementId, privacy: .public) (assetId=\(assetId, privacy: .public)); placement metadata missing."
+          "Skipping upsertRecord for unknown placementId \(placementId, privacy: .private) (assetId=\(assetId, privacy: .private)); placement metadata missing."
         )
         return
       }
@@ -1847,7 +1819,7 @@ final class CollectionExportRecordStore {
     if !fileManager.fileExists(atPath: url.path) {
       do { try fileManager.createDirectory(at: url, withIntermediateDirectories: true) } catch {
         logger.error(
-          "Failed to create collection store directory: \(String(describing: error), privacy: .public)"
+          "Failed to create collection store directory: \(String(describing: error), privacy: .private)"
         )
       }
     }
@@ -1862,14 +1834,18 @@ final class CollectionExportRecordStore {
     placementsChanged = false
     mutationCounter &+= 1
     if allTiles {
+      coverageIndex.reset()
       tileHistoryRevision &+= 1
     } else {
+      for (id, changes) in Dictionary(grouping: records, by: \.placementId) {
+        coverageIndex.changed(Set(changes.map(\.assetId)), placementId: id)
+      }
       for key in records {
         withMutation(keyPath: \.recordBodies[key.placementId]?[key.assetId]) {}
       }
     }
     if allTiles || metadataChanged { gridPlacementsRevision &+= 1 }
-    publishSidebarChanges()
+    publishHistoryChanges(records, reset: allTiles)
   }
 
   private func scheduleCoalescedNotify() {

@@ -193,10 +193,10 @@ final class DestinationDirectoryAccess: ExportDirectoryResolving, Sendable {
     if try inspectDirectory(at: url) != nil { return }
     do {
       try fileSystem.createDirectory(at: url, withIntermediateDirectories: true)
-      logger.info("Ensured directory: \(url.path, privacy: .public)")
+      logger.info("Ensured directory: \(url.path, privacy: .private)")
     } catch {
       logger.error(
-        "Failed to create directory: \(url.path, privacy: .public) error: \(String(describing: error), privacy: .public)"
+        "Failed to create directory: \(url.path, privacy: .private) error: \(String(describing: error), privacy: .private)"
       )
       throw ExportDestinationError.failedToCreateFolder(url, underlying: error)
     }

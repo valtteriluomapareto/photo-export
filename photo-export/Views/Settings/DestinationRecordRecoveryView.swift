@@ -63,32 +63,47 @@ struct DestinationRecordRecoveryView: View {
   private enum Phase: Equatable {
     case idle
     case reconciling
-    case succeeded(matched: Int, unmatched: Int, prunedRecords: Int)
+    case succeeded(ImportReport)
     case failed(message: String)
   }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      header
+      if case .succeeded(let report) = phase {
+        if mode == .orphanedProgress
+          && (report.collectionsSkipped || ImportPresentation.matchedFiles(report) == 0)
+        {
+          Label("Rebuild finished", systemImage: "info.circle").font(.headline)
+        } else {
+          Label(succeededTitle, systemImage: "checkmark.seal.fill")
+            .foregroundStyle(.green)
+            .font(.headline)
+        }
+      } else {
+        header
+      }
       Divider()
       content
       Spacer(minLength: 0)
-      footer
+      footer.fixedSize(horizontal: true, vertical: false).frame(
+        maxWidth: .infinity, alignment: .trailing)
     }
     .padding(24)
-    .frame(width: 480, height: 400)
+    .frame(minWidth: 480, idealWidth: 480, minHeight: 400, idealHeight: 400)
+    .fixedSize(horizontal: true, vertical: true)
     .onChange(of: exportManager.isImporting) { _, isImporting in
       // Watch for the import-in-flight → done transition. The import was
       // launched by `startReconcile`; `phase == .reconciling` filters out
       // unrelated imports the user might have launched from the menu.
       guard phase == .reconciling, !isImporting else { return }
-      if let report = exportManager.importResult {
+      if exportManager.previousBackupMissing {
+        // The saved choice still needs a decision. Route it to the same folder
+        // recovery options as a check started outside migration.
+        dismiss()
+        exportManager.requestImportSheet()
+      } else if let report = exportManager.importResult {
         onRebuildComplete()
-        phase = .succeeded(
-          matched: report.matchedCount,
-          unmatched: report.unmatchedCount,
-          prunedRecords: report.prunedRecords
-        )
+        phase = .succeeded(report)
       } else if didCancelReconcile {
         // User pressed Cancel while reconciling — silent dismiss, not an
         // error state. Just close the sheet.
@@ -159,8 +174,8 @@ struct DestinationRecordRecoveryView: View {
       idleContent
     case .reconciling:
       reconcilingContent
-    case .succeeded(let matched, let unmatched, let prunedRecords):
-      succeededContent(matched: matched, unmatched: unmatched, prunedRecords: prunedRecords)
+    case .succeeded(let report):
+      succeededContent(report)
     case .failed(let message):
       failedContent(message: message)
     }
@@ -259,28 +274,45 @@ struct DestinationRecordRecoveryView: View {
     }
   }
 
-  private func succeededContent(matched: Int, unmatched: Int, prunedRecords: Int) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Label(succeededTitle, systemImage: "checkmark.seal.fill")
-        .foregroundStyle(.green)
-        .font(.headline)
-      VStack(alignment: .leading, spacing: 4) {
-        Text("• \(matched) files matched to Photos library assets")
-        if unmatched > 0 {
-          Text("• \(unmatched) files at the destination had no matching asset (left in place)")
-            .foregroundStyle(.secondary)
-        }
-        if prunedRecords > 0 {
-          Text("• \(prunedRecords) stale records pruned")
-            .foregroundStyle(.secondary)
-        }
-        if mode == .migrationConflict {
-          Text("Legacy state directory has been removed.")
-            .foregroundStyle(.secondary)
-        }
+  private func succeededContent(_ report: ImportReport) -> some View {
+    let matched = ImportPresentation.matchedFiles(report)
+    return VStack(alignment: .leading, spacing: 6) {
+      Text(matched == 1 ? "1 file matched to Photos" : "\(matched) files matched to Photos")
+      if report.unmatchedCount > 0 {
+        Text(
+          report.unmatchedCount == 1
+            ? "1 Timeline file had no match and was left in place."
+            : "\(report.unmatchedCount) Timeline files had no match and were left in place."
+        )
+        .foregroundStyle(.secondary)
       }
-      .font(.callout)
+      if report.collectionsSkipped {
+        Text(ImportPresentation.collectionsSkippedGuidance)
+          .foregroundStyle(.orange)
+      }
+      if !report.unrecognizedCollectionFolders.isEmpty {
+        let folders = report.unrecognizedCollectionFolders
+        Text("Unlinked album folders (\(folders.count))")
+        let caption = ImportPresentation.unlinkedFoldersCaption(folders)
+        Text(caption)
+          .lineLimit(4)
+          .help(caption)
+          .foregroundStyle(.secondary)
+      }
+      if report.prunedRecords > 0 {
+        Text(
+          report.prunedRecords == 1
+            ? "1 stale record pruned" : "\(report.prunedRecords) stale records pruned"
+        )
+        .foregroundStyle(.secondary)
+      }
+      if mode == .migrationConflict {
+        Text("Legacy state directory has been removed.")
+          .foregroundStyle(.secondary)
+      }
     }
+    .font(.callout)
+    .frame(width: 432, alignment: .leading)
   }
 
   private var succeededTitle: String {

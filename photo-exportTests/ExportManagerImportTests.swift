@@ -78,6 +78,7 @@ struct ExportManagerImportTests {
     // First call flips isImporting=true synchronously.
     manager.startImport()
     #expect(manager.isImporting)
+    let original = try #require(manager.importTask)
     let genBefore = manager.generation
 
     // Cancel from the same actor frame, before the Task body runs to completion.
@@ -88,7 +89,7 @@ struct ExportManagerImportTests {
     #expect(manager.generation == genBefore + 1, "generation must bump")
 
     // No late-completion mutation must arrive after cancel.
-    try? await Task.sleep(nanoseconds: 100_000_000)
+    try #require(await finished(original))
     #expect(!manager.isImporting)
     #expect(manager.importStage == nil)
     #expect(manager.importResult == nil)

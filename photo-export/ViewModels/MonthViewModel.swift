@@ -35,9 +35,14 @@ final class MonthViewModel {
   /// two overlapping requests for the same scope, including A → B → A navigation.
   @ObservationIgnored private var currentScope: PhotoFetchScope?
   @ObservationIgnored private var requestGeneration: UInt64 = 0
-  @ObservationIgnored private var requestIsCurrent: @MainActor () -> Bool = { true }
   // isLoading ends at the first batch; only a complete snapshot proves absence.
-  private(set) var hasCompleteSnapshot = false
+  enum Snapshot { case incomplete, refreshing, complete }
+  private var snapshot = Snapshot.incomplete
+  var hasCompleteSnapshot: Bool { snapshot == .complete }
+
+  func snapshot(for scope: PhotoFetchScope) -> Snapshot {
+    currentScope == scope && errorMessage == nil ? snapshot : .incomplete
+  }
 
   struct SelectionUpdate {
     let asset: AssetDescriptor?
@@ -48,9 +53,11 @@ final class MonthViewModel {
   @ObservationIgnored private let selectionChanges = PassthroughSubject<Void, Never>()
   var selectionUpdates: AnyPublisher<Void, Never> { selectionChanges.eraseToAnyPublisher() }
 
-  private func ownsRequest(_ generation: UInt64, scope: PhotoFetchScope) -> Bool {
+  private func ownsRequest(
+    _ generation: UInt64, scope: PhotoFetchScope, isCurrent: @MainActor () -> Bool
+  ) -> Bool {
     !Task.isCancelled && requestGeneration == generation && currentScope == scope
-      && requestIsCurrent()
+      && isCurrent()
   }
 
   init(photoLibraryService: any PhotoLibraryService) {
@@ -64,7 +71,7 @@ final class MonthViewModel {
   func deactivate() -> Task<Void, Never> {
     requestGeneration &+= 1
     currentScope = nil
-    hasCompleteSnapshot = false
+    snapshot = .incomplete
     let stopped = stopPreheating()
     isLoading = false
     return stopped
@@ -97,16 +104,15 @@ final class MonthViewModel {
   /// the view model (used when `LibrarySelection` is nil — e.g. before any collection is
   /// selected).
   func loadAssets(
-    for scope: PhotoFetchScope?, isCurrent: @escaping @MainActor () -> Bool = { true }
+    for scope: PhotoFetchScope?, isCurrent: @MainActor () -> Bool = { true }
   ) async {
     guard !Task.isCancelled, isCurrent() else { return }
-    requestIsCurrent = isCurrent
     // Claim ownership before the first await, even when navigating back to a
     // scope whose older request is still in flight.
     requestGeneration &+= 1
     let generation = requestGeneration
     currentScope = scope
-    hasCompleteSnapshot = false
+    snapshot = .incomplete
     isLoading = true
     errorMessage = nil
     stopPreheating()
@@ -126,7 +132,7 @@ final class MonthViewModel {
       in: scope, mediaType: nil, batchSize: progressiveBatchSize)
     do {
       for try await batch in stream {
-        guard ownsRequest(generation, scope: scope) else { return }
+        guard ownsRequest(generation, scope: scope, isCurrent: isCurrent) else { return }
         let wasEmpty = assets.isEmpty
         let start = assets.count
         assets.append(contentsOf: batch)
@@ -138,19 +144,19 @@ final class MonthViewModel {
         selectionChanges.send()
       }
     } catch {
-      guard ownsRequest(generation, scope: scope) else { return }
+      guard ownsRequest(generation, scope: scope, isCurrent: isCurrent) else { return }
       errorMessage = error.localizedDescription
       isLoading = false
       return
     }
-    guard ownsRequest(generation, scope: scope) else { return }
-    hasCompleteSnapshot = true
+    guard ownsRequest(generation, scope: scope, isCurrent: isCurrent) else { return }
+    snapshot = .complete
     isLoading = false
 
     // Preheat the current visible window once the full asset list has settled.
     let window = cachingWindow(in: assets, indices: assetIndices)
     await thumbnailAssets.updateWindow(window)
-    guard ownsRequest(generation, scope: scope) else { return }
+    guard ownsRequest(generation, scope: scope, isCurrent: isCurrent) else { return }
     selectionChanges.send()
   }
 
@@ -168,36 +174,38 @@ final class MonthViewModel {
   /// in-flight batches if the user navigates away.
   ///
   /// `scope == nil` is a no-op.
-  func refresh(for scope: PhotoFetchScope?, isCurrent: @escaping @MainActor () -> Bool = { true })
+  func refresh(for scope: PhotoFetchScope?, isCurrent: @MainActor () -> Bool = { true })
     async
   {
     guard !Task.isCancelled, isCurrent(), let scope, currentScope == scope else { return }
-    requestIsCurrent = isCurrent
     requestGeneration &+= 1
     let generation = requestGeneration
+    // A superseding refresh can still display the last complete batch. A
+    // superseded first load has only a prefix and must stay incomplete.
+    if snapshot == .complete { snapshot = .refreshing }
     var collected: [AssetDescriptor] = []
     let stream = photoLibraryService.fetchAssetsProgressive(
       in: scope, mediaType: nil, batchSize: progressiveBatchSize)
     do {
       for try await batch in stream {
-        guard ownsRequest(generation, scope: scope) else { return }
+        guard ownsRequest(generation, scope: scope, isCurrent: isCurrent) else { return }
         collected.append(contentsOf: batch)
       }
     } catch {
-      guard ownsRequest(generation, scope: scope) else { return }
+      guard ownsRequest(generation, scope: scope, isCurrent: isCurrent) else { return }
       errorMessage = error.localizedDescription
       isLoading = false
       return
     }
-    guard ownsRequest(generation, scope: scope) else { return }
+    guard ownsRequest(generation, scope: scope, isCurrent: isCurrent) else { return }
 
     let indices = Dictionary(
       uniqueKeysWithValues: collected.enumerated().map { ($0.element.id, $0.offset) })
     let window = cachingWindow(in: collected, indices: indices)
     await thumbnailAssets.updateWindow(window)
-    guard ownsRequest(generation, scope: scope) else { return }
+    guard ownsRequest(generation, scope: scope, isCurrent: isCurrent) else { return }
     assetIndices = indices
-    hasCompleteSnapshot = true
+    snapshot = .complete
     if assets != collected { assets = collected }
     errorMessage = nil
     isLoading = false
