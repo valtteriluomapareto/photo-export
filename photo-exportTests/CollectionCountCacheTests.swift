@@ -70,36 +70,27 @@ struct CollectionCountCacheTests {
   /// `invalidateAll()` cancels every in-flight task. The fetch closure observes
   /// `Task.isCancelled` (or hits a cancellation point) and aborts so resources aren't
   /// stranded after a `PHPhotoLibraryChangeObserver` callback.
-  @Test func invalidateAllCancelsInFlightTask() async throws {
+  @Test(.timeLimit(.minutes(2))) func invalidateAllCancelsInFlightTask() async throws {
     let cache = CollectionCountCache()
     let observed = AtomicFlag()
-
-    // Start a fetch that suspends and observes cancellation.
+    let gate = AsyncCheckpoint()
     async let result: Int = cache.count(for: "slow") {
-      do {
-        // Suspend long enough for invalidateAll to cancel us.
-        try await Task.sleep(nanoseconds: 5_000_000_000)
-      } catch {
-        await observed.set(true)
-        throw error
-      }
+      await gate.enter()
+      // A stale slot can throw CancellationError even if the fetch itself was never cancelled.
+      await observed.set(Task.isCancelled)
+      try Task.checkCancellation()
       return 42
     }
 
-    // Give the task a moment to enter its sleep, then invalidate.
-    try await Task.sleep(nanoseconds: 50_000_000)
+    let entered = await gate.waitForEnter(count: 1)
     await cache.invalidateAll()
-
-    // The awaited task should now throw CancellationError.
+    await gate.releaseAll()
+    try #require(entered)
     do {
       _ = try await result
       Issue.record("Expected CancellationError")
     } catch is CancellationError {
-      // Good
-    } catch {
-      // The closure rethrows whatever Task.sleep threw, which on cancellation is
-      // CancellationError. Accept that exact path.
-      #expect(error is CancellationError, "Expected CancellationError, got \(error)")
+      // Expected.
     }
     #expect(await observed.value)
   }
