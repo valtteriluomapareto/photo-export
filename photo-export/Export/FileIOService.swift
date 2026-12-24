@@ -123,6 +123,9 @@ struct FileIOService: FileSystemService, AtomicFileReplacing {
       var values = URLResourceValues()
       values.creationDate = creationDate
       values.contentModificationDate = creationDate
+      // Over SMB the dot-named stage's hidden flag can survive the rename. Clear it in the
+      // same call as the dates: a separate call left some files hidden (#688).
+      values.isHidden = false
       var mutableURL = url
       try mutableURL.setResourceValues(values)
     } catch {
