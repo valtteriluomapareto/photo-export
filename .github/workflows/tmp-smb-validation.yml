@@ -10,8 +10,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-26-intel, macos-15-intel]
+        shares: [plain netatalk, fruit nolease]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    env:
+      SHARES: ${{ matrix.shares }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-docker-action@73d4724fbf5a35e09681793722cf06186c27f833 # v5.8.0
@@ -20,9 +23,5 @@ jobs:
         timeout-minutes: 8
         run: bash tmp-smb/samba.sh up
       - name: Probe every condition and fix
-        timeout-minutes: 25
+        timeout-minutes: 35
         run: bash tmp-smb/samba.sh probe
-      - name: Count hidden files after a fresh mount
-        if: always()
-        timeout-minutes: 5
-        run: bash tmp-smb/samba.sh tally

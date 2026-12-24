@@ -4,7 +4,7 @@ import Foundation
 // Compare candidate fixes while another reader looks at the folder. Each case has its own
 // subfolder, so the listing after a remount can be tallied. argv[1] is the share.
 let share = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
-let n = 20
+let n = 12
 let date = Date(timeIntervalSince1970: 1_595_592_000)
 func isHidden(_ p: String) -> Bool {
   var s = stat()

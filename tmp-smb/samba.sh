@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run a stock Linux Samba in Docker and probe shares set up like various NAS boxes.
 set -euo pipefail
-P='Pw-12345-x'; SHARES="plain fruit netatalk nolease"
+P='Pw-12345-x'; SHARES="${SHARES:-plain fruit netatalk nolease}"
 mnt() { for s in $SHARES; do mkdir -p "$HOME/smb-$s"; mount_smbfs "//probe:${P}@127.0.0.1:4455/$s" "$HOME/smb-$s"; done; }
 case "$1" in
   up)
@@ -48,10 +48,10 @@ EOF
     sleep 3; mnt; mount | grep smbfs ;;
   probe)
     swiftc -o "$RUNNER_TEMP/matrix" tmp-smb/matrix.swift
-    for s in $SHARES; do echo "=== $s"; "$RUNNER_TEMP/matrix" "$HOME/smb-$s"; done ;;
-  tally)
-    for s in $SHARES; do umount "$HOME/smb-$s"; done; sleep 2; mnt
     for s in $SHARES; do
+      echo "=== $s"; "$RUNNER_TEMP/matrix" "$HOME/smb-$s"
+      umount -f "$HOME/smb-$s"; sleep 2
+      mount_smbfs "//probe:${P}@127.0.0.1:4455/$s" "$HOME/smb-$s"
       echo "--- $s: after a fresh mount, hidden / wrong date / total"
       for d in "$HOME/smb-$s"/*/; do
         ls -lOT "$d" | awk -v d="$(basename "$d")" 'NR>1{t++; if ($5 ~ /hidden/) h++; if ($0 !~ /Jul 24 .* 2020/) b++} END{printf "%-26s %d / %d / %d\n", d, h, b, t}'
