@@ -27,6 +27,25 @@ struct CollectionBackupScannerTests {
     return result
   }
 
+  /// Hidden system files would lower an album's match, and a hidden folder may be unreadable.
+  @Test func includesHiddenMediaButNotOtherHiddenItems() throws {
+    let root = makeRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    for name in ["A.JPG", "Icon\r", "Private/B.JPG"] {
+      try write(root, "Collections/Albums/Paris/\(name)")
+    }
+    for name in ["A.JPG", "Icon\r", "Private"] {
+      var url = root.appendingPathComponent("Collections/Albums/Paris/\(name)")
+      var values = URLResourceValues()
+      values.isHidden = true
+      try url.setResourceValues(values)
+    }
+
+    let folders = filesByFolder(try BackupScanner.scanCollectionsFolder(at: root).directories)
+    #expect(folders["Collections/Albums/Paris/"] == ["A.JPG"])
+    #expect(folders["Collections/Albums/Paris/Private/"] == nil)
+  }
+
   @Test func reportsFavoritesNestedAlbumsSharedAlbumsAndVideosFolders() throws {
     let root = makeRoot()
     defer { try? FileManager.default.removeItem(at: root) }

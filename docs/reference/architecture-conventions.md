@@ -543,6 +543,10 @@ commit. Mount a share from a macOS server and one from a NAS (Samba) and record,
    An `EIO` may still fail items as an unknown, retryable error until the unmount
    notification interrupts the run. There must never be a zero-byte or partial file at a
    final name (hidden `.photo-export-*.tmp` stages may remain).
+5. Keep a month folder open in Finder while exporting that month, then eject and reconnect the
+   share. `ls -lO` on the folder must show no `hidden` finished file. The stage is hidden over
+   SMB, and a folder listing during the rename can keep the flag on the final name, so
+   `applyTimestamps` clears it (#688).
 
 #### Choosing the final name
 

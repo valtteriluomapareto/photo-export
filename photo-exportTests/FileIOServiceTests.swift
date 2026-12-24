@@ -345,9 +345,9 @@ import Testing
 
   // MARK: - Visibility
 
-  /// Over SMB, macOS gives the dot-named stage the hidden flag, and setting the dates after
-  /// the rename sends that flag back to the server. Setting the flag here stands in for the
-  /// share: the finished file must be visible and still carry its dates.
+  /// Over SMB the dot-named stage gets the hidden flag, which can survive the rename while
+  /// something lists the folder. Setting the flag here stands in for the share: the finished
+  /// file must be visible and still carry its dates.
   @Test func finishedFileIsVisibleWhenItsStageWasHidden() throws {
     let root = try makeRoot()
     defer { try? FileManager.default.removeItem(at: root) }

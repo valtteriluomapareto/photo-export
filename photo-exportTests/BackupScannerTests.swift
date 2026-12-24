@@ -165,23 +165,26 @@ struct BackupScannerTests {
     #expect(results[0].filename == "visible.jpg")
   }
 
-  /// Exports to an SMB share could carry the hidden flag under an ordinary name. They are
-  /// still part of the backup; only dot names are skipped.
-  @Test func scanBackupFolder_includesFilesCarryingTheHiddenFlag() throws {
+  /// Exports to an SMB share could keep the hidden flag under an ordinary name. They are
+  /// still part of the backup.
+  @Test func scanBackupFolder_includesMediaCarryingTheHiddenFlag() throws {
     let root = makeTempDir()
     defer { cleanup(root) }
 
     let monthDir = root.appendingPathComponent("2024/01", isDirectory: true)
     try FileManager.default.createDirectory(at: monthDir, withIntermediateDirectories: true)
-    var flagged = monthDir.appendingPathComponent("IMG_0001.JPG")
-    try Data([0xFF]).write(to: flagged)
-    var values = URLResourceValues()
-    values.isHidden = true
-    try flagged.setResourceValues(values)
-    try Data([0xFF]).write(to: monthDir.appendingPathComponent(".photo-export-stage.tmp"))
+    let media = ["IMG_0001.JPG", "IMG_0002.RAF", "IMG_0003.MOV"]
+    for name in media + ["Icon\r", "Thumbs.db"] {
+      var url = monthDir.appendingPathComponent(name)
+      try Data([0xFF]).write(to: url)
+      var values = URLResourceValues()
+      values.isHidden = true
+      try url.setResourceValues(values)
+    }
+    try Data([0xFF]).write(to: monthDir.appendingPathComponent("._IMG_0001.JPG"))
 
     let results = try BackupScanner.scanBackupFolder(at: root)
-    #expect(results.map(\.filename) == ["IMG_0001.JPG"])
+    #expect(results.map(\.filename).sorted() == media)
   }
 
   @Test func scanBackupFolder_multipleYearsAndMonths() throws {
