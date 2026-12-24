@@ -343,6 +343,31 @@ import Testing
         == capabilityCase.expected)
   }
 
+  // MARK: - Visibility
+
+  /// Over SMB the dot-named stage gets the hidden flag, which can survive the rename while
+  /// something lists the folder. Setting the flag here stands in for the share: the finished
+  /// file must be visible and still carry its dates.
+  @Test func finishedFileIsVisibleWhenItsStageWasHidden() throws {
+    let root = try makeRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let source = root.appendingPathComponent(".photo-export-stage.tmp")
+    let destination = root.appendingPathComponent("IMG_0001.JPG")
+    try Data("new".utf8).write(to: source)
+    try #require(chflags(source.path, UInt32(UF_HIDDEN)) == 0)
+    let service = FileIOService()
+    let createdAt = Date(timeIntervalSince1970: 1_595_592_000)
+
+    try service.moveItemAtomically(from: source, to: destination)
+    service.applyTimestamps(creationDate: createdAt, to: destination)
+
+    var info = stat()
+    try #require(lstat(destination.path, &info) == 0)
+    #expect(info.st_flags & UInt32(UF_HIDDEN) == 0)
+    #expect(info.st_mtimespec.tv_sec == 1_595_592_000)
+    #expect(info.st_birthtimespec.tv_sec == 1_595_592_000)
+  }
+
   // MARK: - Unicode normalization
 
   private static let nfcName = "Kes\u{E4}.JPG"
