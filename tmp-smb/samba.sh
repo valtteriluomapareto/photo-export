@@ -46,15 +46,16 @@ CONF
 smbd -D
 EOF
     sleep 3; mnt; mount | grep smbfs ;;
-  probe)
-    swiftc -o "$RUNNER_TEMP/matrix" tmp-smb/matrix.swift
-    for s in $SHARES; do
-      echo "=== $s"; "$RUNNER_TEMP/matrix" "$HOME/smb-$s"
-      umount -f "$HOME/smb-$s"; sleep 2
-      mount_smbfs "//probe:${P}@127.0.0.1:4455/$s" "$HOME/smb-$s"
-      echo "--- $s: after a fresh mount, hidden / wrong date / total"
-      for d in "$HOME/smb-$s"/*/; do
-        ls -lOT "$d" | awk -v d="$(basename "$d")" 'NR>1{t++; if ($5 ~ /hidden/) h++; if ($0 !~ /Jul 24 .* 2020/) b++} END{printf "%-26s %d / %d / %d\n", d, h, b, t}'
-      done
-    done ;;
+  check)
+    s=fruit; M="$HOME/smb-$s"
+    again() { umount -f "$M"; sleep 2; mount_smbfs "//probe:${P}@127.0.0.1:4455/$s" "$M"; }
+    hidden() { ls -lO "$M/$1" | awk 'NR>1 && $5 ~ /hidden/{h++} END{print h+0}'; }
+    again
+    c=$(hidden control); f=$(hidden fixed)
+    good=$(stat -f '%B %m %z' "$M"/fixed/*.jpg | grep -c '^1595592000 1595592000 100000$')
+    left=$(find "$M" -name '.photo-export-*' | wc -l | tr -d ' ')
+    echo "after remount: old code $c of 50 hidden, fixed $f of 50 hidden, fixed with right dates and size $good, leftover stages $left"
+    chflags -R nohidden "$M/control"; again
+    w=$(hidden control); echo "after chflags -R nohidden and remount: $w hidden"
+    [ "$c" -gt 0 ] && [ "$f" = 0 ] && [ "$good" = 50 ] && [ "$left" = 0 ] && [ "$w" = 0 ] ;;
 esac

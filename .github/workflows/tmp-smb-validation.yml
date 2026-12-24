@@ -5,23 +5,68 @@ on:
 permissions:
   contents: read
 jobs:
-  samba:
+  share:
     strategy:
       fail-fast: false
       matrix:
         os: [macos-26-intel, macos-15-intel]
-        shares: [plain netatalk, fruit nolease]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
-      SHARES: ${{ matrix.shares }}
+      SHARES: fruit
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-docker-action@73d4724fbf5a35e09681793722cf06186c27f833 # v5.8.0
         timeout-minutes: 15
-      - name: Start Samba and mount its shares
+      - run: bash tmp-smb/samba.sh up
         timeout-minutes: 8
-        run: bash tmp-smb/samba.sh up
-      - name: Probe every condition and fix
+      - name: Export with the app's code
+        timeout-minutes: 30
+        run: |
+          if [ "${{ matrix.os }}" = macos-15-intel ]; then bash tmp-smb/standalone.sh "$HOME/smb-fruit"; exit; fi
+          bash scripts/ci/select-xcode.sh
+          status=0
+          TEST_RUNNER_SMB_PROBE_DIR="$HOME/smb-fruit" xcodebuild -project photo-export.xcodeproj \
+            -scheme photo-export -destination platform=macOS -only-testing:photo-exportTests/TmpSMBShareTests \
+            CODE_SIGNING_ALLOWED=NO test > test.log 2>&1 || status=$?
+          grep -E "✘|✔|Test run|SMBPROBE|error:|\*\* TEST" test.log | head -40; exit $status
+      - name: Check after a fresh mount
+        timeout-minutes: 5
+        run: bash tmp-smb/samba.sh check
+  suite:
+    runs-on: macos-26-intel
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: rm -rf photo-exportTests/Tmp*.swift tmp-smb .github/workflows/tmp-smb-validation.yml
+      - run: bash scripts/ci/select-xcode.sh
+      - name: Regression tests must fail on the old code
         timeout-minutes: 35
-        run: bash tmp-smb/samba.sh probe
+        run: |
+          F="photo-export/Export/FileIOService.swift photo-export/Protocols/BackupDirectoryReading.swift"
+          git checkout 7cd641ea -- $F
+          status=0
+          xcodebuild -project photo-export.xcodeproj -scheme photo-export -destination platform=macOS \
+            -only-testing:photo-exportTests/FileIOServiceTests -only-testing:photo-exportTests/BackupScannerTests \
+            -only-testing:photo-exportTests/CollectionBackupScannerTests \
+            CODE_SIGNING_ALLOWED=NO test > old.log 2>&1 || status=$?
+          grep -E "✘|Test run|error:|\*\* TEST" old.log | head -40
+          git checkout HEAD -- $F
+          [ "$(grep -cE '✘ Test (finishedFileIsVisible|scanBackupFolder_includesMedia|includesHiddenMedia).* failed' old.log)" = 3 ]
+      - run: bash scripts/ci/install-ci-tools.sh
+        if: always()
+      - run: swiftlint --strict --quiet
+        if: always()
+      - run: bash scripts/ci/run-guards.sh
+        if: always()
+      - name: Full unit suite
+        if: always()
+        timeout-minutes: 45
+        run: |
+          status=0; bash scripts/ci/run-unit-tests.sh > /dev/null 2>&1 || status=$?
+          grep -E "✘|Test run|error:|\*\* TEST|finishedFileIsVisible|includesMedia|includesHiddenMedia" test.log | head -80
+          exit $status
+      - run: python3 -B scripts/ci/check-regression-gates-ran.py --result-bundle TestResults.xcresult
+        if: always()
