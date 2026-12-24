@@ -165,6 +165,25 @@ struct BackupScannerTests {
     #expect(results[0].filename == "visible.jpg")
   }
 
+  /// Exports to an SMB share could carry the hidden flag under an ordinary name. They are
+  /// still part of the backup; only dot names are skipped.
+  @Test func scanBackupFolder_includesFilesCarryingTheHiddenFlag() throws {
+    let root = makeTempDir()
+    defer { cleanup(root) }
+
+    let monthDir = root.appendingPathComponent("2024/01", isDirectory: true)
+    try FileManager.default.createDirectory(at: monthDir, withIntermediateDirectories: true)
+    var flagged = monthDir.appendingPathComponent("IMG_0001.JPG")
+    try Data([0xFF]).write(to: flagged)
+    var values = URLResourceValues()
+    values.isHidden = true
+    try flagged.setResourceValues(values)
+    try Data([0xFF]).write(to: monthDir.appendingPathComponent(".photo-export-stage.tmp"))
+
+    let results = try BackupScanner.scanBackupFolder(at: root)
+    #expect(results.map(\.filename) == ["IMG_0001.JPG"])
+  }
+
   @Test func scanBackupFolder_multipleYearsAndMonths() throws {
     let root = makeTempDir()
     defer { cleanup(root) }
