@@ -222,7 +222,7 @@ extension BackupScanner.AssetFingerprint {
       creationSecond: creationSecond, pixelWidth: pixelWidth, pixelHeight: pixelHeight,
       duration: duration, hasAdjustments: false, isLivePhoto: false,
       originalResources: originalResources, editedResources: [], pairedVideoResources: [],
-      editedPairedVideoResources: [],
+      editedPairedVideoResources: [], convertedStemLowercased: nil,
       originalResourceFilenamesLowercased: originalResourceFilenamesLowercased,
       originalResourceStemsLowercased: originalResourceStemsLowercased,
       pairedVideoResourceFilenamesLowercased: [], pairedVideoResourceStemsLowercased: [])

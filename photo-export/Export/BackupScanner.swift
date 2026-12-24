@@ -251,6 +251,10 @@ struct BackupScanner {
     /// Live Photo motion file (rendered): `.fullSizePairedVideo`. Empty when Photos
     /// hasn't materialised an edited motion companion or for non-Live-Photo assets.
     let editedPairedVideoResources: [ResourceFingerprint]
+    /// Lowercased stem at which "Convert HEIC to JPEG" writes this asset's `.edited` still as
+    /// `<stem>.JPG`. Nil when nothing would be converted, or when the original is itself a
+    /// JPEG, so the two can't be told apart by name.
+    let convertedStemLowercased: String?
 
     // Case-folded lookup sets, computed once in `buildFingerprints` (the struct's whole
     // reason to exist is "built once per asset batch" — recomputing these per match would
@@ -343,6 +347,16 @@ struct BackupScanner {
         asset.creationDate.map { Int($0.timeIntervalSinceReferenceDate) }
       let originalFolded = AssetFingerprint.foldedFilenamesAndStems(originalResources)
       let pairedFolded = AssetFingerprint.foldedFilenamesAndStems(pairedVideoResources)
+      // Ask the export's own selector, so import and export agree on what gets converted.
+      var convertedStem: String?
+      if case .convertHEIC = ResourceSelection.selectEditedProducer(
+        from: resources, mediaType: asset.mediaType, descriptor: asset, convertHEICToJPEG: true),
+        let original = ResourceSelection.selectOriginalResource(
+          from: resources, mediaType: asset.mediaType)?.originalFilename.lowercased(),
+        !["jpg", "jpeg"].contains((original as NSString).pathExtension)
+      {
+        convertedStem = (original as NSString).deletingPathExtension
+      }
       return AssetFingerprint(
         localIdentifier: asset.id,
         mediaType: asset.mediaType,
@@ -357,6 +371,7 @@ struct BackupScanner {
         editedResources: editedResources,
         pairedVideoResources: pairedVideoResources,
         editedPairedVideoResources: editedPairedVideoResources,
+        convertedStemLowercased: convertedStem,
         originalResourceFilenamesLowercased: originalFolded.filenames,
         originalResourceStemsLowercased: originalFolded.stems,
         pairedVideoResourceFilenamesLowercased: pairedFolded.filenames,
@@ -572,7 +587,34 @@ struct BackupScanner {
         result.unmatched.append(file)
       }
     }
+    pairMotionWithEditedStills(&result.matched, files: files)
     return result
+  }
+
+  /// An edited or converted Live Photo exported without its original has its motion file next
+  /// to that still as `.editedPairedVideo`. By name alone the matcher reads the motion file as
+  /// the original's, so decide from the stills at the same stem: all of them, apart from other
+  /// photos' files, must be this photo's edit. An unmatched still may be its original.
+  private static func pairMotionWithEditedStills(
+    _ matched: inout [MatchedExportFile], files: [ScannedFile]
+  ) {
+    guard matched.contains(where: { $0.variant == .originalPairedVideo }) else { return }
+    func stem(_ file: ScannedFile) -> String {
+      (file.filename as NSString).deletingPathExtension.lowercased()
+    }
+    let stillsByStem = Dictionary(
+      grouping: files.filter { $0.fileSize != 0 && mediaType(for: $0.fileExtension) == .image },
+      by: stem)
+    let matchByURL = Dictionary(
+      matched.map { ($0.file.url, $0) }, uniquingKeysWith: { first, _ in first })
+    for (index, match) in matched.enumerated() where match.variant == .originalPairedVideo {
+      let stills = (stillsByStem[stem(match.file)] ?? []).map { matchByURL[$0.url] }
+        .filter { $0 == nil || $0?.asset.id == match.asset.id }
+      if !stills.isEmpty, stills.allSatisfy({ $0?.variant == .edited }) {
+        matched[index] = MatchedExportFile(
+          file: match.file, asset: match.asset, variant: .editedPairedVideo)
+      }
+    }
   }
 
   // MARK: - Hybrid single-file matching
@@ -589,8 +631,9 @@ struct BackupScanner {
   ///
   /// Classification order:
   /// 1. `_orig` companion: filename parses as a `_orig` candidate AND a fingerprint with
-  ///    adjustments has matching original-resource stem and extension. Fall through to
-  ///    step 2 on miss so a real user filename like `vacation_orig.JPG` is not silently lost.
+  ///    adjustments, or one that converts to JPEG, has matching original-resource stem and
+  ///    extension. Fall through to step 2 on miss so a real user filename like
+  ///    `vacation_orig.JPG` is not silently lost.
   /// 2. Exact match against a known original resource filename → `.original`, **unless** a
   ///    `_orig` sibling exists in the same scope for the same stem and the candidate is
   ///    adjusted (the include-originals same-extension case where the natural-stem file is
@@ -600,9 +643,10 @@ struct BackupScanner {
   ///    (with the same `_orig`-sibling override as step 2).
   /// 4. Cross-extension edited: filename's stem (collision-stripped) matches an adjusted
   ///    asset's original-resource stem AND the file extension matches one of that asset's
-  ///    edited-resource extensions → `.edited`. Same-extension same-stem cases without a
-  ///    `_orig` sibling land in step 2/3 as `.original` (the documented default-mode
-  ///    import limitation).
+  ///    edited-resource extensions, or the file is the JPEG converted from a HEIC → `.edited`.
+  ///    A `.jpg` dated as such an edit is settled before step 2. Same-extension same-stem
+  ///    cases without a `_orig` sibling land in step 2/3 as `.original` (the documented
+  ///    default-mode import limitation).
   private static func matchSingleFile(
     _ file: ScannedFile,
     fingerprints: [AssetFingerprint],
@@ -610,17 +654,47 @@ struct BackupScanner {
     stemsWithOrigSibling: Set<String>,
     filenamesWithSubfolderSplit: Set<String> = [], collection: Bool = false
   ) -> SingleMatchOutcome {
+    // Case-folded keys for matching the on-disk filename against PhotoKit-reported resource
+    // names (see `AssetFingerprint` for why case must be folded).
+    let fileFilenameLower = file.filename.lowercased()
+    let fileBaseFilenameLower = file.baseFilename.lowercased()
+    func isNamedLikeOriginal(of fp: AssetFingerprint) -> Bool {
+      fp.originalResourceFilenamesLowercased.contains(fileFilenameLower)
+        || fp.originalResourceFilenamesLowercased.contains(fileBaseFilenameLower)
+    }
+    /// Whether HEIC→JPEG conversion of `fp` wrote its files at one of `stems`. An unedited
+    /// photo has no other sign that a file is its export, so the date must agree: matching
+    /// dimensions alone could mark a photo as exported when its file isn't in the backup.
+    func isConversion(of fp: AssetFingerprint, atStems stems: [String]) -> Bool {
+      guard let stem = fp.convertedStemLowercased, stems.contains(stem) else { return false }
+      return datesAlign(file: file, fingerprint: fp)
+    }
+
     // Step 1: `_orig` companion. Filename ends with `_orig` (with optional ` (N)`).
     if let parsed = ExportFilenamePolicy.parseOriginalCandidate(filename: file.filename) {
-      let origCandidates = fingerprints.filter { fp in
+      let parsedStems = [
+        parsed.groupStem.lowercased(), parsed.canonicalOriginalStem.lowercased(),
+      ]
+      func isEditedOriginal(_ fp: AssetFingerprint) -> Bool {
         guard fp.hasAdjustments else { return false }
         let exts = Set(
           fp.originalResourceFilenames.map { ($0 as NSString).pathExtension.lowercased() }
         )
         guard exts.isEmpty || exts.contains(file.fileExtension) else { return false }
         let stems = fp.originalResourceStemsLowercased
-        return stems.contains(parsed.groupStem.lowercased())
-          || stems.contains(parsed.canonicalOriginalStem.lowercased())
+        return parsedStems.contains(where: stems.contains)
+      }
+      var origCandidates = fingerprints.filter(isEditedOriginal)
+      // The HEIC kept next to its conversion. An edited photo with the file's date comes first,
+      // since it has an `_orig` without any conversion, and so does an unedited photo whose own
+      // filename ends in `_orig`.
+      if ["heic", "heif"].contains(file.fileExtension),
+        !origCandidates.contains(where: { datesAlign(file: file, fingerprint: $0) }),
+        !fingerprints.contains(where: isNamedLikeOriginal)
+      {
+        origCandidates += fingerprints.filter {
+          !$0.hasAdjustments && isConversion(of: $0, atStems: parsedStems)
+        }
       }
       if !origCandidates.isEmpty {
         return narrow(
@@ -637,10 +711,66 @@ struct BackupScanner {
       stemsWithOrigSibling.contains(fileStem.lowercased())
       || stemsWithOrigSibling.contains(canonicalFileStem.lowercased())
 
-    // Case-folded keys for matching the on-disk filename against PhotoKit-reported resource
-    // names (see `AssetFingerprint` for why case must be folded).
-    let fileFilenameLower = file.filename.lowercased()
-    let fileBaseFilenameLower = file.baseFilename.lowercased()
+    // Cross-extension edited (step 4): the file's stem (collision-stripped) matches an
+    // adjusted asset's original-resource stem AND the file's extension matches one of that
+    // asset's edited-resource extensions, or the file is the JPEG converted from a HEIC.
+    let fileStems = [fileStem.lowercased(), canonicalFileStem.lowercased()]
+    func isCrossExtensionEdit(of fp: AssetFingerprint) -> Bool {
+      if file.fileExtension == "jpg", isConversion(of: fp, atStems: fileStems) { return true }
+      guard fp.hasAdjustments else { return false }
+      guard fileStems.contains(where: fp.originalResourceStemsLowercased.contains)
+      else { return false }
+      let editedExts = Set(
+        fp.editedResourceFilenames.map { ($0 as NSString).pathExtension.lowercased() }
+      )
+      let originalExts = Set(
+        fp.originalResourceFilenames.map { ($0 as NSString).pathExtension.lowercased() }
+      )
+      if !editedExts.isEmpty {
+        guard editedExts.contains(file.fileExtension) else { return false }
+        // Defensive: a same-extension natural-stem file should already have matched in
+        // step 2 (exact filename) or step 3 (collision-stripped). The only way this
+        // branch fires is the rare alternate-photo edge where a fingerprint has multiple
+        // original-side resources with different stems sharing an extension. In that
+        // case we cannot tell edit from original by filename alone — leave unmatched.
+        if originalExts.contains(file.fileExtension) { return false }
+        return true
+      }
+      // No edited-extension info — only accept when the extension differs from any
+      // original-resource extension to avoid over-matching same-extension natural-stem files.
+      return !originalExts.contains(file.fileExtension)
+    }
+
+    // Before step 2: a JPEG edit or conversion of one photo can have the name of another
+    // photo's original. Steps 2 and 3 would accept that photo on dimensions alone and record
+    // it as exported when its file may not be in the backup, so let the date decide.
+    if file.fileExtension == "jpg" {
+      let datedEdits = fingerprints.filter {
+        datesAlign(file: file, fingerprint: $0) && isCrossExtensionEdit(of: $0)
+      }
+      if !datedEdits.isEmpty {
+        let editIds = Set(datedEdits.map(\.localIdentifier))
+        let datedOriginals = fingerprints.filter {
+          isNamedLikeOriginal(of: $0) && datesAlign(file: file, fingerprint: $0)
+            && !editIds.contains($0.localIdentifier)
+        }
+        if datedOriginals.isEmpty {
+          return narrow(
+            file: file, candidates: datedEdits, assetById: assetById, variant: .edited)
+        }
+        // The same shot kept as HEIC and as JPEG. Originals and rendered edits are copied byte
+        // for byte, so only an exact size shows the file is the JPEG photo's.
+        let belongsToJPEG = datedOriginals.contains { fp in
+          let resources =
+            resourcesCompatible(with: file, in: fp, variant: .original)
+            + resourcesCompatible(with: file, in: fp, variant: .edited)
+          return resources.contains {
+            $0.fileSize != nil && $0.fileSize == file.fileSize.map(Int64.init)
+          }
+        }
+        if !belongsToJPEG { return .ambiguous }
+      }
+    }
 
     // A natural collection filename can also be the only rendered edit. After
     // history loss, guessing original here could skip the only copy of the original.
@@ -725,38 +855,8 @@ struct BackupScanner {
       }
     }
 
-    // Step 4: cross-extension edited. The file's stem (collision-stripped) matches an
-    // adjusted asset's original-resource stem AND the file's extension matches one of that
-    // asset's edited-resource extensions.
-    let stem = (file.filename as NSString).deletingPathExtension
-    let (canonicalStem, _) = ExportFilenamePolicy.stripTrailingCollisionSuffix(from: stem)
-    let editedCandidates = fingerprints.filter { fp in
-      guard fp.hasAdjustments else { return false }
-      let stems = fp.originalResourceStemsLowercased
-      guard
-        stems.contains(stem.lowercased())
-          || stems.contains(canonicalStem.lowercased())
-      else { return false }
-      let editedExts = Set(
-        fp.editedResourceFilenames.map { ($0 as NSString).pathExtension.lowercased() }
-      )
-      let originalExts = Set(
-        fp.originalResourceFilenames.map { ($0 as NSString).pathExtension.lowercased() }
-      )
-      if !editedExts.isEmpty {
-        guard editedExts.contains(file.fileExtension) else { return false }
-        // Defensive: a same-extension natural-stem file should already have matched in
-        // step 2 (exact filename) or step 3 (collision-stripped). The only way this
-        // branch fires is the rare alternate-photo edge where a fingerprint has multiple
-        // original-side resources with different stems sharing an extension. In that
-        // case we cannot tell edit from original by filename alone — leave unmatched.
-        if originalExts.contains(file.fileExtension) { return false }
-        return true
-      }
-      // No edited-extension info — only accept when the extension differs from any
-      // original-resource extension to avoid over-matching same-extension natural-stem files.
-      return !originalExts.contains(file.fileExtension)
-    }
+    // Step 4: cross-extension edited.
+    let editedCandidates = fingerprints.filter(isCrossExtensionEdit)
     if !editedCandidates.isEmpty {
       return narrow(
         file: file, candidates: editedCandidates, assetById: assetById, variant: .edited)
