@@ -5,23 +5,38 @@ on:
 permissions:
   contents: read
 jobs:
-  tests:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-26-intel, macos-26]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 50
+  samba:
+    runs-on: macos-26-intel
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-docker-action@73d4724fbf5a35e09681793722cf06186c27f833 # v5.8.0
+        timeout-minutes: 15
+      - name: Start Samba and mount it
+        timeout-minutes: 8
+        run: bash tmp-smb/samba.sh up
+      - name: Probe the call sequence
+        timeout-minutes: 5
+        run: |
+          swiftc -o "$RUNNER_TEMP/probe" tmp-smb/probe.swift
+          for s in plain fruit; do echo "=== $s"; "$RUNNER_TEMP/probe" "$HOME/smb-$s"; done
+      - name: Flags after a fresh mount
+        timeout-minutes: 3
+        run: bash tmp-smb/samba.sh remount
       - run: bash scripts/ci/select-xcode.sh
-      - name: Run regression tests
+      - name: Run the app's commit on the share, and the regression tests
+        timeout-minutes: 30
         run: |
           status=0
+          export TEST_RUNNER_SMB_PROBE_DIR="$HOME/smb-plain"
           xcodebuild -project photo-export.xcodeproj -scheme photo-export -destination platform=macOS \
             -only-testing:photo-exportTests/FileIOServiceTests \
             -only-testing:photo-exportTests/BackupScannerTests \
+            -only-testing:photo-exportTests/TmpSMBShareTests \
             CODE_SIGNING_ALLOWED=NO test > test.log 2>&1 || status=$?
-          sw_vers
-          grep -E "✘|✔|Test run|error:|\*\* TEST" test.log | head -120
+          grep -E "✘|✔|Test run|SMBPROBE|error:|\*\* TEST" test.log | head -120
           exit $status
+      - name: Flags after the app's commit
+        if: always()
+        timeout-minutes: 3
+        run: bash tmp-smb/samba.sh remount
