@@ -5,13 +5,52 @@ on:
 permissions:
   contents: read
 jobs:
-  probe:
+  apple-server:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Mount a share from macOS's own server
+        timeout-minutes: 5
+        run: bash tmp-smb/apple.sh up
+      - name: Probe the call sequence
+        timeout-minutes: 5
+        run: |
+          swiftc -o "$RUNNER_TEMP/probe" tmp-smb/probe.swift
+          "$RUNNER_TEMP/probe" "$HOME/smbmnt"
+      - name: Flags after a fresh mount
+        timeout-minutes: 3
+        run: bash tmp-smb/apple.sh remount
+  tests:
+    runs-on: macos-15-intel
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: bash scripts/ci/select-xcode.sh 26.3
+      - name: Mount a share from macOS's own server
+        timeout-minutes: 5
+        continue-on-error: true
+        run: bash tmp-smb/apple.sh up
+      - name: Run regression tests, and the app's commit on the share
+        timeout-minutes: 35
+        run: |
+          mount | grep -q smbmnt && export TEST_RUNNER_SMB_PROBE_DIR="$HOME/smbmnt"
+          xcodebuild -project photo-export.xcodeproj -scheme photo-export -destination platform=macOS \
+            -only-testing:photo-exportTests/FileIOServiceTests \
+            -only-testing:photo-exportTests/BackupScannerTests \
+            -only-testing:photo-exportTests/TmpSMBShareTests \
+            CODE_SIGNING_ALLOWED=NO test > test.log 2>&1 || echo "xcodebuild failed"
+          grep -E "✘|✔|Test run|SMBPROBE|error:|\*\* TEST" test.log | head -120
+      - name: Flags after a fresh mount
+        timeout-minutes: 3
+        run: bash tmp-smb/apple.sh remount
+  samba-server:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-15, macos-15-intel]
+        os: [macos-15-intel, macos-26]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Start Samba and mount it
@@ -46,67 +85,10 @@ jobs:
           mount | grep smbfs
           smbutil statshares -m "$S/mnt" || true
       - name: Probe the call sequence
+        timeout-minutes: 5
         run: |
-          S="$HOME/smbprobe"
           swiftc -o "$RUNNER_TEMP/probe" tmp-smb/probe.swift
-          "$RUNNER_TEMP/probe" "$S/mnt"
-      - name: Flags after a fresh mount
-        if: always()
-        run: |
-          S="$HOME/smbprobe"
-          umount "$S/mnt"; sleep 2
-          mount_smbfs "//$(whoami):pw12345@127.0.0.1:4455/probe" "$S/mnt"
-          ls -lO "$S/mnt"
-  tests:
-    runs-on: macos-26
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: bash scripts/ci/select-xcode.sh
-      - name: Start Samba and mount it
-        run: |
-          brew install samba
-          S="$HOME/smbprobe"; mkdir -p "$S"/{share,state,mnt}
-          cat > "$S/smb.conf" <<CONF
-          [global]
-          smb ports = 4455
-          interfaces = 127.0.0.1
-          bind interfaces only = yes
-          security = user
-          private dir = $S/state
-          lock directory = $S/state
-          state directory = $S/state
-          cache directory = $S/state
-          pid directory = $S/state
-          ncalrpc dir = $S/state/ncalrpc
-          log file = $S/log
-          passdb backend = tdbsam:$S/state/passdb.tdb
-          disable spoolss = yes
-          [probe]
-          path = $S/share
-          read only = no
-          CONF
-          sw_vers
-          ls "$(brew --prefix samba)"/{bin,sbin} | grep -iE 'smbd|pdbedit'
-          printf 'pw12345\npw12345\n' | sudo "$(brew --prefix samba)/bin/pdbedit" -s "$S/smb.conf" -a -t -u "$(whoami)"
-          sudo "$(brew --prefix samba)/sbin/samba-dot-org-smbd" -D -s "$S/smb.conf"
-          sleep 3
-          mount_smbfs "//$(whoami):pw12345@127.0.0.1:4455/probe" "$S/mnt"
-          mount | grep smbfs
-          smbutil statshares -m "$S/mnt" || true
-      - name: Run regression tests, and the app's commit on the share
-        id: tests
-        continue-on-error: true
-        timeout-minutes: 20
-        run: |
-          set -o pipefail
-          export TEST_RUNNER_SMB_PROBE_DIR="$HOME/smbprobe/mnt"
-          xcodebuild -project photo-export.xcodeproj -scheme photo-export -destination platform=macOS \
-            -only-testing:photo-exportTests/FileIOServiceTests \
-            -only-testing:photo-exportTests/BackupScannerTests \
-            -only-testing:photo-exportTests/TmpSMBShareTests \
-            CODE_SIGNING_ALLOWED=NO test > test.log 2>&1 || echo "xcodebuild failed"
-          grep -E "✘|✔ (Suite|Test (finished|commit))|Test run|SMBPROBE|error:|Issue|\*\* TEST" test.log | head -80
+          "$RUNNER_TEMP/probe" "$HOME/smbprobe/mnt"
       - name: Flags after a fresh mount
         if: always()
         run: |
