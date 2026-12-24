@@ -19,7 +19,8 @@ struct ProductionBackupDirectoryReader: BackupDirectoryReading {
   }
 
   /// Exports to an SMB share could keep the hidden flag (#688), so hidden photos and videos
-  /// still count. Hidden folders and system files such as `Icon\r` do not.
+  /// still count. Hidden folders and system files such as `Icon\r` do not. The system's types
+  /// cover RAW formats that `BackupScanner.mediaType(for:)` doesn't list.
   private static func isNamedLikeMedia(_ url: URL) -> Bool {
     guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
     return type.conforms(to: .image) || type.conforms(to: .audiovisualContent)
