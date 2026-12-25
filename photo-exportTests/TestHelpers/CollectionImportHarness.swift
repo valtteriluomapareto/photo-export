@@ -12,6 +12,7 @@ final class CollectionImportHarness {
   let destination = FakeExportDestination()
   let writer = FakeAssetResourceWriter()
   let fileSystem = FakeFileSystem()
+  let imageConverter = FakeImageConverter()
   let storeRoot: URL
   let timeline: ExportRecordStore
   let collections: CollectionExportRecordStore
@@ -31,7 +32,7 @@ final class CollectionImportHarness {
     manager = ExportManager(
       photoLibraryService: library, exportDestination: destination,
       exportRecordStore: timeline, collectionExportRecordStore: collections,
-      assetResourceWriter: writer, fileSystem: fileSystem,
+      assetResourceWriter: writer, imageConverter: imageConverter, fileSystem: fileSystem,
       userDefaults: TestScratch.defaults(label))
     manager.videoLayout = videoLayout
   }
@@ -65,12 +66,12 @@ final class CollectionImportHarness {
   @discardableResult
   func addAsset(
     _ id: String, _ filename: String, date: Date, mediaType: PHAssetMediaType = .image,
-    hasAdjustments: Bool = false, isLivePhoto: Bool = false,
+    hasAdjustments: Bool = false, originalUTI: String? = nil, isLivePhoto: Bool = false,
     extraResources: [ResourceDescriptor] = []
   ) -> AssetDescriptor {
     let asset = TestAssetFactory.makeAsset(
       id: id, creationDate: date, mediaType: mediaType, pixelWidth: 100, pixelHeight: 100,
-      hasAdjustments: hasAdjustments, isLivePhoto: isLivePhoto)
+      hasAdjustments: hasAdjustments, originalUTI: originalUTI, isLivePhoto: isLivePhoto)
     library.resourcesByAssetId[id] =
       [
         TestAssetFactory.makeResource(
