@@ -215,10 +215,63 @@ final class ExportManager {
     set { bridgedWrite(previousBackupMissingBridge, \.previousBackupMissing, newValue) }
   }
   private let previousBackupMissingBridge = ObservableCombineBridge<Bool>(false)
-  var importResult: ImportReport?
+  var importResult: ImportReport? {
+    didSet { updateImportSettingsHold() }
+  }
   /// Changes each time the app starts an import the user didn't open the Import sheet for, so the
   /// library window shows the sheet (progress, result, or why it didn't run).
   private(set) var importSheetRequest: UUID?
+
+  // MARK: - Settings suggested by an import
+
+  /// Settings the imported backup was made with that are off now, for the result sheet to offer.
+  var suggestedImportSettings: [DetectedExportSetting] {
+    var enabled = Set<DetectedExportSetting.Setting>()
+    if includeOriginals { enabled.insert(.originals) }
+    if convertHEICToJPEG { enabled.insert(.convertHEIC) }
+    if livePhotosPairedExport { enabled.insert(.livePhotoVideos) }
+    if videoLayout == .subfolder { enabled.insert(.separateVideos) }
+    return DetectedExportSetting.suggestions(
+      from: importResult?.detectedSettings ?? [], enabled: enabled)
+  }
+
+  /// Turns on the suggested settings, except mixed ones. Settings can't change during an export.
+  func useSuggestedImportSettings() {
+    guard !hasActiveExportWork else { return }
+    for suggestion in suggestedImportSettings where suggestion.result == .on {
+      switch suggestion.setting {
+      case .originals: includeOriginals = true
+      case .convertHEIC: convertHEICToJPEG = true
+      case .livePhotoVideos: livePhotosPairedExport = true
+      case .separateVideos: videoLayout = .subfolder
+      }
+    }
+    // Last, so Auto Export resumes with every setting changed.
+    updateImportSettingsHold()
+  }
+
+  /// Open sheets that show an import's result. Only they can end the hold below, so without one
+  /// there is no hold.
+  @ObservationIgnored private var importResultSheets: Set<UUID> = []
+  /// Auto Export waits, as for a running import, while a sheet offers settings the user hasn't
+  /// applied. The result is set before the import ends, so there is no gap in between.
+  private let importSettingsHoldBridge = ObservableCombineBridge<Bool>(false)
+
+  func importResultSheetAppeared(_ id: UUID) {
+    importResultSheets.insert(id)
+    updateImportSettingsHold()
+  }
+
+  func importResultSheetDisappeared(_ id: UUID) {
+    importResultSheets.remove(id)
+    updateImportSettingsHold()
+  }
+
+  private func updateImportSettingsHold() {
+    let hold = !importResultSheets.isEmpty && !suggestedImportSettings.isEmpty
+    guard hold != importSettingsHoldBridge.value else { return }
+    importSettingsHoldBridge.write(hold) { $0() }
+  }
 
   // MARK: - Awaitable run lifecycle
 
@@ -297,9 +350,10 @@ final class ExportManager {
     // A "previous backup missing" result holds AutoSync like a running import until the user
     // decides, so nothing is exported into the folder they were just told is wrong.
     isImportingBridge.publisher.combineLatest(
-      previousBackupMissingBridge.publisher, importCoordinator.verificationPublisher
+      previousBackupMissingBridge.publisher, importCoordinator.verificationPublisher,
+      importSettingsHoldBridge.publisher
     )
-    .map { $0 || $1 || $2 }
+    .map { $0 || $1 || $2 || $3 }
     .removeDuplicates()
     .eraseToAnyPublisher()
   }
@@ -3242,12 +3296,15 @@ struct ImportReport: Equatable {
   let unrecognizedCollectionFolders: [String]
   /// The album history wasn't ready, so collection folders were not imported.
   let collectionsSkipped: Bool
+  /// Export settings the Timeline files show.
+  let detectedSettings: [DetectedExportSetting]
 
   init(
     matchedCount: Int, ambiguousCount: Int, unmatchedCount: Int, totalScanned: Int,
     prunedVariants: Int = 0, prunedRecords: Int = 0,
     collectionFilesScanned: Int = 0, collectionMatchedCount: Int = 0,
-    unrecognizedCollectionFolders: [String] = [], collectionsSkipped: Bool = false
+    unrecognizedCollectionFolders: [String] = [], collectionsSkipped: Bool = false,
+    detectedSettings: [DetectedExportSetting] = []
   ) {
     self.matchedCount = matchedCount
     self.ambiguousCount = ambiguousCount
@@ -3259,5 +3316,6 @@ struct ImportReport: Equatable {
     self.collectionMatchedCount = collectionMatchedCount
     self.unrecognizedCollectionFolders = unrecognizedCollectionFolders
     self.collectionsSkipped = collectionsSkipped
+    self.detectedSettings = detectedSettings
   }
 }

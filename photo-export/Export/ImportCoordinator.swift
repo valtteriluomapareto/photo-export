@@ -162,12 +162,13 @@ final class ImportCoordinator: ObservableObject {
     let operationID = UUID()
     activeImportID = operationID
     importError = nil
-    host.setImportResult(nil)
     importStage = .scanningBackupFolder
     isImporting = true
     if requested == false { requiresHistoryCheck = false }
-    // After `isImporting`, so exports stay held without a gap when a re-pick checks again.
+    // After `isImporting`, so Auto Export stays held without a gap when the previous result
+    // held it: a missing backup, or suggested settings.
     previousBackupMissing = false
+    host.setImportResult(nil)
 
     importTask = Task { [weak self, weak host] in
       guard let self, let host else { return }
@@ -262,6 +263,9 @@ final class ImportCoordinator: ObservableObject {
         let matchResult = try await BackupScanner.matchFiles(
           scannedFiles, photoLibraryService: host.photoLibraryService,
           fingerprintCache: fingerprints, progress: progress)
+        let detectedSettings = await runDetached {
+          DetectedExportSetting.detect(in: matchResult.matched)
+        }
 
         try Task.checkCancellation()
         guard self.isCurrentImport(operationID, generation: importGen) else { return }
@@ -416,7 +420,8 @@ final class ImportCoordinator: ObservableObject {
             collectionMatchedCount: collectionMatchedCount,
             unrecognizedCollectionFolders: collectionsSkipped
               ? [] : collectionPlan.unrecognizedFolders,
-            collectionsSkipped: collectionsSkipped
+            collectionsSkipped: collectionsSkipped,
+            detectedSettings: detectedSettings
           ))
 
         host.exportRecordStore.requestHistoryCheckpoint()
