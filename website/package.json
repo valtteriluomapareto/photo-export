@@ -20,14 +20,14 @@
 		"astro": "astro"
 	},
 	"dependencies": {
-		"@astrojs/starlight": "^0.43.3",
-		"astro": "~7.5.1",
+		"@astrojs/starlight": "^0.43.4",
+		"astro": "~7.5.3",
 		"sharp": "^0.35.6"
 	},
 	"devDependencies": {
 		"@astrojs/check": "^0.9.12",
 		"linkinator": "8.1.0",
-		"oxlint": "^1.98.0",
+		"oxlint": "^1.99.0",
 		"prettier": "^3.10.3",
 		"prettier-plugin-astro": "^1.1.2",
 		"typescript": "^5.9.3"
