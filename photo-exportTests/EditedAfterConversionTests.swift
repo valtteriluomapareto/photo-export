@@ -200,7 +200,8 @@ struct EditedAfterConversionTests {
         context: ExportRunContext(
           source: .autoSync, visibility: .background, scope: .timelineFullLibrary,
           selection: .edited))
-      #expect(try files(.timeline, in: h)["IMG_0001 (1).JPG"] == bytes(of: Self.edit))
+      let after = try files(.timeline, in: h)
+      #expect(after["IMG_0001 (1).JPG"] == bytes(of: Self.edit))
     } cleanup: {
       await h.cleanup()
     }
@@ -251,8 +252,8 @@ struct EditedAfterConversionTests {
       h.library.assetsByAlbumLocalId["best"] = h.library.assetsByAlbumLocalId["trip"]
       h.manager.startExportAlbum(collectionId: "best")
       await h.manager.waitForQueueDrained()
-      #expect(
-        try files("Collections/Albums/Best/", in: h) == ["IMG_0001.JPG": bytes(of: Self.edit)])
+      let best = try files("Collections/Albums/Best/", in: h)
+      #expect(best == ["IMG_0001.JPG": bytes(of: Self.edit)])
       #expect(h.writer.writeCalls.count == writes)
     } cleanup: {
       await h.cleanup()
