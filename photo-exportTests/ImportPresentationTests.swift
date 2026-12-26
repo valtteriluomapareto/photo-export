@@ -193,7 +193,8 @@ struct ImportPresentationTests {
         h.addAsset("movie", "MOVIE.MOV", date: Fixture.date(4), mediaType: .video),
       ]
       for (path, name, index) in [
-        ("2023/11/", "HEIC.JPG", 1), ("2023/11/", "EDIT.JPG", 2), ("2023/11/", "EDIT_orig.JPG", 2),
+        ("2023/11/", "HEIC.JPG", 1), ("2023/11/", "HEIC_orig.HEIC", 1), ("2023/11/", "EDIT.JPG", 2),
+        ("2023/11/", "EDIT_orig.JPG", 2),
         ("2023/11/", "LIVE.JPG", 3), ("2023/11/", "LIVE.MOV", 3),
         ("2023/11/videos/", "MOVIE.MOV", 4),
       ] {
@@ -225,7 +226,8 @@ struct ImportPresentationTests {
         })
       #expect(waits && !h.manager.isImporting)
       #expect(
-        h.manager.suggestedImportSettings.map(\.setting) == DetectedExportSetting.Setting.allCases)
+        h.manager.suggestedImportSettings.filter { $0.result == .on }.map(\.setting)
+          == DetectedExportSetting.Setting.allCases)
       // Nothing is cut off, from the title to the last button.
       try #require(
         await observe(in: window) {
