@@ -34,10 +34,13 @@ struct FinalCommitAcknowledgementTests {
 
     var state: RecordStoreState { collection ? collections.state : timeline.state }
 
-    func capture(fallback: Bool = false) throws -> (String?) async -> Void {
+    func capture(
+      _ variant: ExportVariant = .original, fallback: Bool = false, precedesEdits: Bool? = nil
+    ) throws -> (String?) async -> Void {
       try router.captureFinalCommit(
-        assetId: "asset", placement: placement, variant: .original,
-        relPath: placement.relativePath, subfolder: nil, acceptsEditedFallback: fallback)
+        assetId: "asset", placement: placement, variant: variant,
+        relPath: placement.relativePath, subfolder: nil, acceptsEditedFallback: fallback,
+        precedesEdits: precedesEdits)
     }
 
     func variant(_ variant: ExportVariant) -> ExportVariantRecord? {
@@ -150,6 +153,19 @@ struct FinalCommitAcknowledgementTests {
     await f.select("A")
     #expect(f.filename() == Self.committed)
     #expect(f.isClaimed(Self.committed))
+  }
+
+  /// The parked history also keeps whether the file was made before the photo was edited.
+  @Test(arguments: [false, true], [false, true])
+  func parkedCompletionKeepsPrecedesEdits(collection: Bool, precedesEdits: Bool) async throws {
+    let f = await Fixture(collection: collection)
+    defer { f.cleanup() }
+    let acknowledge = try f.capture(.edited, precedesEdits: precedesEdits)
+    await f.select("B")
+    await acknowledge(Self.committed)
+    await f.select("A")
+    #expect(f.variant(.edited)?.filename == Self.committed)
+    #expect(f.variant(.edited)?.precedesEdits == precedesEdits)
   }
 
   /// The commit's destination came back unreadable: its parked history is restored, with

@@ -82,6 +82,13 @@ struct BackupScanner {
     let asset: AssetDescriptor
     var variant: ExportVariant
     let traits: AssetTraits
+
+    /// For the imported record. A file found after the photo was edited may be older than the
+    /// edit, so only an unedited photo settles it.
+    var precedesEdits: Bool? {
+      asset.hasAdjustments
+        ? nil : ExportVariantRecord.precedesEdits(variant, hasAdjustments: false)
+    }
   }
 
   /// What the asset's resources say about how it exports, for `DetectedExportSetting`.

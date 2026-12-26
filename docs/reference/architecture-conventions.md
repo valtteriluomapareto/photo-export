@@ -1044,6 +1044,9 @@ The typed planners share `planAssetsProgressively`. Month uses one timeline plac
 assigns a month per dated asset, and a collection resolves one placement and derives its fetch
 scope from the selection. Completion is checked before retry eligibility. Only a complete,
 nonempty collection scan admits placement metadata; a partial scan appends no jobs or skips.
+After a complete scan, `planAssetsProgressively` also marks older edited-side records of
+photos without edits as preceding them, in one admitted turn. The per-asset planning closures
+never change records. See [Files made before an edit](persistence-store.md#files-made-before-an-edit).
 
 `ExportSettingsSnapshot` owns the capture policy for selection, Live Photo paired-video export, video layout, and HEIC conversion. Add future click-time settings to that value and its capture initializer, then consume them where needed; start methods, enqueue helpers and planners transport the same value. `ExportJob` references the shared request and exposes the captured settings through computed accessors. Only the manager-reading initializer is `@MainActor`; scalar construction and the value itself remain pure. A run-context selection override must never mutate the toolbar selection.
 
@@ -1051,7 +1054,8 @@ Each accepted request, including each Auto Export scope, uses its captured conve
 for completion filtering, retry eligibility, variant selection, paired names and writing.
 Coverage queries in the UI continue to follow current preferences. The same edited still
 can be HEIC in one placement and JPEG in another. Reuse compares the recorded filename
-extension with the producer's output format and skips incompatible sources.
+extension with the producer's output format and skips incompatible sources. For a photo with
+edits it also skips files made before them, and files of unknown age when the original is HEIC.
 
 ## Manual export feedback
 

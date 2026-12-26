@@ -929,14 +929,27 @@ final class CollectionExportRecordStore {
     variant: ExportVariant,
     filename: String,
     exportedAt: Date,
-    subfolder: String? = nil
+    subfolder: String? = nil,
+    precedesEdits: Bool? = nil
   ) {
     guard accept(placement) else { return }
     var body = recordBodies[placement.id]?[assetId] ?? RecordBody(variants: [:])
     body.variants[variant.rawValue] = ExportVariantRecord(
       filename: filename, status: .done, exportDate: exportedAt, lastError: nil,
-      subfolder: subfolder)
+      subfolder: subfolder, precedesEdits: precedesEdits)
     append(.upsertRecord(placementId: placement.id, assetId: assetId, body: body))
+  }
+
+  /// See `ExportRecordStore.markPrecedingEdits(assetIds:)`.
+  func markPrecedingEdits(assetIds: [String], placement: ExportPlacement) {
+    guard accept(placement) else { return }
+    for id in assetIds {
+      guard var body = recordBodies[placement.id]?[id] else { continue }
+      let unknown = body.typedVariants.withUnknownEdits
+      guard !unknown.isEmpty else { continue }
+      for variant in unknown { body.variants[variant.rawValue]?.precedesEdits = true }
+      append(.upsertRecord(placementId: placement.id, assetId: id, body: body))
+    }
   }
 
   func markVariantFailed(
@@ -1450,7 +1463,8 @@ final class CollectionExportRecordStore {
   /// when nothing was committed.
   func captureFinalCommit(
     assetId: String, variant: ExportVariant, placement: ExportPlacement,
-    subfolder: String?, acceptsEditedFallback: Bool, onDurable: (() -> Void)? = nil
+    subfolder: String?, acceptsEditedFallback: Bool, precedesEdits: Bool?,
+    onDurable: (() -> Void)? = nil
   ) throws -> (_ finalFilename: String?) async -> Void {
     guard state == .ready, let destinationId = configuredDestinationId, let file = jsonl else {
       throw RecordPersistenceUnavailable()
@@ -1467,7 +1481,8 @@ final class CollectionExportRecordStore {
       let date = Date()
       self.markVariantExported(
         assetId: assetId, placement: placement, variant: variant,
-        filename: filename, exportedAt: date, subfolder: subfolder)
+        filename: filename, exportedAt: date, subfolder: subfolder,
+        precedesEdits: precedesEdits)
       if acceptsEditedFallback {
         self.markVariantFailed(
           assetId: assetId, placement: placement, variant: .edited,
@@ -1481,7 +1496,7 @@ final class CollectionExportRecordStore {
       let exportedAt = Date()
       let done = ExportVariantRecord(
         filename: filename, status: .done, exportDate: exportedAt, lastError: nil,
-        subfolder: subfolder)
+        subfolder: subfolder, precedesEdits: precedesEdits)
       if context.snapshot.placements[placement.id] == nil {
         context.snapshot.placements[placement.id] = placement
         context.file.append(

@@ -53,6 +53,12 @@ final class FakeImageConverter: ImageConverter, @unchecked Sendable {
   }
   private var _afterConvertCheckpoint: AsyncCheckpoint?
 
+  /// The fake JPEG made from `source`: different for different sources, so tests can tell a
+  /// converted edit from the converted original.
+  static func converted(_ source: Data) -> Data {
+    Data([0xFF, 0xD8, 0xFF, 0xE0]) + Data("FAKE-JPEG-CONTENT".utf8) + source
+  }
+
   func convertHEIC(at sourceURL: URL, to destURL: URL, quality: Double) async throws {
     lock.withLock {
       _convertCalls.append(ConvertCall(sourceURL: sourceURL, destURL: destURL, quality: quality))
@@ -61,9 +67,9 @@ final class FakeImageConverter: ImageConverter, @unchecked Sendable {
     if let checkpoint = beforeConvertCheckpoint { await checkpoint.enter() }
     if let error = convertError { throw error }
     if shouldCreateFile {
-      let jpegSignature: [UInt8] = [0xFF, 0xD8, 0xFF, 0xE0]
-      let payload = Data(jpegSignature) + Data("FAKE-JPEG-CONTENT".utf8)
-      FileManager.default.createFile(atPath: destURL.path, contents: payload)
+      let source = try? Data(contentsOf: sourceURL)
+      FileManager.default.createFile(
+        atPath: destURL.path, contents: Self.converted(source ?? Data()))
     }
     if let checkpoint = afterConvertCheckpoint { await checkpoint.enter() }
   }

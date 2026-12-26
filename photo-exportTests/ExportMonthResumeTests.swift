@@ -327,7 +327,8 @@ struct ExportMonthResumeTests {
       let variants = try #require(f.store.exportInfo(assetId: "changing")?.variants)
       #expect(variants[.original]?.status == .done)
       #expect(variants[.edited]?.status == .done)
-      #expect(f.fileSystem.moveCalls.count == (hasHistory ? 1 : 2))
+      // The file seen before the edit doesn't stand in for the edit made later.
+      #expect(f.fileSystem.moveCalls.count == (preexistingEdit ? 1 : 2))
     } catch {
       await scan.releaseAll()
       await f.cleanup()

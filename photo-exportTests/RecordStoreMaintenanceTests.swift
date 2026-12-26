@@ -141,11 +141,13 @@ struct RecordStoreMaintenanceTests {
       if collection {
         return try collections.captureFinalCommit(
           assetId: "commit", variant: .original, placement: placement, subfolder: nil,
-          acceptsEditedFallback: false)
+          acceptsEditedFallback: false,
+          precedesEdits: nil)
       }
       return try timeline.captureFinalCommit(
         assetId: "commit", variant: .original, year: 2026, month: 10, relPath: "2026/10/",
-        subfolder: nil, acceptsEditedFallback: false)
+        subfolder: nil, acceptsEditedFallback: false,
+        precedesEdits: nil)
     }
     func select(_ id: String) async {
       if collection {

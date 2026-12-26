@@ -208,18 +208,30 @@ final class RecordStoreRouter {
   /// acknowledgement takes the committed filename, or `nil` when nothing was committed.
   func captureFinalCommit(
     assetId: String, placement: ExportPlacement, variant: ExportVariant,
-    relPath: String, subfolder: String?, acceptsEditedFallback: Bool, onDurable: (() -> Void)? = nil
+    relPath: String, subfolder: String?, acceptsEditedFallback: Bool, precedesEdits: Bool?,
+    onDurable: (() -> Void)? = nil
   ) throws -> (_ finalFilename: String?) async -> Void {
     switch placement.kind {
     case .timeline:
       let (year, month) = placement.timelineYearMonth ?? (0, 0)
       return try timelineStore.captureFinalCommit(
         assetId: assetId, variant: variant, year: year, month: month, relPath: relPath,
-        subfolder: subfolder, acceptsEditedFallback: acceptsEditedFallback, onDurable: onDurable)
+        subfolder: subfolder, acceptsEditedFallback: acceptsEditedFallback,
+        precedesEdits: precedesEdits, onDurable: onDurable)
     case .favorites, .album, .sharedAlbum:
       return try collectionStore.captureFinalCommit(
         assetId: assetId, variant: variant, placement: placement,
-        subfolder: subfolder, acceptsEditedFallback: acceptsEditedFallback, onDurable: onDurable)
+        subfolder: subfolder, acceptsEditedFallback: acceptsEditedFallback,
+        precedesEdits: precedesEdits, onDurable: onDurable)
+    }
+  }
+
+  func markPrecedingEdits(assetIds: [String], placement: ExportPlacement) {
+    switch placement.kind {
+    case .timeline:
+      timelineStore.markPrecedingEdits(assetIds: assetIds)
+    case .favorites, .album, .sharedAlbum:
+      collectionStore.markPrecedingEdits(assetIds: assetIds, placement: placement)
     }
   }
 
@@ -292,7 +304,7 @@ final class RecordStoreRouter {
   func findReuseSource(
     assetId: String, variant: ExportVariant, currentPlacement: ExportPlacement,
     recoveringDestination: String? = nil,
-    acceptsFilename: (String) -> Bool = { _ in true }
+    accepts: (_ filename: String, _ record: ExportVariantRecord) -> Bool = { _, _ in true }
   ) -> ReuseSource? {
     // 1) Timeline store (skip if we're currently writing to a timeline placement).
     if currentPlacement.kind != .timeline,
@@ -302,7 +314,7 @@ final class RecordStoreRouter {
       if let record = timelineStore.exportInfo(assetId: assetId),
         let variantRec = record.variants[variant],
         variantRec.status == .done,
-        let filename = variantRec.filename, acceptsFilename(filename)
+        let filename = variantRec.filename, accepts(filename, variantRec)
       {
         let placement = ExportPlacement.timeline(year: record.year, month: record.month)
         return ReuseSource(
@@ -324,7 +336,7 @@ final class RecordStoreRouter {
         let assetBody = body[assetId],
         let variantRec = assetBody.variants[variant.rawValue],
         variantRec.status == .done,
-        let filename = variantRec.filename, acceptsFilename(filename)
+        let filename = variantRec.filename, accepts(filename, variantRec)
       else { continue }
       return ReuseSource(
         placement: placement, filename: filename, subfolder: variantRec.subfolder)
