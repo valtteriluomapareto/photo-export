@@ -207,7 +207,7 @@ struct ImportPresentationTests {
         ).environment(h.manager).environmentObject(folder).environment(\.accessibilityEnabled, true)
       )
       window.orderFront(nil)
-      func press(_ title: String) async throws {
+      @MainActor func press(_ title: String) async throws {
         try #require(
           await observe(in: window) {
             NativeViewAccess.button(title, in: window)?.isAccessibilityEnabled?() == true
