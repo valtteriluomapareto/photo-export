@@ -358,13 +358,10 @@ struct ExportDestinationResolver: Sendable {
     resources: [ResourceDescriptor]
   ) -> String? {
     guard let record else { return nil }
-    // The edited still can be missing when only its paired video was written.
-    for variant in ExportVariant.editedSide {
-      if let edited = record.variants[variant], edited.status == .done,
-        let filename = edited.filename
-      {
-        return splitFilename(filename).base
-      }
+    if let edited = record.variants[.edited], edited.status == .done,
+      let filename = edited.filename
+    {
+      return splitFilename(filename).base
     }
     if let original = record.variants[.original], original.status == .done,
       let filename = original.filename

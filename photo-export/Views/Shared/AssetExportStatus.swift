@@ -75,7 +75,6 @@ struct AssetExportStatus {
     settings: ExportSettingsSnapshot, activity: AssetQueueActivity.Value = .init(),
     ready: Bool = true
   ) {
-    let variants = variants.current(hasAdjustments: asset.hasAdjustments)
     required = requiredVariants(
       for: asset, selection: settings.selection, policy: kind.variantPolicy,
       convertHEICToJPEG: settings.convertHEICToJPEG, livePhotosPaired: settings.livePhotosPaired)
@@ -84,10 +83,7 @@ struct AssetExportStatus {
       selection: settings.selection, policy: kind.variantPolicy,
       convertHEICToJPEG: settings.convertHEICToJPEG, livePhotosPaired: settings.livePhotosPaired)
     let missing: Set<ExportVariant> =
-      complete
-      ? []
-      : ExportCompletionPolicy.missingVariants(
-        required: required, variants: variants, hasAdjustments: asset.hasAdjustments)
+      complete ? [] : ExportCompletionPolicy.missingVariants(required: required, variants: variants)
     self.activity = activity
     outstanding = missing.subtracting(activity.active).subtracting(activity.queued)
     if !ready {

@@ -115,7 +115,7 @@ enum CollectionBackupPlanner {
       for match in matched where records[match.asset.id]?[match.variant] == nil {
         records[match.asset.id, default: [:]][match.variant] = ExportVariantRecord(
           filename: match.file.filename, status: .done, exportDate: exportedAt, lastError: nil,
-          subfolder: match.file.subfolder, precedesEdits: match.precedesEdits)
+          subfolder: match.file.subfolder)
       }
       return CollectionExportRecordStore.ImportBatch(placement: placement, records: records)
     }

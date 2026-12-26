@@ -28,14 +28,10 @@ struct ExportVariantRecord: Codable, Equatable {
   /// resolves to the bare placement path.
   var subfolder: String?
   var reason: ExportVariantReason?
-  /// On a completed edited-side variant, whether its file was made while the photo had no
-  /// edits, as "Convert HEIC to JPEG" does. Such a file can't stand in for an edit made
-  /// later. `nil` when unknown: records from older versions, and every other variant.
-  var precedesEdits: Bool?
 
   init(
     filename: String?, status: ExportStatus, exportDate: Date?, lastError: String?,
-    subfolder: String? = nil, reason: ExportVariantReason? = nil, precedesEdits: Bool? = nil
+    subfolder: String? = nil, reason: ExportVariantReason? = nil
   ) {
     self.filename = filename
     self.status = status
@@ -43,14 +39,13 @@ struct ExportVariantRecord: Codable, Equatable {
     self.lastError = lastError
     self.subfolder = subfolder
     self.reason = reason
-    self.precedesEdits = precedesEdits
   }
 
   /// Interrupted recovery may retain an earlier success date; its failure time is unknown.
   var failureDate: Date? { status == .failed && reason != .interrupted ? exportDate : nil }
 
   private enum CodingKeys: String, CodingKey {
-    case filename, status, exportDate, lastError, subfolder, reason, precedesEdits
+    case filename, status, exportDate, lastError, subfolder, reason
   }
 
   init(from decoder: Decoder) throws {
@@ -60,7 +55,6 @@ struct ExportVariantRecord: Codable, Equatable {
     exportDate = try container.decodeIfPresent(Date.self, forKey: .exportDate)
     lastError = try container.decodeIfPresent(String.self, forKey: .lastError)
     subfolder = try container.decodeIfPresent(String.self, forKey: .subfolder)
-    precedesEdits = try container.decodeIfPresent(Bool.self, forKey: .precedesEdits)
     if container.contains(.reason) {
       reason = try container.decodeIfPresent(ExportVariantReason.self, forKey: .reason)
     } else {
@@ -77,28 +71,6 @@ struct ExportVariantRecord: Codable, Equatable {
     try container.encodeIfPresent(subfolder, forKey: .subfolder)
     // Explicit null distinguishes new ordinary failures from legacy string sentinels.
     try container.encode(reason, forKey: .reason)
-    try container.encodeIfPresent(precedesEdits, forKey: .precedesEdits)
-  }
-
-  /// The value of `precedesEdits` for a file of `variant` made from the photo as it is now.
-  static func precedesEdits(_ variant: ExportVariant, hasAdjustments: Bool) -> Bool? {
-    ExportVariant.editedSide.contains(variant) ? !hasAdjustments : nil
-  }
-}
-
-extension [ExportVariant: ExportVariantRecord] {
-  /// The records that still describe the photo. Once it has edits, files made before them no
-  /// longer count as its edited version.
-  func current(hasAdjustments: Bool) -> Self {
-    guard hasAdjustments else { return self }
-    return filter { !($0.value.status == .done && $0.value.precedesEdits == true) }
-  }
-
-  /// Completed edited-side variants from versions that didn't save `precedesEdits`.
-  var withUnknownEdits: [ExportVariant] {
-    ExportVariant.editedSide.filter {
-      self[$0]?.status == .done && self[$0]?.precedesEdits == nil
-    }
   }
 }
 

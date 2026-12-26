@@ -34,22 +34,11 @@ struct ExportVariantReasonTests {
     #expect(
       ExportCompletionPolicy.missingVariants(
         required: [.originalPairedVideo],
-        variants: [.originalPairedVideo: record], hasAdjustments: false) == [.originalPairedVideo])
+        variants: [.originalPairedVideo: record]) == [.originalPairedVideo])
   }
 }
 
 extension ExportVariantReasonTests {
-  @Test(arguments: [nil, true, false] as [Bool?])
-  func precedesEditsRoundTripsAndIsLeftOutWhenUnknown(_ value: Bool?) throws {
-    let record = ExportVariantRecord(
-      filename: "F.JPG", status: .done, exportDate: nil, lastError: nil, precedesEdits: value)
-    let data = try JSONEncoder().encode(record)
-    let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-    #expect(object["precedesEdits"] as? Bool == value)
-    #expect(object.keys.contains("precedesEdits") == (value != nil))
-    #expect(try JSONDecoder().decode(ExportVariantRecord.self, from: data) == record)
-  }
-
   @Test func knownCodesDriveFallbackAndPairedCompletionWithChangedCopy() throws {
     let edited = try decode(reasonJSON: "\"editedResourceUnavailable\"", message: "Andere Sprache")
     #expect(
@@ -59,7 +48,7 @@ extension ExportVariantReasonTests {
     #expect(
       ExportCompletionPolicy.missingVariants(
         required: [.originalPairedVideo],
-        variants: [.originalPairedVideo: paired], hasAdjustments: false
+        variants: [.originalPairedVideo: paired]
       ).isEmpty)
   }
 
@@ -128,8 +117,7 @@ struct ExportVariantReasonStoreTests {
     for placement in [month, favorite] {
       let commit = try router.captureFinalCommit(
         assetId: asset.id, placement: placement, variant: .original,
-        relPath: "2024/04/", subfolder: nil, acceptsEditedFallback: false,
-        precedesEdits: nil)
+        relPath: "2024/04/", subfolder: nil, acceptsEditedFallback: false)
       await commit("F_orig.HEIC")
       router.markVariantFailed(
         assetId: asset.id, placement: placement, variant: .edited,
@@ -200,8 +188,7 @@ struct ExportVariantReasonStoreTests {
         error: "Unavailable", reason: .editedResourceUnavailable, at: date)
       let commit = try router.captureFinalCommit(
         assetId: asset.id, placement: placement, variant: .edited,
-        relPath: "2024/04/", subfolder: nil, acceptsEditedFallback: false,
-        precedesEdits: nil)
+        relPath: "2024/04/", subfolder: nil, acceptsEditedFallback: false)
       await commit("F.JPG")
     }
     #expect(timeline.exportInfo(assetId: asset.id)?.variants[.edited]?.reason == nil)
@@ -237,8 +224,7 @@ extension ExportVariantReasonStoreTests {
       for placement in [month, favorite] {
         let commit = try router.captureFinalCommit(
           assetId: asset.id, placement: placement, variant: .original,
-          relPath: "2024/04/", subfolder: nil, acceptsEditedFallback: false,
-          precedesEdits: nil)
+          relPath: "2024/04/", subfolder: nil, acceptsEditedFallback: false)
         await commit(paired ? "IMG.JPG" : "IMG_orig.HEIC")
         router.markVariantFailed(
           assetId: asset.id, placement: placement,

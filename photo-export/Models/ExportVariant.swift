@@ -19,9 +19,6 @@ enum ExportVariant: String, Codable, CaseIterable, Hashable, Sendable {
     case .original, .edited: return false
     }
   }
-
-  /// The variants an edit in Photos changes.
-  static let editedSide: [ExportVariant] = [.edited, .editedPairedVideo]
 }
 
 /// User-facing selection that drives which variants are required per asset.

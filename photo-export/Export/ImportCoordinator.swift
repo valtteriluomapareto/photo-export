@@ -332,8 +332,7 @@ final class ImportCoordinator: ObservableObject {
                 // month folder; `"videos"` for files discovered under
                 // `YYYY/MM/videos/`. Without this, importing a backup written under
                 // the subfolder layout would silently mis-locate every video.
-                subfolder: file.subfolder,
-                precedesEdits: matched.precedesEdits
+                subfolder: file.subfolder
               )
             ]
           )

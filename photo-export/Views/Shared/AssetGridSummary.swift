@@ -174,8 +174,7 @@ struct AssetGridSummary: View, Equatable {
         let variants = manager.recordStoreRouter.variants(
           forAssetId: asset.id, placement: placement)
         let required = settings.outputs(for: asset, at: placement)
-        let missing = ExportCompletionPolicy.missingVariants(
-          required: required, variants: variants, hasAdjustments: asset.hasAdjustments)
+        let missing = ExportCompletionPolicy.missingVariants(required: required, variants: variants)
         if !required.isDisjoint(with: outputs) && missing.isSubset(of: outputs) {
           counts.queued += 1
           continue

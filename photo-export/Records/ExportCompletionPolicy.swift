@@ -11,14 +11,11 @@ import Foundation
 enum ExportCompletionPolicy {
 
   /// Required variants whose bytes are still missing. Accepted unavailable paired
-  /// videos retain their existing completion semantics at enqueue and execution. A file made
-  /// before the photo was edited doesn't count as its edited version.
+  /// videos retain their existing completion semantics at enqueue and execution.
   static func missingVariants(
-    required: Set<ExportVariant>, variants: [ExportVariant: ExportVariantRecord],
-    hasAdjustments: Bool
+    required: Set<ExportVariant>, variants: [ExportVariant: ExportVariantRecord]
   ) -> Set<ExportVariant> {
-    let variants = variants.current(hasAdjustments: hasAdjustments)
-    return required.filter { variant in
+    required.filter { variant in
       let record = variants[variant]
       if record?.status == .done { return false }
       return
@@ -50,9 +47,8 @@ enum ExportCompletionPolicy {
       for: asset, selection: selection, policy: policy,
       convertHEICToJPEG: convertHEICToJPEG,
       livePhotosPaired: livePhotosPaired)
-    let missing = missingVariants(
-      required: required, variants: variants, hasAdjustments: asset.hasAdjustments)
-    if missing.isEmpty { return true }
+    let allSatisfied = missingVariants(required: required, variants: variants).isEmpty
+    if allSatisfied { return true }
     return satisfiesEditedFallback(variants: variants, asset: asset, selection: selection)
   }
 

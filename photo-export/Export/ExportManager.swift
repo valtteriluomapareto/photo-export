@@ -1572,9 +1572,8 @@ final class ExportManager {
     if request.usesPlacementTitle { request.title = placement.displayName }
     var skippedCount = 0
     var shared = 0
-    let (newJobs, scannedCount) = try await planAssetsProgressively(
-      in: scope, placement: placement, request: request
-    ) { assets in
+    let (newJobs, scannedCount) = try await planAssetsProgressively(in: scope, generation: gen) {
+      assets in
       ExportJobPlanner.plan(
         assets: assets, placement: placement, request: request,
         onComplete: { asset, placement in
@@ -1784,7 +1783,7 @@ final class ExportManager {
       let variants = recordStoreRouter.variants(
         forAssetId: job.assetLocalIdentifier, placement: job.placement)
       copy.outputs = ExportCompletionPolicy.missingVariants(
-        required: job.requirements, variants: variants, hasAdjustments: job.profile.adjusted
+        required: job.requirements, variants: variants
       )
       .subtracting(job.sharedOutputs)
       if let target = job.retry {
@@ -1977,7 +1976,7 @@ final class ExportManager {
     var skippedCount = 0
     var shared = 0
     let (newJobs, scannedCount) = try await planAssetsProgressively(
-      in: .timeline(year: year, month: month), placement: placement, request: request
+      in: .timeline(year: year, month: month), generation: gen
     ) { assets in
       ExportJobPlanner.plan(
         assets: assets, placement: placement, request: request,
@@ -2018,8 +2017,7 @@ final class ExportManager {
     var undated = 0
     var shared = 0
     let (newJobs, scannedCount) = try await planAssetsProgressively(
-      in: .timeline(year: year, month: nil), placement: .timeline(year: year, month: 1),
-      request: request
+      in: .timeline(year: year, month: nil), generation: gen
     ) { assets in
       ExportJobPlanner.planTimelineYear(
         assets: assets, year: year, request: request, onUndated: { undated += 1 },
@@ -2056,7 +2054,7 @@ final class ExportManager {
       let variants = recordStoreRouter.variants(
         forAssetId: job.assetLocalIdentifier, placement: job.placement)
       let missing = ExportCompletionPolicy.missingVariants(
-        required: job.outputs, variants: variants, hasAdjustments: job.profile.adjusted)
+        required: job.outputs, variants: variants)
       job.requirements = job.outputs
       job.sharedOutputs = prior.intersection(missing)
       job.outputs = missing.subtracting(prior)
@@ -2076,16 +2074,11 @@ final class ExportManager {
 
   /// Preserve scope-atomic enqueue while keeping each planning turn small. Buffers
   /// and staged jobs remain lossless and can still grow to the size of the scope.
-  ///
-  /// The scan also settles older records of photos without edits, exported or not.
-  /// `placement` picks their store; Timeline finds records by photo, whatever the month.
   private func planAssetsProgressively(
-    in scope: PhotoFetchScope, placement: ExportPlacement, request: ExportRequest,
+    in scope: PhotoFetchScope, generation gen: Int,
     plan: ([AssetDescriptor]) -> [ExportJob]
   ) async throws -> (jobs: [ExportJob], scanned: Int) {
-    let gen = request.generation
     try throwIfCancelledOrStale(gen)
-    var unsettled: [String] = []
     var jobs: [ExportJob] = []
     var scanned = 0
     for try await batch in photoLibraryService.fetchAssetsProgressive(
@@ -2096,28 +2089,10 @@ final class ExportManager {
       var index = 0
       while index < batch.count {
         let end = min(index + 200, batch.count)
-        let assets = Array(batch[index..<end])
-        jobs.append(contentsOf: plan(assets))
-        for asset in assets where !asset.hasAdjustments {
-          let variants = recordStoreRouter.variants(forAssetId: asset.id, placement: placement)
-          if !variants.withUnknownEdits.isEmpty { unsettled.append(asset.id) }
-        }
+        jobs.append(contentsOf: plan(Array(batch[index..<end])))
         await Task.yield()
         try throwIfCancelledOrStale(gen)
         index = end
-      }
-    }
-    if !unsettled.isEmpty {
-      // Planning can overlap history maintenance, so write once here, admitted. A failure
-      // leaves the records for the next scan and doesn't stop this export.
-      do {
-        try await recordStoreRouter.withMutationAdmission(placement: placement) {
-          try checkRequest(request)
-          recordStoreRouter.markPrecedingEdits(assetIds: unsettled, placement: placement)
-        }
-      } catch {
-        logger.notice(
-          "Older records left for the next scan: \(String(describing: error), privacy: .private)")
       }
     }
     try throwIfCancelledOrStale(gen)
@@ -2454,10 +2429,9 @@ final class ExportManager {
       // consults other placements separately to avoid re-fetching from
       // PhotoKit when an asset is already exported elsewhere.
       let existingVariants = recordStoreRouter.variants(
-        forAssetId: descriptor.id, placement: job.placement
-      ).current(hasAdjustments: descriptor.hasAdjustments)
+        forAssetId: descriptor.id, placement: job.placement)
       var missing = ExportCompletionPolicy.missingVariants(
-        required: required, variants: existingVariants, hasAdjustments: descriptor.hasAdjustments
+        required: required, variants: existingVariants
       ).subtracting(reservations.sharedFailures(for: job))
       if let retry = job.retry {
         guard missing.contains(retry.variant) else { throw RetryTarget.Stale() }
@@ -3117,8 +3091,7 @@ final class ExportManager {
     let now = Date()
     let missing = ExportCompletionPolicy.missingVariants(
       required: required,
-      variants: recordStoreRouter.variants(forAssetId: asset.id, placement: placement),
-      hasAdjustments: asset.hasAdjustments)
+      variants: recordStoreRouter.variants(forAssetId: asset.id, placement: placement))
     let hasEligible = missing.contains { variant in
       check(asset.id, placement, variant, now)
     }
