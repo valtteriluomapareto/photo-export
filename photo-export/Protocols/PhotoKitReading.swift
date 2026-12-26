@@ -15,9 +15,12 @@ extension PhotoKitReading {
 struct PhotoKitAssetSnapshot: Sendable {
   let descriptor: AssetDescriptor
   let resources: [ResourceDescriptor]
+  /// Where Photos says the photo was taken.
+  var location: PhotoLocation?
 
   static func mapping(
-    _ asset: AssetDescriptor, resources: [ResourceDescriptor], livePhotosPaired: Bool
+    _ asset: AssetDescriptor, resources: [ResourceDescriptor], livePhotosPaired: Bool,
+    location: PhotoLocation? = nil
   ) -> Self {
     let original = ResourceSelection.selectOriginalResource(
       from: resources, mediaType: asset.mediaType)
@@ -32,7 +35,7 @@ struct PhotoKitAssetSnapshot: Sendable {
         pixelWidth: asset.pixelWidth, pixelHeight: asset.pixelHeight, duration: asset.duration,
         hasAdjustments: asset.hasAdjustments, originalUTI: original?.uniformTypeIdentifier,
         isLivePhoto: live),
-      resources: resources)
+      resources: resources, location: location)
   }
 }
 

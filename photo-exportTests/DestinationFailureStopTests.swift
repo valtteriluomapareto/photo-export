@@ -50,6 +50,7 @@ struct DestinationFailureStopTests {
     let files: FakeFileSystem
     let renderer = FakeMediaRenderer()
     let converter = FakeImageConverter()
+    let reader: LocatedPhotoReader
     let timeline: ExportRecordStore
     let collections: CollectionExportRecordStore
     let manager: ExportManager
@@ -59,7 +60,8 @@ struct DestinationFailureStopTests {
 
     init(
       collection: Bool = false, logIO: any JSONLRecordLogIO = ProductionJSONLRecordLogIO(),
-      files: FakeFileSystem = FakeFileSystem()
+      files: FakeFileSystem = FakeFileSystem(),
+      locationEmbedder: any LocationEmbedding = ProductionLocationEmbedder()
     ) async {
       self.collection = collection
       self.files = files
@@ -67,11 +69,13 @@ struct DestinationFailureStopTests {
       collections = CollectionExportRecordStore(baseDirectoryURL: root, recordLogIO: logIO)
       await timeline.configureAndWait(for: "A")
       await collections.configureAndWait(for: "A")
+      reader = LocatedPhotoReader(photos)
       manager = ExportManager(
-        photoLibraryService: photos, exportDestination: destination,
+        photoLibraryService: photos, photoKitReader: reader, exportDestination: destination,
         exportRecordStore: timeline, collectionExportRecordStore: collections,
         assetResourceWriter: writer, mediaRenderer: renderer, imageConverter: converter,
-        fileSystem: files, userDefaults: TestScratch.defaults(suiteName: suite))
+        locationEmbedder: locationEmbedder, fileSystem: files,
+        userDefaults: TestScratch.defaults(suiteName: suite))
       let date = Calendar.current.date(from: DateComponents(year: 2026, month: 9, day: 15))!
       let assets = ids.map { TestAssetFactory.makeAsset(id: $0, creationDate: date) }
       photos.assetsByYearMonth["2026-9"] = assets

@@ -9,10 +9,10 @@ struct ExportDestinationContext: Sendable {
   let directories: any ExportDirectoryResolving
   var folder: RecoveryFolder?
   var physicalFolder: RecoveryFolder?
-  var recoveryStage: RecoveryStage?
+  var recoveryStages: [RecoveryStage] = []
 
   func verifyRecoveryTarget() throws {
     try physicalFolder?.verifyPhysicalIdentity(at: root)
-    try recoveryStage?.validate()
+    for stage in recoveryStages { try stage.validate() }
   }
 }

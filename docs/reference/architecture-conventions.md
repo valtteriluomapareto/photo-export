@@ -599,6 +599,19 @@ name first, then ` (1)`, ` (2)`… (`FinalNamePlanner`, off the main actor throu
 - **Anything else** (other bytes, another size, empty, a link, a folder, claimed): try the
   next suffix.
 
+**Added locations.** With `embedLocation` on, `LocationEmbedding` writes a second stage when the
+location in Photos differs from the staged file's. `JPEGLocationEditor` changes only the EXIF
+block and the size that a multi-picture index stores for the main image, and gives the same
+output for the same input, so a later export can adopt the file. `_orig` files, videos and
+motion files are never changed. With **Include originals** on, an unedited photo's untouched
+stage is committed as `<main name>_orig.<ext>`: `FinalNamePlanner.planPair` accepts a candidate
+only when both names can be moved to or adopted, the `_orig` is moved first, and it moves back to
+its stage when the main file can't be committed. A slot with one fixed name whose `_orig` name
+is taken commits the untouched stage instead and records the location as `missing`. Shared
+albums never get an `_orig`. A file with an added location is never a reuse source, and a reuse
+copy whose size differs from the PhotoKit resource falls back to PhotoKit, since an import
+doesn't know that a file's location was added.
+
 The variant is marked in progress under the provisional name (the first candidate with
 nothing at it that no other record names, as before staging; `firstFreeURL(in:isClaimed:)`),
 so an interrupted export never leaves a second record naming another record's file. It is

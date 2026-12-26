@@ -28,10 +28,13 @@ struct ExportVariantRecord: Codable, Equatable {
   /// resolves to the bare placement path.
   var subfolder: String?
   var reason: ExportVariantReason?
+  /// What the export did about the location from Photos. `nil` when nothing was needed.
+  var location: ExportedLocation?
 
   init(
     filename: String?, status: ExportStatus, exportDate: Date?, lastError: String?,
-    subfolder: String? = nil, reason: ExportVariantReason? = nil
+    subfolder: String? = nil, reason: ExportVariantReason? = nil,
+    location: ExportedLocation? = nil
   ) {
     self.filename = filename
     self.status = status
@@ -39,13 +42,14 @@ struct ExportVariantRecord: Codable, Equatable {
     self.lastError = lastError
     self.subfolder = subfolder
     self.reason = reason
+    self.location = location
   }
 
   /// Interrupted recovery may retain an earlier success date; its failure time is unknown.
   var failureDate: Date? { status == .failed && reason != .interrupted ? exportDate : nil }
 
   private enum CodingKeys: String, CodingKey {
-    case filename, status, exportDate, lastError, subfolder, reason
+    case filename, status, exportDate, lastError, subfolder, reason, location
   }
 
   init(from decoder: Decoder) throws {
@@ -60,6 +64,9 @@ struct ExportVariantRecord: Codable, Equatable {
     } else {
       reason = status == .failed ? ExportVariantReason.decodeLegacy(message: lastError) : nil
     }
+    // A value from a newer version must not make the history unreadable.
+    let savedLocation = try container.decodeIfPresent(String.self, forKey: .location)
+    location = savedLocation.flatMap(ExportedLocation.init)
   }
 
   func encode(to encoder: Encoder) throws {
@@ -71,6 +78,7 @@ struct ExportVariantRecord: Codable, Equatable {
     try container.encodeIfPresent(subfolder, forKey: .subfolder)
     // Explicit null distinguishes new ordinary failures from legacy string sentinels.
     try container.encode(reason, forKey: .reason)
+    try container.encodeIfPresent(location, forKey: .location)
   }
 }
 

@@ -65,6 +65,7 @@ final class VariantExporter {
   /// the export pipeline owns the pricing decision; the protocol's
   /// `quality:` parameter is the seam.
   private static let heicJPEGQuality: Double = 0.85
+  private let locationEmbedder: any LocationEmbedding
   private let fileSystem: any FileSystemService
   private let finalNamePlanner: FinalNamePlanner
   private let exportDestination: any ExportDestination
@@ -122,6 +123,22 @@ final class VariantExporter {
     }
   }
 
+  /// A finished file waiting for its final commit.
+  private struct StagedFile: Sendable {
+    var url: URL
+    /// Photos' own bytes, saved as `_orig` next to a main file that no longer holds them.
+    var original: URL?
+    var location: ExportedLocation?
+  }
+
+  private struct CommitPlan {
+    let commit: FinalCommit
+    /// Moves the untouched original into place in the same commit. `nil` when there is none,
+    /// or an identical file already has its name.
+    var original: (from: URL, to: URL)?
+    var location: ExportedLocation?
+  }
+
   private enum CommitOutcome {
     case committed(filename: String)
     /// Another file held the name, or the file planned for adoption changed.
@@ -143,6 +160,7 @@ final class VariantExporter {
     assetResourceWriter: any AssetResourceWriter,
     mediaRenderer: any MediaRenderer,
     imageConverter: any ImageConverter,
+    locationEmbedder: any LocationEmbedding = ProductionLocationEmbedder(),
     fileSystem: any FileSystemService,
     exportDestination: any ExportDestination,
     finalNamePlanner: FinalNamePlanner? = nil,
@@ -155,6 +173,7 @@ final class VariantExporter {
     self.assetResourceWriter = assetResourceWriter
     self.mediaRenderer = mediaRenderer
     self.imageConverter = imageConverter
+    self.locationEmbedder = locationEmbedder
     self.fileSystem = fileSystem
     self.finalNamePlanner = finalNamePlanner ?? FinalNamePlanner(fileSystem: fileSystem)
     self.exportDestination = exportDestination
@@ -173,6 +192,9 @@ final class VariantExporter {
   ///
   /// `mayAdoptExisting` is false for an image whose paired video is written next at its
   /// stem: adopting the image could leave the video's name taken and split the pair.
+  ///
+  /// `location` is where Photos says the photo was taken. With `embedLocation` on, it is added
+  /// to a main image that lacks it, and never to an `_orig` file or a video.
   func exportSingleVariant(
     variant: ExportVariant,
     descriptor: AssetDescriptor,
@@ -187,6 +209,7 @@ final class VariantExporter {
     subfolder: String? = nil,
     acceptsEditedFallback: Bool = false,
     mayAdoptExisting: Bool = true,
+    location: PhotoLocation? = nil,
     effects: ExportJobEffects? = nil,
     context capturedContext: ExportDestinationContext? = nil
   ) async throws -> String? {
@@ -269,7 +292,7 @@ final class VariantExporter {
 
     if prepared.isInterrupted {
       switch try await commitFile(
-        .interrupted(finalURL), slot: slot, descriptor: descriptor, job: job,
+        CommitPlan(commit: .interrupted(finalURL)), slot: slot, descriptor: descriptor, job: job,
         variant: variant, relPath: relPath, subfolder: subfolder,
         acceptsEditedFallback: acceptsEditedFallback, context: context)
       {
@@ -316,7 +339,8 @@ final class VariantExporter {
     let producerDirectory =
       context.physicalFolder == nil ? destDir : fileSystem.recoveryTemporaryDirectory
     let tempURL = producerDirectory.appendingPathComponent(".photo-export-\(UUID().uuidString).tmp")
-    var delivered: RecoveryStage?
+    let locatedURL = tempURL.appendingPathExtension("location")
+    var delivered: [RecoveryStage] = []
     var producing = true
     @MainActor func writeAndCommit() async throws -> String? {
       try checkOwnership(context, placement: job.placement)
@@ -356,6 +380,8 @@ final class VariantExporter {
         // originally put it.
         let sourceRelPath = reuseSource.relativePath
         let sourceURL = reuseSource.url
+        let expectedSize: Int64? =
+          if case .resource(let resource) = producer { resource.fileSize } else { nil }
         do {
           // Wait for physical IO even on cancellation. The surrounding export owns
           // security-scoped access until this continuation finishes.
@@ -366,6 +392,8 @@ final class VariantExporter {
               guard let size = try fileSystem.regularFileSize(at: tempURL), size > 0 else {
                 throw CocoaError(.fileReadCorruptFile)
               }
+              // An imported file can have an added location that its record doesn't mention.
+              if let expectedSize, size != expectedSize { throw CocoaError(.fileReadCorruptFile) }
             }
           }
           try checkOwnership(context, placement: job.placement)
@@ -488,18 +516,50 @@ final class VariantExporter {
       // can prevent a partial final file only when cancellation is checked before the move.
       try checkOwnership(context, placement: job.placement)
 
+      var staged = StagedFile(url: tempURL)
+      let isUntouchedOriginal = variant == .original && pairOriginalWithSuffix
+      if job.settings.embedLocation, let location, descriptor.mediaType == .image,
+        !variant.isPairedVideo, !isUntouchedOriginal
+      {
+        let outcome = try await destinationIO.run { [locationEmbedder] in
+          try locationEmbedder.embed(location, from: tempURL, to: locatedURL)
+        }
+        try checkOwnership(context, placement: job.placement)
+        switch outcome {
+        case .unchanged:
+          break
+        case .unsupported:
+          staged.location = .missing
+        case .embedded:
+          staged.url = locatedURL
+          staged.location = .embedded
+          // Shared albums hold a reduced copy, so there is no original to keep.
+          if variant == .original, job.selection == .editedWithOriginals,
+            job.placement.kind.variantPolicy == .standard
+          {
+            staged.original = tempURL
+          }
+        }
+      }
+
       producing = false
       if let folder = context.physicalFolder {
-        delivered = try await destinationIO.run { [fileSystem] in
-          try fileSystem.stageForRecovery(
-            source: tempURL, directory: destDir, root: context.root, folder: folder)
+        func deliver(_ source: URL) async throws -> URL {
+          let stage = try await destinationIO.run { [fileSystem] in
+            try fileSystem.stageForRecovery(
+              source: source, directory: destDir, root: context.root, folder: folder)
+          }
+          delivered.append(stage)
+          return stage.url
         }
+        staged.url = try await deliver(staged.url)
+        if let original = staged.original { staged.original = try await deliver(original) }
         try checkOwnership(context, placement: job.placement)
       }
       var commitContext = context
-      commitContext.recoveryStage = delivered
+      commitContext.recoveryStages = delivered
       let committedName = try await commitStaged(
-        delivered?.url ?? tempURL, slot: slot, markedName: finalURL.lastPathComponent,
+        staged, slot: slot, markedName: finalURL.lastPathComponent,
         descriptor: descriptor,
         job: job, variant: variant, relPath: relPath, subfolder: subfolder,
         acceptsEditedFallback: acceptsEditedFallback, mayAdoptExisting: mayAdoptExisting,
@@ -525,9 +585,9 @@ final class VariantExporter {
     // Physical cleanup finishes while the caller still owns destination access, even
     // when cancellation or an obsolete generation ended the producer.
     try await destinationIO.run { [fileSystem, delivered] in
-      delivered?.remove()
-      if fileSystem.fileExists(atPath: tempURL.path) {
-        try? fileSystem.removeItem(at: tempURL)
+      for stage in delivered { stage.remove() }
+      for url in [tempURL, locatedURL] where fileSystem.fileExists(atPath: url.path) {
+        try? fileSystem.removeItem(at: url)
       }
       try context.physicalFolder?.verifyPhysicalIdentity(at: context.root)
     }
@@ -666,7 +726,7 @@ final class VariantExporter {
   /// again from the start; a `.refuse` slot fails as a collision. Each plan that picks a
   /// different name re-marks the variant in progress under it.
   private func commitStaged(
-    _ stagedURL: URL, slot: ExportDestinationResolver.Slot, markedName: String,
+    _ staged: StagedFile, slot: ExportDestinationResolver.Slot, markedName: String,
     descriptor: AssetDescriptor, job: ExportManager.ExportJob, variant: ExportVariant,
     relPath: String, subfolder: String?, acceptsEditedFallback: Bool, mayAdoptExisting: Bool,
     effects: ExportJobEffects?, context: ExportDestinationContext
@@ -679,10 +739,11 @@ final class VariantExporter {
       if context.physicalFolder != nil {
         try await destinationIO.run { try context.verifyRecoveryTarget() }
       }
-      let commit = try await planCommit(
-        stagedURL, slot: slot, descriptor: descriptor, job: job, variant: variant,
+      let plan = try await planCommit(
+        staged, slot: slot, descriptor: descriptor, job: job, variant: variant,
         subfolder: subfolder, mayAdopt: mayAdoptExisting, generation: gen,
         destinationIO: destinationIO)
+      let commit = plan.commit
       try checkOwnership(context, placement: job.placement)
       if commit.recordedName != markedName {
         host?.setCurrentAssetFilename(commit.recordedName)
@@ -710,7 +771,7 @@ final class VariantExporter {
         continue
       }
       switch try await commitFile(
-        commit, slot: slot, descriptor: descriptor, job: job, variant: variant,
+        plan, slot: slot, descriptor: descriptor, job: job, variant: variant,
         relPath: relPath, subfolder: subfolder, acceptsEditedFallback: acceptsEditedFallback,
         context: context)
       {
@@ -720,9 +781,11 @@ final class VariantExporter {
           logger.info(
             "Adopted existing identical \(filename, privacy: .private) for id: \(descriptor.id, privacy: .private) variant: \(variant.rawValue, privacy: .private)"
           )
+          if plan.original != nil { effects?.wrote = true }
         } else {
           effects?.wrote = true
         }
+        if plan.location == .missing { effects?.missingLocation = true }
         return filename
       case .collision(let error):
         guard case .suffix = slot.policy else { throw error }
@@ -748,49 +811,71 @@ final class VariantExporter {
   /// Walks the slot off the main actor. Physical reads finish before this returns, even
   /// after cancellation, because the surrounding export holds scoped access until then.
   private func planCommit(
-    _ stagedURL: URL, slot: ExportDestinationResolver.Slot, descriptor: AssetDescriptor,
+    _ staged: StagedFile, slot: ExportDestinationResolver.Slot, descriptor: AssetDescriptor,
     job: ExportManager.ExportJob, variant: ExportVariant, subfolder: String?, mayAdopt: Bool,
     generation gen: Int, destinationIO: any DestinationIOExecuting
-  ) async throws -> FinalCommit {
+  ) async throws -> CommitPlan {
     // A `.refuse` slot has one name, so there is nothing to plan off the main actor.
-    guard case .suffix = slot.policy else { return .move(from: stagedURL, to: slot.naturalURL) }
+    if case .refuse = slot.policy, staged.original == nil {
+      return CommitPlan(
+        commit: .move(from: staged.url, to: slot.naturalURL), location: staged.location)
+    }
     let planner = finalNamePlanner
     let router = recordStoreRouter
     let coordinator = queueCoordinator
     let placement = job.placement
     let assetId = descriptor.id
-    let result: Result<FinalNamePlanner.Plan, Error> = await runDetached(priority: .utility) {
+    let isClaimed: @Sendable (String) async -> Bool = { name in
+      await router.isFilenameClaimed(
+        name, placement: placement, subfolder: subfolder, exceptVariant: variant, of: assetId)
+    }
+    let shouldStop: @Sendable () async -> Bool = { await coordinator?.isCurrent(gen) != true }
+    let result: Result<FinalNamePlanner.PairPlan, Error> = await runDetached(priority: .utility) {
       do {
-        return .success(
-          try await planner.plan(
-            slot: slot, stagedURL: stagedURL, mayAdopt: mayAdopt, destinationIO: destinationIO,
-            isClaimed: { name in
-              await router.isFilenameClaimed(
-                name, placement: placement, subfolder: subfolder, exceptVariant: variant,
-                of: assetId)
-            },
-            shouldStop: { await coordinator?.isCurrent(gen) != true }))
+        if let original = staged.original {
+          return .success(
+            try await planner.planPair(
+              slot: slot, stagedURL: staged.url, originalURL: original, mayAdopt: mayAdopt,
+              destinationIO: destinationIO, isClaimed: isClaimed, shouldStop: shouldStop))
+        }
+        let main = try await planner.plan(
+          slot: slot, stagedURL: staged.url, mayAdopt: mayAdopt, destinationIO: destinationIO,
+          isClaimed: isClaimed, shouldStop: shouldStop)
+        return .success(.init(main: main, original: nil))
       } catch {
         return .failure(error)
       }
     }
     try queueCoordinator?.throwIfCancelledOrStale(gen)
-    switch try result.get() {
-    case .move(let url):
-      return .move(from: stagedURL, to: url)
-    case .adopt(let url, let storedName, let identity):
-      return .adopt(url, storedName: storedName, identity: identity)
+    let pair = try result.get()
+    if let original = staged.original, pair.original == nil {
+      // The main file can't take another name, and its `_orig` name is taken. Save Photos' own
+      // bytes, so the photo is backed up and no original is lost.
+      return CommitPlan(commit: .move(from: original, to: pair.main.url), location: .missing)
     }
+    let commit: FinalCommit =
+      switch pair.main {
+      case .move(let url): .move(from: staged.url, to: url)
+      case .adopt(let url, let storedName, let identity):
+        .adopt(url, storedName: storedName, identity: identity)
+      }
+    var plan = CommitPlan(commit: commit, location: staged.location)
+    if let original = staged.original, case .move(let url) = pair.original {
+      plan.original = (from: original, to: url)
+    }
+    return plan
   }
 
   /// An interrupted paired slot is acknowledged through the same bounded commit and
   /// captured-destination barrier as a newly moved file. An adopted file is acknowledged
   /// once `lstat` shows it unchanged since its bytes were compared; it gets no timestamps.
   private func commitFile(
-    _ commit: FinalCommit, slot: ExportDestinationResolver.Slot, descriptor: AssetDescriptor,
+    _ plan: CommitPlan, slot: ExportDestinationResolver.Slot, descriptor: AssetDescriptor,
     job: ExportManager.ExportJob, variant: ExportVariant, relPath: String, subfolder: String?,
     acceptsEditedFallback: Bool, context: ExportDestinationContext
   ) async throws -> CommitOutcome {
+    let commit = plan.commit
+    let original = plan.original
     let destinationIO = context.io
     let task: Task<Result<CommitOutcome, Error>, Never>
     do {
@@ -809,6 +894,7 @@ final class VariantExporter {
         let acknowledge = try recordStoreRouter.captureFinalCommit(
           assetId: descriptor.id, placement: job.placement, variant: variant,
           relPath: relPath, subfolder: subfolder, acceptsEditedFallback: acceptsEditedFallback,
+          location: plan.location,
           onDurable: { job.request.outstandingOutputs?.remove(variant) })
         let task = Task { [fileSystem] () -> Result<CommitOutcome, Error> in
           defer { finalCommitTask = nil }
@@ -817,7 +903,9 @@ final class VariantExporter {
             case .move(let stage, let url):
               try await destinationIO.run {
                 try context.verifyRecoveryTarget()
-                try fileSystem.moveItemAtomically(from: stage, to: url)
+                try Self.commit(original: original, in: fileSystem) {
+                  try fileSystem.moveItemAtomically(from: stage, to: url)
+                }
               }
             case .adopt(let url, _, let identity):
               // A lookup error counts as a change: the variant plans again, and the planning
@@ -827,6 +915,12 @@ final class VariantExporter {
                 return try? fileSystem.itemIdentity(at: url)
               }
               guard current == identity else { throw FileIOService.destinationExistsError() }
+              if let original {
+                try await destinationIO.run {
+                  try context.verifyRecoveryTarget()
+                  try fileSystem.moveItemAtomically(from: original.from, to: original.to)
+                }
+              }
             case .interrupted:
               if let folder = context.physicalFolder {
                 try await destinationIO.run { try folder.verifyPhysicalIdentity(at: context.root) }
@@ -841,20 +935,20 @@ final class VariantExporter {
           }
           // The file is now committed. Finish this bounded acknowledgement even when
           // its run was cancelled or its store switched destinations during physical IO.
+          var written = [original?.to].compactMap { $0 }
           switch commit {
-          case .move(_, let url), .interrupted(let url):
-            if let createdAt = descriptor.creationDate {
-              await destinationIO.run {
-                if let folder = context.physicalFolder,
-                  !folder.matches(RecoveryFolder.inspect(context.root))
-                {
-                  return
-                }
-                fileSystem.applyTimestamps(creationDate: createdAt, to: url)
+          case .move(_, let url), .interrupted(let url): written.append(url)
+          case .adopt: break
+          }
+          if let createdAt = descriptor.creationDate, !written.isEmpty {
+            await destinationIO.run { [written] in
+              if let folder = context.physicalFolder,
+                !folder.matches(RecoveryFolder.inspect(context.root))
+              {
+                return
               }
+              for url in written { fileSystem.applyTimestamps(creationDate: createdAt, to: url) }
             }
-          case .adopt:
-            break
           }
           await acknowledge(commit.recordedName)
           if case .move = commit { job.request.committedAsset = descriptor.id }
@@ -870,6 +964,22 @@ final class VariantExporter {
     // Stale errors and successes cannot reach replacement bookkeeping or UI.
     try checkOwnership(context, placement: job.placement)
     return try result.get()
+  }
+
+  /// Puts the untouched original in place before the main file, so a main file with an added
+  /// location is never there without it. If the main file then can't be committed, the
+  /// original goes back to its stage for the next attempt. One left behind by a crash is
+  /// identical, so the next export uses it.
+  private nonisolated static func commit(
+    original: (from: URL, to: URL)?, in fileSystem: any FileSystemService, main: () throws -> Void
+  ) throws {
+    if let original { try fileSystem.moveItemAtomically(from: original.from, to: original.to) }
+    do {
+      try main()
+    } catch {
+      if let original { try? fileSystem.moveItemAtomically(from: original.to, to: original.from) }
+      throw error
+    }
   }
 
   private func verifiedInterruptedFilename(

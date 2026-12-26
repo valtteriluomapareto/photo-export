@@ -2,8 +2,8 @@ import SwiftUI
 
 /// Settings → Advanced tab. Houses mode-setting export-format options that
 /// affect every future run rather than the immediate action: `Include
-/// originals`, `Convert HEIC to JPEG`, and `Export
-/// Live Photos as paired image + video`. The first two previously
+/// originals`, `Convert HEIC to JPEG`, `Export Live Photos as paired image +
+/// video`, and the location to add from Photos. The first two previously
 /// lived in the toolbar's Format menu, where a SwiftUI `Menu`'s inability to
 /// surface per-item tooltips meant the deferred-semantics caveats were
 /// invisible. Migrating to Settings gives each toggle a caption-style
@@ -28,6 +28,10 @@ struct AdvancedSettingsView: View {
         includeOriginalsRow
         convertHEICToJPEGRow
         livePhotosPairedRow
+      }
+
+      Section("Metadata") {
+        locationRow
       }
 
       Section("Organization") {
@@ -77,6 +81,19 @@ struct AdvancedSettingsView: View {
     .disabled(exportManager.hasActiveExportWork)
   }
 
+  private var locationRow: some View {
+    Toggle(isOn: Bindable(exportManager).embedLocation) {
+      VStack(alignment: .leading, spacing: 4) {
+        Text("Location")
+        Text(locationDescription)
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+    }
+    .disabled(exportManager.hasActiveExportWork)
+  }
+
   private var videoLayoutRow: some View {
     Toggle(
       isOn: Binding(
@@ -102,7 +119,7 @@ struct AdvancedSettingsView: View {
       + "On: edited photos additionally write a `_orig` companion holding "
       + "the unmodified original bytes — e.g. `IMG_0001.JPG` (the edit) "
       + "next to `IMG_0001_orig.HEIC` (the original). Unedited photos still "
-      + "produce a single file."
+      + "produce a single file, unless Location below adds something to it."
   }
 
   private var convertHEICToJPEGDescription: String {
@@ -123,6 +140,16 @@ struct AdvancedSettingsView: View {
       + "when this is on.\n\n"
       + "Shared-album Live Photos stay still-only — Apple doesn't expose "
       + "their paired video resource."
+  }
+
+  private var locationDescription: String {
+    "Saves the location shown in Photos into exported JPEGs when the file has a different one "
+      + "or none. It can reveal where someone was, so think about who can open the files.\n\n"
+      + "With Include originals on, each photo that gets a location also keeps its unmodified "
+      + "file as `_orig`, which uses more space.\n\n"
+      + "Applies to new exports only, and to JPEG photos, including those converted from HEIC. "
+      + "Other photos and videos are exported unchanged. A location removed in Photos can stay "
+      + "in the file."
   }
 
   private var videoLayoutDescription: String {

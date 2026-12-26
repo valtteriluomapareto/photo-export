@@ -487,6 +487,46 @@ struct DriveRecoveryTests {
     await f.close()
   }
 
+  /// Both files of a photo with an added location go through the verified folder.
+  @Test func recoveredPhotoKeepsItsLocationAndItsOriginal() async throws {
+    let embedder = FakeLocationEmbedder()
+    let f = await Fixture(locationEmbedder: embedder)
+    let location = try #require(PhotoLocation(latitude: 60.1699, longitude: 24.9384))
+    f.reader.locations = ["asset-0": location]
+    f.manager.embedLocation = true
+    f.manager.includeOriginals = true
+    let root = f.destination.rootURL
+    f.destination.verifiesPhysicalFolder = true
+    f.destination.recoveryFolder = RecoveryFolder.inspect(root)
+    f.photos.assetsByYearMonth["2026-9"] = Array(
+      try #require(f.photos.assetsByYearMonth["2026-9"]).prefix(1))
+    f.writer.writeError = CocoaError(.fileWriteOutOfSpace)
+    f.start()
+    for task in f.manager.currentPreparationTasks { await task.value }
+    await f.manager.currentTask?.value
+    await f.manager.recovery.settlement?.value
+    try #require(f.manager.recovery.reason == .full)
+    f.writer.writeError = nil
+    await f.manager.checkRecovery(resume: false)
+    await f.manager.checkRecovery(resume: true)
+    await f.manager.currentTask?.value
+    await f.manager.recovery.settlement?.value
+    let write = try #require(f.writer.writeCalls.last)
+    let folder = root.appendingPathComponent(f.placement.relativePath)
+    let original = FakeAssetResourceWriter.content(for: write.resource, assetId: write.assetId)
+    #expect(
+      Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)) == [
+        "asset-0.JPG", "asset-0_orig.JPG",
+      ])
+    #expect(
+      try Data(contentsOf: folder.appendingPathComponent("asset-0.JPG"))
+        == original + FakeLocationEmbedder.marker(location))
+    #expect(
+      try Data(contentsOf: folder.appendingPathComponent("asset-0_orig.JPG")) == original)
+    #expect(!FileManager.default.fileExists(atPath: write.url.path))
+    await f.close()
+  }
+
   @Test(arguments: [false, true])
   func recoveredConversionAndRenderCleanUpAfterFolderSwap(render: Bool) async throws {
     let f = await Fixture()

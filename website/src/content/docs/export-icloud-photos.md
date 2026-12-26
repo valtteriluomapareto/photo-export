@@ -46,10 +46,11 @@ folders; Shared Albums follow the same rule. Previously tracked folders keep the
 For an older mixed backup, export the affected albums to a **new empty destination folder**
 and retain the old backup until the new copies are verified. See [album folder names](/photo-export/features/#album-folder-names).
 
-Once you've picked a scope, decide what to write. Open **Settings → Advanced** (Cmd+, or the toolbar's Settings cog) for three toggles:
+Once you've picked a scope, decide what to write. Open **Settings → Advanced** (Cmd+, or the toolbar's Settings cog) for these toggles:
 
 - **Include originals for edited photos** — off (default) exports one file per photo, in the version Photos shows. Edited photos write the edit; unedited photos write the original. On adds a `_orig` companion (e.g. `IMG_0001_orig.HEIC`) for any photo with edits in Photos so you keep a copy of the original bytes.
 - **Convert HEIC to JPEG** — off (default) preserves HEIC and HEIF captures in their original format. On re-encodes HEIC captures as high-quality JPEG on export, useful for older photo viewers. Non-HEIC photos are unaffected. Each export keeps its starting setting through iCloud downloads and pauses. To add JPEG copies of unedited HEIC originals, enable conversion and export the selection again. Existing files stay in place. Edits already exported to that location remain complete.
+- **Location** — off (default) exports files with the location they already have. On saves the location shown in Photos into exported JPEGs when it differs. See [Location](/photo-export/features/#location) before turning it on, since it can reveal where someone was.
 - **Separate videos into a subfolder** — off (default) keeps photos and videos in the same month or album folder. On routes standalone videos into a `videos/` subfolder (e.g. `2026/03/videos/IMG_0002.MOV`) so a backup doesn't mix `.JPG` and `.MOV` files together. The paired video of a Live Photo stays next to its still. Applies to new exports — videos already on disk stay where they are; turning this on later produces a mixed layout until you re-export the affected months.
 
 Then export:

@@ -32,6 +32,20 @@ struct AssetDetailStatusRowTests {
         == [.init(text: "Shared copy: Exported", color: .primary)])
   }
 
+  @Test func savedFileWithoutItsLocationSaysSo() {
+    var saved = record(.done)
+    saved.location = .missing
+    #expect(
+      AssetDetailStatusRow.rows(
+        asset: TestAssetFactory.makeAsset(), kind: .timeline, variants: [.original: saved])
+        == [.init(text: "Original: Exported · Location couldn’t be added", color: .primary)])
+    saved.location = .embedded
+    #expect(
+      AssetDetailStatusRow.rows(
+        asset: TestAssetFactory.makeAsset(), kind: .timeline, variants: [.original: saved])
+        == [.init(text: "Original: Exported", color: .primary)])
+  }
+
   @Test func recordedVersionsRemainVisibleWhenPhotosReportsNoEditOrLivePhoto() {
     let asset = TestAssetFactory.makeAsset()
     #expect(

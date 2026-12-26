@@ -83,7 +83,8 @@ struct AssetDetailStatusRow: Equatable {
     switch variant.status {
     case .done:
       let suffix = variant.exportDate.map { " " + Self.dateTimeFormatter.string(from: $0) } ?? ""
-      return Self(text: "\(label): Exported\(suffix)", color: .primary)
+      let note = variant.location == .missing ? " · Location couldn’t be added" : ""
+      return Self(text: "\(label): Exported\(suffix)\(note)", color: .primary)
     case .inProgress:
       return Self(text: "\(label): Pending", color: .primary)
     case .failed:

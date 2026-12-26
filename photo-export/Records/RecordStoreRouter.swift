@@ -208,18 +208,21 @@ final class RecordStoreRouter {
   /// acknowledgement takes the committed filename, or `nil` when nothing was committed.
   func captureFinalCommit(
     assetId: String, placement: ExportPlacement, variant: ExportVariant,
-    relPath: String, subfolder: String?, acceptsEditedFallback: Bool, onDurable: (() -> Void)? = nil
+    relPath: String, subfolder: String?, acceptsEditedFallback: Bool,
+    location: ExportedLocation? = nil, onDurable: (() -> Void)? = nil
   ) throws -> (_ finalFilename: String?) async -> Void {
     switch placement.kind {
     case .timeline:
       let (year, month) = placement.timelineYearMonth ?? (0, 0)
       return try timelineStore.captureFinalCommit(
         assetId: assetId, variant: variant, year: year, month: month, relPath: relPath,
-        subfolder: subfolder, acceptsEditedFallback: acceptsEditedFallback, onDurable: onDurable)
+        subfolder: subfolder, acceptsEditedFallback: acceptsEditedFallback,
+        location: location, onDurable: onDurable)
     case .favorites, .album, .sharedAlbum:
       return try collectionStore.captureFinalCommit(
         assetId: assetId, variant: variant, placement: placement,
-        subfolder: subfolder, acceptsEditedFallback: acceptsEditedFallback, onDurable: onDurable)
+        subfolder: subfolder, acceptsEditedFallback: acceptsEditedFallback,
+        location: location, onDurable: onDurable)
     }
   }
 
@@ -301,7 +304,7 @@ final class RecordStoreRouter {
     {
       if let record = timelineStore.exportInfo(assetId: assetId),
         let variantRec = record.variants[variant],
-        variantRec.status == .done,
+        variantRec.status == .done, variantRec.location != .embedded,
         let filename = variantRec.filename, acceptsFilename(filename)
       {
         let placement = ExportPlacement.timeline(year: record.year, month: record.month)
@@ -323,7 +326,7 @@ final class RecordStoreRouter {
         let body = collectionStore.recordBodies[placementId],
         let assetBody = body[assetId],
         let variantRec = assetBody.variants[variant.rawValue],
-        variantRec.status == .done,
+        variantRec.status == .done, variantRec.location != .embedded,
         let filename = variantRec.filename, acceptsFilename(filename)
       else { continue }
       return ReuseSource(

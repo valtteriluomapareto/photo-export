@@ -614,8 +614,55 @@ struct BackupScanner {
         result.unmatched.append(file)
       }
     }
+    recognizeAddedLocations(&result)
     pairMotionWithEditedStills(&result.matched, files: files)
     return result
+  }
+
+  /// An unedited photo exported with a location added has Photos' own file next to it as
+  /// `_orig`. After a later edit in Photos, the pair is named like an edit and its original.
+  /// Taking it for that would mark an edit as exported that isn't in the backup, so compare
+  /// the two files' contents.
+  private static func recognizeAddedLocations(_ result: inout MatchResult) {
+    func location(of file: ScannedFile, stem: String) -> [String] {
+      [file.url.deletingLastPathComponent().path, stem.lowercased()]
+    }
+    func stem(_ file: ScannedFile) -> String {
+      (file.filename as NSString).deletingPathExtension
+    }
+    func isJPEG(_ file: ScannedFile) -> Bool { ["jpg", "jpeg"].contains(file.fileExtension) }
+
+    let originals = Dictionary(
+      result.matched.compactMap { match -> ([String], MatchedExportFile)? in
+        guard match.variant == .original, isJPEG(match.file),
+          let parsed = ExportFilenamePolicy.parseOriginalCandidate(filename: match.file.filename)
+        else { return nil }
+        return (location(of: match.file, stem: parsed.groupStem), match)
+      }, uniquingKeysWith: { first, _ in first })
+    guard !originals.isEmpty else { return }
+
+    var untouched = Set<URL>()
+    for (index, match) in result.matched.enumerated()
+    where match.variant == .edited && isJPEG(match.file) {
+      guard let original = originals[location(of: match.file, stem: stem(match.file))],
+        original.asset.id == match.asset.id,
+        let size = match.file.fileSize, let originalSize = original.file.fileSize,
+        max(size, originalSize) - min(size, originalSize) <= JPEGLocationEditor.maximumGrowth,
+        let data = try? Data(contentsOf: match.file.url),
+        let originalData = try? Data(contentsOf: original.file.url),
+        JPEGLocationEditor.differOnlyInLocation(data, originalData)
+      else { continue }
+      untouched.insert(original.file.url)
+      result.matched[index].variant = .original
+      for (index, motion) in result.matched.enumerated()
+      where motion.variant == .editedPairedVideo && motion.asset.id == match.asset.id
+        && stem(motion.file).lowercased() == stem(match.file).lowercased()
+      {
+        result.matched[index].variant = .originalPairedVideo
+      }
+    }
+    result.unmatched += result.matched.filter { untouched.contains($0.file.url) }.map(\.file)
+    result.matched.removeAll { untouched.contains($0.file.url) }
   }
 
   /// An edited or converted Live Photo exported without its original has its motion file next
@@ -928,9 +975,21 @@ struct BackupScanner {
         }
         let variant: ExportVariant =
           hasOrigSibling ? .editedPairedVideo : .originalPairedVideo
-        return narrow(
+        let outcome = narrow(
           file: file, candidates: pairedCandidates,
           assetById: assetById, variant: variant)
+        // A photo that is neither edited nor converted has an `_orig` only because a location
+        // was added to its main file, and its video belongs to that file.
+        if case .matched(var match) = outcome,
+          pairedCandidates.contains(where: {
+            $0.localIdentifier == match.asset.id && !$0.hasAdjustments
+              && $0.convertedStemLowercased == nil
+          })
+        {
+          match.variant = .originalPairedVideo
+          return .matched(match)
+        }
+        return outcome
       }
     }
 

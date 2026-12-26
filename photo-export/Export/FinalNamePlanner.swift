@@ -20,6 +20,20 @@ struct FinalNamePlanner: Sendable {
     case move(URL)
     /// `storedName` is the existing file's name as its folder spells it.
     case adopt(URL, storedName: String, identity: FileItemIdentity)
+
+    var url: URL {
+      switch self {
+      case .move(let url), .adopt(let url, _, _): url
+      }
+    }
+  }
+
+  /// A main file and the untouched original saved next to it.
+  struct PairPlan: Equatable, Sendable {
+    let main: Plan
+    /// `nil` when the main file has only one possible name and another file holds the
+    /// original's.
+    let original: Plan?
   }
 
   /// The head and tail reads, small because most mismatches show in one of them.
@@ -60,38 +74,90 @@ struct FinalNamePlanner: Sendable {
     shouldStop: @Sendable () async -> Bool
   ) async throws -> Plan {
     guard case .suffix = slot.policy else { return .move(slot.naturalURL) }
-    try Task.checkCancellation()
-    let stagedSize = try await destinationIO.run {
-      try fileSystem.itemIdentity(at: stagedURL)?.size ?? 0
-    }
+    let stagedSize = try await size(of: stagedURL, destinationIO)
     var index = 0
     while let candidate = slot.candidate(index) {
-      try Task.checkCancellation()
-      let identity = try await destinationIO.run { try fileSystem.itemIdentity(at: candidate) }
-      try Task.checkCancellation()
-      guard let identity else {
-        let claimed = await isClaimed(candidate.lastPathComponent)
-        try Task.checkCancellation()
-        if !claimed { return .move(candidate) }
-        index += 1
-        continue
-      }
-      // A second hard link would leave two names for one file; another record could claim
-      // the other.
-      if mayAdopt, identity.isRegularFile, identity.linkCount == 1, identity.size > 0,
-        identity.size == stagedSize,
-        await !isClaimed(candidate.lastPathComponent),
-        try await contentsEqual(
-          stagedURL, candidate, size: identity.size, destinationIO: destinationIO,
-          shouldStop: shouldStop),
-        let storedName = await destinationIO.run({ storedName(of: candidate) })
+      if let plan = try await plan(
+        candidate, for: stagedURL, size: stagedSize, mayAdopt: mayAdopt,
+        destinationIO: destinationIO, isClaimed: isClaimed, shouldStop: shouldStop)
       {
-        try Task.checkCancellation()
-        return .adopt(candidate, storedName: storedName, identity: identity)
+        return plan
       }
       index += 1
     }
     throw FileIOService.destinationExistsError()
+  }
+
+  /// Plans a main file together with the untouched original saved as `_orig` next to it. A
+  /// `.suffix` candidate is chosen only when both names can be used.
+  func planPair(
+    slot: ExportDestinationResolver.Slot, stagedURL: URL, originalURL: URL, mayAdopt: Bool = true,
+    destinationIO: any DestinationIOExecuting = DestinationIO(),
+    isClaimed: @Sendable (String) async -> Bool,
+    shouldStop: @Sendable () async -> Bool
+  ) async throws -> PairPlan {
+    let stagedSize = try await size(of: stagedURL, destinationIO)
+    let originalSize = try await size(of: originalURL, destinationIO)
+    func original(nextTo main: URL) async throws -> Plan? {
+      let name = ExportFilenamePolicy.originalFilename(
+        stem: main.deletingPathExtension().lastPathComponent, ext: main.pathExtension,
+        withSuffix: true)
+      return try await plan(
+        main.deletingLastPathComponent().appendingPathComponent(name), for: originalURL,
+        size: originalSize, mayAdopt: true, destinationIO: destinationIO, isClaimed: isClaimed,
+        shouldStop: shouldStop)
+    }
+    guard case .suffix = slot.policy else {
+      return PairPlan(
+        main: .move(slot.naturalURL), original: try await original(nextTo: slot.naturalURL))
+    }
+    var index = 0
+    while let candidate = slot.candidate(index) {
+      if let main = try await plan(
+        candidate, for: stagedURL, size: stagedSize, mayAdopt: mayAdopt,
+        destinationIO: destinationIO, isClaimed: isClaimed, shouldStop: shouldStop),
+        let original = try await original(nextTo: candidate)
+      {
+        return PairPlan(main: main, original: original)
+      }
+      index += 1
+    }
+    throw FileIOService.destinationExistsError()
+  }
+
+  private func size(of stagedURL: URL, _ destinationIO: any DestinationIOExecuting) async throws
+    -> Int64
+  {
+    try Task.checkCancellation()
+    return try await destinationIO.run { try fileSystem.itemIdentity(at: stagedURL)?.size ?? 0 }
+  }
+
+  /// How the staged file can use `candidate`, or `nil` when another file or record holds it.
+  private func plan(
+    _ candidate: URL, for stagedURL: URL, size stagedSize: Int64, mayAdopt: Bool,
+    destinationIO: any DestinationIOExecuting, isClaimed: @Sendable (String) async -> Bool,
+    shouldStop: @Sendable () async -> Bool
+  ) async throws -> Plan? {
+    try Task.checkCancellation()
+    let identity = try await destinationIO.run { try fileSystem.itemIdentity(at: candidate) }
+    try Task.checkCancellation()
+    guard let identity else {
+      let claimed = await isClaimed(candidate.lastPathComponent)
+      try Task.checkCancellation()
+      return claimed ? nil : .move(candidate)
+    }
+    // A second hard link would leave two names for one file; another record could claim
+    // the other.
+    guard mayAdopt, identity.isRegularFile, identity.linkCount == 1, identity.size > 0,
+      identity.size == stagedSize,
+      await !isClaimed(candidate.lastPathComponent),
+      try await contentsEqual(
+        stagedURL, candidate, size: identity.size, destinationIO: destinationIO,
+        shouldStop: shouldStop),
+      let storedName = await destinationIO.run({ storedName(of: candidate) })
+    else { return nil }
+    try Task.checkCancellation()
+    return .adopt(candidate, storedName: storedName, identity: identity)
   }
 
   /// The candidate's name as its folder stores it, or nil when it cannot be read or is not

@@ -724,6 +724,7 @@ final class ExportRecordStore {
     variantRecord.status = .inProgress
     variantRecord.lastError = nil
     variantRecord.reason = nil
+    variantRecord.location = nil
     variantRecord.subfolder = subfolder
     record.variants[variant] = variantRecord
     append(.upsert(record))
@@ -739,7 +740,8 @@ final class ExportRecordStore {
     relPath: String,
     filename: String,
     exportedAt: Date,
-    subfolder: String? = nil
+    subfolder: String? = nil,
+    location: ExportedLocation? = nil
   ) {
     var record =
       recordsById[assetId]
@@ -750,7 +752,7 @@ final class ExportRecordStore {
     record.relPath = relPath
     let variantRecord = ExportVariantRecord(
       filename: filename, status: .done, exportDate: exportedAt, lastError: nil,
-      subfolder: subfolder)
+      subfolder: subfolder, location: location)
     record.variants[variant] = variantRecord
     append(.upsert(record))
   }
@@ -1198,7 +1200,8 @@ final class ExportRecordStore {
   /// when nothing was committed.
   func captureFinalCommit(
     assetId: String, variant: ExportVariant, year: Int, month: Int, relPath: String,
-    subfolder: String?, acceptsEditedFallback: Bool, onDurable: (() -> Void)? = nil
+    subfolder: String?, acceptsEditedFallback: Bool, location: ExportedLocation? = nil,
+    onDurable: (() -> Void)? = nil
   ) throws -> (_ finalFilename: String?) async -> Void {
     guard state == .ready, let destinationId = configuredDestinationId, let file = jsonl else {
       throw RecordPersistenceUnavailable()
@@ -1212,7 +1215,7 @@ final class ExportRecordStore {
       let date = Date()
       self.markVariantExported(
         assetId: assetId, variant: variant, year: year, month: month, relPath: relPath,
-        filename: filename, exportedAt: date, subfolder: subfolder)
+        filename: filename, exportedAt: date, subfolder: subfolder, location: location)
       if acceptsEditedFallback {
         self.markVariantFailed(
           assetId: assetId, variant: .edited,
@@ -1226,7 +1229,7 @@ final class ExportRecordStore {
       let exportedAt = Date()
       let done = ExportVariantRecord(
         filename: filename, status: .done, exportDate: exportedAt, lastError: nil,
-        subfolder: subfolder)
+        subfolder: subfolder, location: location)
       var record =
         context.snapshot[assetId]
         ?? ExportRecord(id: assetId, year: year, month: month, relPath: relPath)
