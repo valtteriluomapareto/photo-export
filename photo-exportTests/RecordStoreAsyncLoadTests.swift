@@ -94,7 +94,8 @@ struct RecordStoreAsyncLoadTests {
     func capture() throws -> (String?) async -> Void {
       try router.captureFinalCommit(
         assetId: "asset", placement: placement, variant: .original,
-        relPath: placement.relativePath, subfolder: nil, acceptsEditedFallback: false)
+        relPath: placement.relativePath, subfolder: nil, acceptsEditedFallback: false,
+        precedesEdits: nil)
     }
 
     func filename(_ assetId: String = "asset") -> String? {

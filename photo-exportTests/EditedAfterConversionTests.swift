@@ -317,6 +317,42 @@ struct EditedAfterConversionTests {
     }
   }
 
+  /// A scan can overlap history maintenance, when nothing may change the records.
+  @Test(arguments: Destination.allCases)
+  func scanSettlesOldRecordsOnlyAfterMaintenance(_ destination: Destination) async throws {
+    let h = await makeHarness()
+    let gate = AsyncCheckpoint()
+    let admission =
+      destination == .timeline ? h.timeline.mutationAdmission : h.collections.mutationAdmission
+    var maintenance: Task<Void, Never>?
+    try await withCleanup {
+      await export(destination, in: h)
+      #expect(try variants(destination, in: h)[.edited]?.precedesEdits == true)
+      try makeRecordsOld(destination, in: h)
+      maintenance = admission.requestCheckpoint { await gate.enter() }
+      let closed = await gate.waitForEnter(count: 1)
+      try #require(closed)
+      switch destination {
+      case .timeline: h.manager.startExportMonth(year: 2023, month: 11)
+      case .album: h.manager.startExportAlbum(collectionId: "trip")
+      }
+      let waiting = await eventually("the scan waits for maintenance") {
+        admission.pendingWaiterCount > 0
+      }
+      try #require(waiting)
+      let record = try #require(try variants(destination, in: h)[.edited])
+      #expect(record.precedesEdits == nil)
+      await gate.releaseAll()
+      await maintenance?.value
+      await h.manager.waitForQueueDrained()
+      #expect(try variants(destination, in: h)[.edited]?.precedesEdits == true)
+    } cleanup: {
+      await gate.releaseAll()
+      await maintenance?.value
+      await h.cleanup()
+    }
+  }
+
   // MARK: - Interrupted exports of the edit
 
   /// Whichever way writing the new still first fails, both files end up at one new stem and
