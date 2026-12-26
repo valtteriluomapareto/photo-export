@@ -34,11 +34,22 @@ struct ExportVariantReasonTests {
     #expect(
       ExportCompletionPolicy.missingVariants(
         required: [.originalPairedVideo],
-        variants: [.originalPairedVideo: record]) == [.originalPairedVideo])
+        variants: [.originalPairedVideo: record], hasAdjustments: false) == [.originalPairedVideo])
   }
 }
 
 extension ExportVariantReasonTests {
+  @Test(arguments: [nil, true, false] as [Bool?])
+  func precedesEditsRoundTripsAndIsLeftOutWhenUnknown(_ value: Bool?) throws {
+    let record = ExportVariantRecord(
+      filename: "F.JPG", status: .done, exportDate: nil, lastError: nil, precedesEdits: value)
+    let data = try JSONEncoder().encode(record)
+    let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    #expect(object["precedesEdits"] as? Bool == value)
+    #expect(object.keys.contains("precedesEdits") == (value != nil))
+    #expect(try JSONDecoder().decode(ExportVariantRecord.self, from: data) == record)
+  }
+
   @Test func knownCodesDriveFallbackAndPairedCompletionWithChangedCopy() throws {
     let edited = try decode(reasonJSON: "\"editedResourceUnavailable\"", message: "Andere Sprache")
     #expect(
@@ -48,7 +59,7 @@ extension ExportVariantReasonTests {
     #expect(
       ExportCompletionPolicy.missingVariants(
         required: [.originalPairedVideo],
-        variants: [.originalPairedVideo: paired]
+        variants: [.originalPairedVideo: paired], hasAdjustments: false
       ).isEmpty)
   }
 

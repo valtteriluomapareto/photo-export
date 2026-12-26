@@ -428,7 +428,7 @@ struct RecordStoreRouterTests {
     func sourceName(for output: String) -> String? {
       h.router.findReuseSource(
         assetId: "edit", variant: .edited, currentPlacement: .favorites(),
-        acceptsFilename: { ResourceSelection.sameImageFormat($0, output) })?.filename
+        accepts: { name, _ in ResourceSelection.sameImageFormat(name, output) })?.filename
     }
     #expect(sourceName(for: "PHOTO.JPG") == "EDIT.jpeg")
     #expect(sourceName(for: "PHOTO.HEIC") == "TL.heif")

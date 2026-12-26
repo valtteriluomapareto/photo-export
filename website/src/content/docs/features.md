@@ -142,6 +142,14 @@ and export the selection again or wait for Auto Export. Existing files stay in p
 If an edited photo was already exported as HEIC to that location, Photo Export
 still counts the edit as complete and skips it.
 
+If you edit a photo in Photos after its JPEG was exported, the next export adds the edit
+next to it, e.g. `IMG_0001 (1).JPG`. The earlier JPEG stays. For photos exported with an
+older version of Photo Export, this works when the photo is exported or checked at least
+once with this version before you edit it. If you edited it earlier, Photo Export can't tell
+whether the JPEG already has the edit, so it skips the photo. To export that edit, move the
+old JPEG out of the backup folder, choose **File → Import Existing Backup…**, and export the
+photo again.
+
 The two toggles compose naturally. Under **Include originals + Convert HEIC to JPEG**,
 an unedited HEIC capture writes both the JPEG (at the natural filename) and the original
 HEIC as a `_orig` companion (e.g. `IMG_0001.JPG` next to `IMG_0001_orig.HEIC`).
