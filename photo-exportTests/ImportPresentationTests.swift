@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import Testing
 
@@ -142,6 +143,78 @@ struct ImportPresentationTests {
       matchedCount: 0, ambiguousCount: 0, unmatchedCount: 0, totalScanned: 0, prunedVariants: 2,
       prunedRecords: 2)
     #expect(ImportPresentation.rows(prune).last?.value == "2")
+  }
+
+  @Test func settingEvidenceReadsNaturally() {
+    func text(_ setting: DetectedExportSetting.Setting, _ on: Int, _ total: Int) -> String {
+      ImportPresentation.evidence(
+        for: DetectedExportSetting(
+          setting: setting, result: on == total ? .on : .mixed, onCount: on, total: total))
+    }
+    #expect(text(.originals, 12, 12) == "12 of 12 edited or converted items have their original")
+    #expect(text(.convertHEIC, 214, 214) == "214 of 214 HEIC photos were saved as JPEG")
+    #expect(text(.livePhotoVideos, 1, 1) == "1 of 1 Live Photo has its video")
+    #expect(
+      text(.separateVideos, 40, 95)
+        == "40 of 95 videos are in a “videos” folder. This setting stays off.")
+    #expect(
+      text(.convertHEIC, 1, 3) == "1 of 3 HEIC photos was saved as JPEG. This setting stays off.")
+  }
+
+  /// The recovery sheet rebuilds through the same import, so it must offer the settings too.
+  @MainActor
+  @Test(.timeLimit(.minutes(2)))
+  func recoveryOffersTheBackupsSettings() async throws {
+    let h = await CollectionImportHarness("SettingsRecovery", videoLayout: .flat)
+    let folder = ExportDestinationManager(
+      skipRestore: true, userDefaults: TestScratch.defaults("SettingsRecovery"))
+    folder.configureForScreenshotMode()
+    let window = HostedViewHarness.makeWindow(
+      contentRect: NSRect(x: -10000, y: -10000, width: 480, height: 400), styleMask: [.borderless])
+    var waits = false
+    let subscription = h.manager.isImportingPublisher.sink { waits = $0 }
+    try await withCleanup {
+      typealias Fixture = CollectionBackupFixture
+      let date = Fixture.date(1)
+      h.library.assetsByYearMonth["2023-11"] = [
+        h.addAsset("a", "PHOTO.HEIC", date: date, originalUTI: "public.heic")
+      ]
+      try Fixture.plant(at: h.root, "2023/11/", "PHOTO.JPG", date: date)
+      window.contentView = NSHostingView(
+        rootView: DestinationRecordRecoveryView(
+          mode: .orphanedProgress, onRebuildComplete: {}, onUseAsIs: nil
+        ).environment(h.manager).environmentObject(folder).environment(\.accessibilityEnabled, true)
+      )
+      window.orderFront(nil)
+      func press(_ title: String) async throws {
+        try #require(
+          await observe(in: window) {
+            NativeViewAccess.button(title, in: window)?.isAccessibilityEnabled?() == true
+          })
+        _ = NativeViewAccess.button(title, in: window)?.accessibilityPerformPress?()
+      }
+      try await press("Rebuild Records from Destination")
+      try #require(
+        await observe(in: window) {
+          NativeViewAccess.button("Use These Settings", in: window) != nil
+        })
+      #expect(waits && !h.manager.isImporting)
+      try await press("Use These Settings")
+      #expect(h.manager.convertHEICToJPEG)
+      #expect(!waits)
+      try #require(
+        await observe(in: window) {
+          NativeViewAccess.containsText(
+            "Export settings updated. You can change them in Settings → Advanced.", in: window)
+        })
+      #expect(NativeViewAccess.button("Use These Settings", in: window) == nil)
+    } cleanup: {
+      subscription.cancel()
+      window.orderOut(nil)
+      window.contentView = nil
+      window.close()
+      await h.cleanup()
+    }
   }
 
   @Test func unlinkedFoldersLimitNamesButPreserveRelativePaths() {

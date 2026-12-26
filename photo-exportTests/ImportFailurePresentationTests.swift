@@ -179,6 +179,56 @@ import Testing
       try #require(await observe(in: parent) { parent.attachedSheet == nil })
     }
 
+    enum SheetEnd: CaseIterable { case use, close, closeParentWindow }
+
+    /// Every way to finish with the sheet must also let Auto Export continue.
+    @Test(.timeLimit(.minutes(2)), arguments: SheetEnd.allCases)
+    func sheetOffersSettingsAndHoldsAutoExportUntilItEnds(end: SheetEnd) async throws {
+      let f = await Fixture()
+      defer { f.close() }
+      var waits = false
+      let subscription = f.manager.isImportingPublisher.sink { waits = $0 }
+      defer { subscription.cancel() }
+      f.manager.importResult = ImportReport(
+        matchedCount: 6, ambiguousCount: 0, unmatchedCount: 0, totalScanned: 6,
+        detectedSettings: [
+          DetectedExportSetting(setting: .convertHEIC, result: .on, onCount: 5, total: 5),
+          DetectedExportSetting(setting: .separateVideos, result: .mixed, onCount: 2, total: 3),
+        ])
+      f.show(asSheet: true)
+      let parent = try #require(f.window)
+      try #require(await observe(in: parent) { parent.attachedSheet != nil })
+      let sheet = try #require(parent.attachedSheet)
+      try #require(
+        await observe(in: sheet) {
+          NativeViewAccess.button("Use These Settings", in: sheet) != nil && waits
+        })
+      for text in [
+        "This backup seems to use different settings", "Convert HEIC to JPEG",
+        "5 of 5 HEIC photos were saved as JPEG", "Separate videos into a subfolder",
+        "2 of 3 videos are in a “videos” folder. This setting stays off.",
+      ] {
+        #expect(NativeViewAccess.containsText(text, in: sheet), "\(text)")
+      }
+      let updated = "Export settings updated. You can change them in Settings → Advanced."
+      switch end {
+      case .use:
+        try press("Use These Settings", in: sheet)
+        #expect(!waits)
+        try #require(
+          await observe(in: sheet) { NativeViewAccess.containsText(updated, in: sheet) })
+        #expect(NativeViewAccess.button("Use These Settings", in: sheet) == nil)
+      case .close:
+        try press("Close", in: sheet)
+      case .closeParentWindow:
+        parent.contentView = nil
+        parent.close()
+      }
+      try #require(await observe { !waits })
+      #expect(f.manager.convertHEICToJPEG == (end == .use))
+      #expect(f.manager.videoLayout == .flat)
+    }
+
     @Test(.timeLimit(.minutes(2)))
     func resultRendersCollectionRowsFromTheActualReport() async throws {
       let f = await Fixture()

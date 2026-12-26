@@ -452,6 +452,15 @@ for a "Same Folder" check, the "couldn't check" message its synchronous refusal 
 otherwise, that the export history isn't available. A history that is settled but not ready
 still refuses synchronously.
 
+The report carries the settings `DetectedExportSetting` finds in the Timeline matches.
+`ExportManager` owns the decision: `suggestedImportSettings` compares them with the current
+settings, and `useSuggestedImportSettings()` turns them on. While a sheet that shows the result
+is registered (`holdsAutoExportForImportedSettings`) and a suggestion is open,
+`isImportingPublisher` stays true. The report is published before `isImporting` clears, and a new
+import sets `isImporting` before clearing the old report, so neither handover has a gap that would
+let an owed Auto Export run start with the wrong settings. The hold needs an open sheet because
+only the user can end it.
+
 ### Final file commit boundary
 
 Ordinary byte-producing attempts (PhotoKit resource, render, HEIC conversion or reuse)

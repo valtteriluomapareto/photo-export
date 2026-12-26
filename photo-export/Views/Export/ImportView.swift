@@ -38,6 +38,7 @@ struct ImportView: View {
     // The user must decide what to do with a folder that isn't their previous backup; exports
     // wait until then.
     .interactiveDismissDisabled(exportManager.previousBackupMissing)
+    .holdsAutoExportForImportedSettings(exportManager)
   }
 
   // MARK: - Progress View
@@ -201,6 +202,8 @@ struct ImportView: View {
       .background(Color(.controlBackgroundColor))
       .cornerRadius(8)
 
+      ImportedSettingsView()
+
       if recognized > 0 {
         Text(
           recognized == 1
@@ -235,7 +238,7 @@ struct ImportView: View {
         .buttonStyle(.bordered)
         .keyboardShortcut(.cancelAction)
 
-        Button("Export Remaining Timeline") {
+        let exportRemaining = Button("Export Remaining Timeline") {
           prompt = ExportCommands.request(
             exportManager, store: .timeline, label: "Export Remaining Timeline"
           ) {
@@ -243,7 +246,14 @@ struct ImportView: View {
             exportManager.startExportAll()
           }
         }
-        .buttonStyle(.borderedProminent)
+        Group {
+          // One main action at a time: the settings affect what this exports.
+          if exportManager.suggestedImportSettings.isEmpty {
+            exportRemaining.buttonStyle(.borderedProminent)
+          } else {
+            exportRemaining.buttonStyle(.bordered)
+          }
+        }
         .disabled(!ExportCommands.canStart(exportManager, store: .timeline))
         .exportTakeover($prompt, manager: exportManager)
         .help(
