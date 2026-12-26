@@ -94,6 +94,8 @@ import Testing
         #expect(window.attachedSheet == nil)
         try await press("Review…", in: window)
         try await expectHeader("Confirm This Destination", in: window)
+        core.exportManager.importResult = .suggestingConversion
+        #expect(core.exportManager.holdsAutoExport)
         let sheet = try #require(window.attachedSheet)
         if promptClearsFirst {
           try await expectSheetOutlivesPrompt("Review…", sheet: sheet, in: window) {
@@ -108,6 +110,7 @@ import Testing
             store.isConfirmed(destinationId: "A") && !safety.needsSafetyConfirmation
               && window.attachedSheet == nil
           })
+        #expect(await observe(in: window) { !core.exportManager.holdsAutoExport })
       } cleanup: {
         await close(window, core: core, counter: counter)
       }
@@ -141,6 +144,9 @@ import Testing
         #expect(window.attachedSheet == nil)
         try await press("Resolve…", in: window)
         try await expectHeader("Destination Has Unresolved Issues", in: window)
+        core.exportManager.importResult = .suggestingConversion
+        #expect(core.exportManager.holdsAutoExport)
+        core.exportManager.importResult = nil
         let sheet = try #require(window.attachedSheet)
         try #require(
           await observe(in: sheet) {

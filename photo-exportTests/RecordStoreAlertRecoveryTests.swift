@@ -246,6 +246,10 @@ import Testing
           == true
       }
       #expect(resultShown, "The existing ImportView must actually present its result")
+      let result = f.manager.importResult
+      f.manager.importResult = .suggestingConversion
+      #expect(f.manager.holdsAutoExport)
+      f.manager.importResult = result
       f.timeline.drainSynchronously()
       let reopened = ExportRecordStore(baseDirectoryURL: f.root)
       await reopened.configureAndWait(for: "A")

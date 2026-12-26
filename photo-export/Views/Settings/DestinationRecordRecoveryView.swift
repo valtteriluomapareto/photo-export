@@ -89,7 +89,7 @@ struct DestinationRecordRecoveryView: View {
         maxWidth: .infinity, alignment: .trailing)
     }
     .padding(24)
-    .frame(minWidth: 480, idealWidth: 480, minHeight: 400, idealHeight: 400)
+    .frame(minWidth: 480, idealWidth: 480, minHeight: 400)
     .fixedSize(horizontal: true, vertical: true)
     .onChange(of: exportManager.isImporting) { _, isImporting in
       // Watch for the import-in-flight → done transition. The import was
@@ -310,6 +310,7 @@ struct DestinationRecordRecoveryView: View {
         Text("Legacy state directory has been removed.")
           .foregroundStyle(.secondary)
       }
+      ImportedSettingsView().padding(.top, 10)
     }
     .font(.callout)
     .frame(width: 432, alignment: .leading)
@@ -357,8 +358,10 @@ struct DestinationRecordRecoveryView: View {
           // silently rather than showing the failure chrome.
         }
       case .succeeded:
+        // Not the default while there are settings to choose, so Return doesn't skip them.
         Button("Done") { dismiss() }
-          .keyboardShortcut(.defaultAction)
+          .keyboardShortcut(
+            exportManager.suggestedImportSettings.isEmpty ? .defaultAction : nil)
       case .failed:
         Button("Cancel") { dismiss() }
         Button("Try Again") { phase = .idle }

@@ -80,7 +80,20 @@ struct BackupScanner {
   struct MatchedExportFile {
     let file: ScannedFile
     let asset: AssetDescriptor
-    let variant: ExportVariant
+    var variant: ExportVariant
+    let traits: AssetTraits
+  }
+
+  /// What the asset's resources say about how it exports, for `DetectedExportSetting`.
+  struct AssetTraits {
+    /// From the resources: `AssetDescriptor.isLivePhoto` can miss Live Photos while the app's
+    /// own setting for them is off.
+    let isLivePhoto: Bool
+    /// "Convert HEIC to JPEG" would convert the photo, or its edit when that is HEIC too.
+    let isConvertible: Bool
+    /// Edited, and an edit exported alone has the original's filename, so it is matched as
+    /// `.original`. Edited videos usually list no edited resource to compare.
+    let editLooksLikeOriginal: Bool
   }
 
   /// Progress updates emitted during scan/match.
@@ -285,6 +298,20 @@ struct BackupScanner {
     /// All resource filenames (kept for backward compatibility with filename-only matching).
     var originalFilenames: [String] {
       originalResourceFilenames + editedResourceFilenames
+    }
+
+    var traits: AssetTraits {
+      func extensions(_ filenames: [String]) -> Set<String> {
+        Set(filenames.map { ($0 as NSString).pathExtension.lowercased() })
+      }
+      return AssetTraits(
+        isLivePhoto: isLivePhoto,
+        isConvertible: convertedStemLowercased != nil,
+        editLooksLikeOriginal: hasAdjustments
+          && (mediaType == .video
+            || !extensions(editedResourceFilenames).isDisjoint(
+              with: extensions(originalResourceFilenames)))
+      )
     }
 
     /// Lowercases every filename in `resources` and the stem of each, for the case-folded
@@ -611,8 +638,7 @@ struct BackupScanner {
       let stills = (stillsByStem[stem(match.file)] ?? []).map { matchByURL[$0.url] }
         .filter { $0 == nil || $0?.asset.id == match.asset.id }
       if !stills.isEmpty, stills.allSatisfy({ $0?.variant == .edited }) {
-        matched[index] = MatchedExportFile(
-          file: match.file, asset: match.asset, variant: .editedPairedVideo)
+        matched[index].variant = .editedPairedVideo
       }
     }
   }
@@ -922,7 +948,7 @@ struct BackupScanner {
     func wrap(_ fp: AssetFingerprint) -> SingleMatchOutcome {
       if let asset = assetById[fp.localIdentifier] {
         return .matched(
-          MatchedExportFile(file: file, asset: asset, variant: variant))
+          MatchedExportFile(file: file, asset: asset, variant: variant, traits: fp.traits))
       }
       return .unmatched
     }

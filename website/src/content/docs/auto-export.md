@@ -41,6 +41,8 @@ You don't kick Auto Export manually for normal usage. A run starts on its own wh
 
 Photo Export waits a short while after each trigger before actually starting — so it doesn't fire mid-import or mid-edit. The wait is about 30 seconds for Photos library changes (the most common trigger), 10 seconds for app launch, 2–3 seconds for the smaller triggers, and up to 2 minutes for the rare "Photos catch-up" recovery path.
 
+After **Import Existing Backup** or **Rebuild Records from Destination**, Auto Export also waits while the result window offers the [settings the backup was made with](/photo-export/export-icloud-photos/#settings-the-backup-was-made-with), so it doesn't add files in another format before you choose.
+
 If you want to run a backup right now without waiting:
 
 - **Settings → Auto Export → Export Now**, or
