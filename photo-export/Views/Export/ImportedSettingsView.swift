@@ -71,19 +71,28 @@ struct ImportedSettingsView: View {
 }
 
 extension View {
-  /// Lets Auto Export wait while this sheet offers an import's settings.
-  func holdsAutoExportForImportedSettings(_ manager: ExportManager) -> some View {
-    modifier(ImportedSettingsHold(manager: manager))
+  /// Lets Auto Export wait while the sheet this view presents offers an import's settings. Belongs
+  /// to the presenter: SwiftUI doesn't reliably call `onDisappear` for a closed sheet's content.
+  func holdsAutoExportForImportedSettings(_ manager: ExportManager, while isOpen: Bool) -> some View
+  {
+    modifier(ImportedSettingsHold(manager: manager, isOpen: isOpen))
   }
 }
 
 private struct ImportedSettingsHold: ViewModifier {
   let manager: ExportManager
+  let isOpen: Bool
   @State private var id = UUID()
 
   func body(content: Content) -> some View {
     content
-      .onAppear { manager.importResultSheetAppeared(id) }
-      .onDisappear { manager.importResultSheetDisappeared(id) }
+      .onChange(of: isOpen, initial: true) {
+        if isOpen {
+          manager.importResultSheetOpened(id)
+        } else {
+          manager.importResultSheetClosed(id)
+        }
+      }
+      .onDisappear { manager.importResultSheetClosed(id) }
   }
 }

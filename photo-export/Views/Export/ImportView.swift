@@ -38,7 +38,6 @@ struct ImportView: View {
     // The user must decide what to do with a folder that isn't their previous backup; exports
     // wait until then.
     .interactiveDismissDisabled(exportManager.previousBackupMissing)
-    .holdsAutoExportForImportedSettings(exportManager)
   }
 
   // MARK: - Progress View

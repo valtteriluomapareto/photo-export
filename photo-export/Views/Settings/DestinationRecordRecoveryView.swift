@@ -91,7 +91,6 @@ struct DestinationRecordRecoveryView: View {
     .padding(24)
     .frame(minWidth: 480, idealWidth: 480, minHeight: 400)
     .fixedSize(horizontal: true, vertical: true)
-    .holdsAutoExportForImportedSettings(exportManager)
     .onChange(of: exportManager.isImporting) { _, isImporting in
       // Watch for the import-in-flight → done transition. The import was
       // launched by `startReconcile`; `phase == .reconciling` filters out

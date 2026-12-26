@@ -259,12 +259,12 @@ final class ExportManager {
   /// applied. The result is set before the import ends, so there is no gap in between.
   private let importSettingsHoldBridge = ObservableCombineBridge<Bool>(false)
 
-  func importResultSheetAppeared(_ id: UUID) {
+  func importResultSheetOpened(_ id: UUID) {
     importResultSheets.insert(id)
     updateImportSettingsHold()
   }
 
-  func importResultSheetDisappeared(_ id: UUID) {
+  func importResultSheetClosed(_ id: UUID) {
     importResultSheets.remove(id)
     updateImportSettingsHold()
   }

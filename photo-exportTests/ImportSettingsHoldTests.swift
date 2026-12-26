@@ -46,7 +46,7 @@ struct ImportSettingsHoldTests {
           userDefaults: builder.userDefaults))
 
       let sheet = UUID()
-      h.manager.importResultSheetAppeared(sheet)
+      h.manager.importResultSheetOpened(sheet)
       h.library.fetchAssetsCheckpointByYear[2023] = photosRead
       h.manager.startImport()
       try #require(await photosRead.waitForEnter(count: 1))
@@ -62,7 +62,7 @@ struct ImportSettingsHoldTests {
 
       switch end {
       case .apply: h.manager.useSuggestedImportSettings()
-      case .close: h.manager.importResultSheetDisappeared(sheet)
+      case .close: h.manager.importResultSheetClosed(sheet)
       }
       #expect(h.manager.convertHEICToJPEG == (end == .apply))
       builder.clock.advance(by: 1)
@@ -101,7 +101,7 @@ struct ImportSettingsHoldTests {
     let h = try await makeHarness()
     await withCleanup {
       h.manager.convertHEICToJPEG = true
-      h.manager.importResultSheetAppeared(UUID())
+      h.manager.importResultSheetOpened(UUID())
       let held = await holds(h) { await h.importBackup() }
       #expect(h.manager.importResult?.matchedCount == 1)
       #expect(held == [false, true, false])
@@ -116,13 +116,13 @@ struct ImportSettingsHoldTests {
       let first = UUID()
       let second = UUID()
       let held = await holds(h) {
-        h.manager.importResultSheetAppeared(first)
-        h.manager.importResultSheetAppeared(second)
+        h.manager.importResultSheetOpened(first)
+        h.manager.importResultSheetOpened(second)
         await h.importBackup()
-        h.manager.importResultSheetDisappeared(first)
+        h.manager.importResultSheetClosed(first)
       }
       #expect(held == [false, true])
-      let released = await holds(h) { h.manager.importResultSheetDisappeared(second) }
+      let released = await holds(h) { h.manager.importResultSheetClosed(second) }
       #expect(released == [true, false])
     } cleanup: {
       await h.cleanup()
@@ -133,7 +133,7 @@ struct ImportSettingsHoldTests {
   @Test func holdFollowsSettingsChangedElsewhere() async throws {
     let h = try await makeHarness()
     await withCleanup {
-      h.manager.importResultSheetAppeared(UUID())
+      h.manager.importResultSheetOpened(UUID())
       await h.importBackup()
       let held = await holds(h) {
         h.manager.convertHEICToJPEG = true
@@ -149,7 +149,7 @@ struct ImportSettingsHoldTests {
   @Test func applyingSeveralSettingsEndsTheHoldLast() async throws {
     let h = try await makeHarness()
     await withCleanup {
-      h.manager.importResultSheetAppeared(UUID())
+      h.manager.importResultSheetOpened(UUID())
       h.manager.importResult = ImportReport(
         matchedCount: 4, ambiguousCount: 0, unmatchedCount: 0, totalScanned: 4,
         detectedSettings: DetectedExportSetting.Setting.allCases.map {
@@ -174,7 +174,7 @@ struct ImportSettingsHoldTests {
   @Test func anotherImportTakesOverTheHold() async throws {
     let h = try await makeHarness()
     await withCleanup {
-      h.manager.importResultSheetAppeared(UUID())
+      h.manager.importResultSheetOpened(UUID())
       await h.importBackup()
       let held = await holds(h) {
         h.manager.startImport()

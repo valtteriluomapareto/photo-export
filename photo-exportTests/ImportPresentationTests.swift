@@ -1,5 +1,4 @@
 import AppKit
-import Combine
 import SwiftUI
 import Testing
 
@@ -172,8 +171,7 @@ struct ImportPresentationTests {
     let window = HostedViewHarness.makeWindow(
       contentRect: NSRect(x: -10000, y: -10000, width: 480, height: 400), styleMask: [.borderless])
     let gate = AsyncCheckpoint()
-    var waits = false
-    let subscription = h.manager.isImportingPublisher.sink { waits = $0 }
+    h.manager.importResultSheetOpened(UUID())
     try await withCleanup {
       typealias Fixture = CollectionBackupFixture
       // One photo or video per setting, so the sheet has its longest content.
@@ -224,7 +222,7 @@ struct ImportPresentationTests {
         await observe(in: window) {
           NativeViewAccess.button("Use These Settings", in: window) != nil
         })
-      #expect(waits && !h.manager.isImporting)
+      #expect(h.manager.holdsAutoExport && !h.manager.isImporting)
       #expect(
         h.manager.suggestedImportSettings.filter { $0.result == .on }.map(\.setting)
           == DetectedExportSetting.Setting.allCases)
@@ -240,7 +238,7 @@ struct ImportPresentationTests {
       try await press("Use These Settings")
       #expect(h.manager.includeOriginals && h.manager.convertHEICToJPEG)
       #expect(h.manager.livePhotosPairedExport && h.manager.videoLayout == .subfolder)
-      #expect(!waits)
+      #expect(!h.manager.holdsAutoExport)
       try #require(
         await observe(in: window) {
           NativeViewAccess.containsText(
@@ -249,7 +247,6 @@ struct ImportPresentationTests {
       #expect(NativeViewAccess.button("Use These Settings", in: window) == nil)
     } cleanup: {
       await gate.releaseAll()
-      subscription.cancel()
       window.orderOut(nil)
       window.contentView = nil
       window.close()

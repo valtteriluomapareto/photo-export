@@ -17,11 +17,13 @@ import Testing
 
     private struct SheetHost: View {
       @ObservedObject var presenter: Presenter
+      let manager: ExportManager
       @State private var presented = true
       var body: some View {
         Group {
           if presenter.isShown {
             Color.clear.sheet(isPresented: $presented) { ImportView() }
+              .holdsAutoExportForImportedSettings(manager, while: presented)
           } else {
             Color.clear
           }
@@ -111,7 +113,7 @@ import Testing
 
       func show(asSheet: Bool = false) {
         if asSheet {
-          show(SheetHost(presenter: presenter), style: [.titled])
+          show(SheetHost(presenter: presenter, manager: manager), style: [.titled])
         } else {
           show(ImportView(), style: [.borderless])
         }
@@ -199,9 +201,6 @@ import Testing
     func sheetOffersSettingsAndHoldsAutoExportUntilItEnds(end: SheetEnd) async throws {
       let f = await Fixture()
       defer { f.close() }
-      var waits = false
-      let subscription = f.manager.isImportingPublisher.sink { waits = $0 }
-      defer { subscription.cancel() }
       f.manager.importResult = ImportReport(
         matchedCount: 6, ambiguousCount: 0, unmatchedCount: 0, totalScanned: 6,
         detectedSettings: [
@@ -214,7 +213,8 @@ import Testing
       let sheet = try #require(parent.attachedSheet)
       try #require(
         await observe(in: sheet) {
-          NativeViewAccess.button("Use These Settings", in: sheet) != nil && waits
+          NativeViewAccess.button("Use These Settings", in: sheet) != nil
+            && f.manager.holdsAutoExport
         })
       for text in [
         "This backup seems to use different settings", "Convert HEIC to JPEG",
@@ -227,7 +227,7 @@ import Testing
       switch end {
       case .use:
         try press("Use These Settings", in: sheet)
-        #expect(!waits)
+        #expect(!f.manager.holdsAutoExport)
         try #require(
           await observe(in: sheet) { NativeViewAccess.containsText(updated, in: sheet) })
         #expect(NativeViewAccess.button("Use These Settings", in: sheet) == nil)
@@ -237,7 +237,7 @@ import Testing
         // As when Photos access is lost while the sheet is open.
         f.presenter.isShown = false
       }
-      try #require(await observe { !waits })
+      try #require(await observe { !f.manager.holdsAutoExport })
       #expect(f.manager.convertHEICToJPEG == (end == .use))
       #expect(f.manager.videoLayout == .flat)
     }
