@@ -120,6 +120,7 @@ final class ExportManager {
       // The "already exported" copy is scoped to the previous selection — under a new
       // selection the user may have new work, so the message would be misleading.
       clearEmptyRunMessage()
+      updateImportSettingsHold()
     }
   }
   private let versionSelectionBridge: ObservableCombineBridge<ExportVersionSelection>
@@ -145,6 +146,7 @@ final class ExportManager {
       // Toggling clears any prior empty-run message: a HEIC-bearing month
       // that previously read "already exported" now has work to do.
       clearEmptyRunMessage()
+      updateImportSettingsHold()
     }
   }
   private let convertHEICToJPEGBridge: ObservableCombineBridge<Bool>
@@ -175,6 +177,7 @@ final class ExportManager {
       // The "already exported" copy is scoped to the previous setting — under a new
       // setting the user may have new work, so the message would be misleading.
       clearEmptyRunMessage()
+      updateImportSettingsHold()
     }
   }
   private let livePhotosPairedExportBridge: ObservableCombineBridge<Bool>
@@ -199,6 +202,7 @@ final class ExportManager {
       // Same rationale as the `livePhotosPairedExport` setter: a layout change can make
       // "already exported" misleading for a future re-export attempt on the same scope.
       clearEmptyRunMessage()
+      updateImportSettingsHold()
     }
   }
 
@@ -246,8 +250,6 @@ final class ExportManager {
       case .separateVideos: videoLayout = .subfolder
       }
     }
-    // Last, so Auto Export resumes with every setting changed.
-    updateImportSettingsHold()
   }
 
   /// Open sheets that show an import's result. Only they can end the hold below, so without one
@@ -267,6 +269,8 @@ final class ExportManager {
     updateImportSettingsHold()
   }
 
+  /// Runs after every change to what it reads. While applying several suggestions, the last one
+  /// ends the hold, so Auto Export resumes with all of them on.
   private func updateImportSettingsHold() {
     let hold = !importResultSheets.isEmpty && !suggestedImportSettings.isEmpty
     guard hold != importSettingsHoldBridge.value else { return }

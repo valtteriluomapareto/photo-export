@@ -11,10 +11,22 @@ import Testing
   struct ImportFailurePresentationTests {
     enum History: CaseIterable { case timeline, collection }
 
+    private final class Presenter: ObservableObject {
+      @Published var isShown = true
+    }
+
     private struct SheetHost: View {
+      @ObservedObject var presenter: Presenter
       @State private var presented = true
       var body: some View {
-        Color.clear.frame(width: 300, height: 200).sheet(isPresented: $presented) { ImportView() }
+        Group {
+          if presenter.isShown {
+            Color.clear.sheet(isPresented: $presented) { ImportView() }
+          } else {
+            Color.clear
+          }
+        }
+        .frame(width: 300, height: 200)
       }
     }
 
@@ -44,6 +56,7 @@ import Testing
       let collections: CollectionExportRecordStore
       let manager: ExportManager
       let destinationManager: ExportDestinationManager
+      let presenter = Presenter()
       let root = TestScratch.directory("ImportFailurePresentation")
       let defaultsName = TestScratch.suiteName("ImportFailure")
       let defaults: UserDefaults
@@ -98,7 +111,7 @@ import Testing
 
       func show(asSheet: Bool = false) {
         if asSheet {
-          show(SheetHost(), style: [.titled])
+          show(SheetHost(presenter: presenter), style: [.titled])
         } else {
           show(ImportView(), style: [.borderless])
         }
@@ -179,7 +192,7 @@ import Testing
       try #require(await observe(in: parent) { parent.attachedSheet == nil })
     }
 
-    enum SheetEnd: CaseIterable { case use, close, closeParentWindow }
+    enum SheetEnd: CaseIterable { case use, close, presenterRemoved }
 
     /// Every way to finish with the sheet must also let Auto Export continue.
     @Test(.timeLimit(.minutes(2)), arguments: SheetEnd.allCases)
@@ -220,9 +233,9 @@ import Testing
         #expect(NativeViewAccess.button("Use These Settings", in: sheet) == nil)
       case .close:
         try press("Close", in: sheet)
-      case .closeParentWindow:
-        parent.contentView = nil
-        parent.close()
+      case .presenterRemoved:
+        // As when Photos access is lost while the sheet is open.
+        f.presenter.isShown = false
       }
       try #require(await observe { !waits })
       #expect(f.manager.convertHEICToJPEG == (end == .use))

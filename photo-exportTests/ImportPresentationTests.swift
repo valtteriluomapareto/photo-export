@@ -171,15 +171,35 @@ struct ImportPresentationTests {
     folder.configureForScreenshotMode()
     let window = HostedViewHarness.makeWindow(
       contentRect: NSRect(x: -10000, y: -10000, width: 480, height: 400), styleMask: [.borderless])
+    let gate = AsyncCheckpoint()
     var waits = false
     let subscription = h.manager.isImportingPublisher.sink { waits = $0 }
     try await withCleanup {
       typealias Fixture = CollectionBackupFixture
-      let date = Fixture.date(1)
+      // One photo or video per setting, so the sheet has its longest content.
       h.library.assetsByYearMonth["2023-11"] = [
-        h.addAsset("a", "PHOTO.HEIC", date: date, originalUTI: "public.heic")
+        h.addAsset("heic", "HEIC.HEIC", date: Fixture.date(1), originalUTI: "public.heic"),
+        h.addAsset(
+          "edit", "EDIT.JPG", date: Fixture.date(2), hasAdjustments: true,
+          extraResources: [
+            TestAssetFactory.makeResource(
+              type: .fullSizePhoto, originalFilename: "FullSizeRender.JPG")
+          ]),
+        h.addAsset(
+          "live", "LIVE.JPG", date: Fixture.date(3), isLivePhoto: true,
+          extraResources: [
+            TestAssetFactory.makeResource(type: .pairedVideo, originalFilename: "LIVE.MOV")
+          ]),
+        h.addAsset("movie", "MOVIE.MOV", date: Fixture.date(4), mediaType: .video),
       ]
-      try Fixture.plant(at: h.root, "2023/11/", "PHOTO.JPG", date: date)
+      for (path, name, index) in [
+        ("2023/11/", "HEIC.JPG", 1), ("2023/11/", "EDIT.JPG", 2), ("2023/11/", "EDIT_orig.JPG", 2),
+        ("2023/11/", "LIVE.JPG", 3), ("2023/11/", "LIVE.MOV", 3),
+        ("2023/11/videos/", "MOVIE.MOV", 4),
+      ] {
+        try Fixture.plant(at: h.root, path, name, date: Fixture.date(index))
+      }
+      h.library.fetchAssetsCheckpointByYear[2023] = gate
       window.contentView = NSHostingView(
         rootView: DestinationRecordRecoveryView(
           mode: .orphanedProgress, onRebuildComplete: {}, onUseAsIs: nil
@@ -193,14 +213,31 @@ struct ImportPresentationTests {
           })
         _ = NativeViewAccess.button(title, in: window)?.accessibilityPerformPress?()
       }
-      try await press("Rebuild Records from Destination")
+      let rebuild = "Rebuild Records from Destination"
+      try await press(rebuild)
+      try #require(await gate.waitForEnter(count: 1))
+      try #require(
+        await observe(in: window) { NativeViewAccess.button(rebuild, in: window) == nil })
+      await gate.releaseAll()
       try #require(
         await observe(in: window) {
           NativeViewAccess.button("Use These Settings", in: window) != nil
         })
       #expect(waits && !h.manager.isImporting)
+      #expect(
+        h.manager.suggestedImportSettings.map(\.setting) == DetectedExportSetting.Setting.allCases)
+      // Nothing is cut off, from the title to the last button.
+      try #require(
+        await observe(in: window) {
+          ["Use These Settings", "Done"].allSatisfy { title in
+            guard let frame = NativeViewAccess.button(title, in: window)?.accessibilityFrame?()
+            else { return false }
+            return window.frame.contains(frame)
+          } && window.frame.height >= (window.contentView?.fittingSize.height ?? .infinity)
+        })
       try await press("Use These Settings")
-      #expect(h.manager.convertHEICToJPEG)
+      #expect(h.manager.includeOriginals && h.manager.convertHEICToJPEG)
+      #expect(h.manager.livePhotosPairedExport && h.manager.videoLayout == .subfolder)
       #expect(!waits)
       try #require(
         await observe(in: window) {
@@ -209,6 +246,7 @@ struct ImportPresentationTests {
         })
       #expect(NativeViewAccess.button("Use These Settings", in: window) == nil)
     } cleanup: {
+      await gate.releaseAll()
       subscription.cancel()
       window.orderOut(nil)
       window.contentView = nil

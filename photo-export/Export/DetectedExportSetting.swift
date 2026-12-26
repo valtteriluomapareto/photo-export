@@ -86,7 +86,8 @@ struct DetectedExportSetting: Equatable, Sendable {
       return originals.isEmpty ? false : nil
     case .convertHEIC:
       guard traits.isConvertible, !edits.isEmpty || !originals.isEmpty else { return nil }
-      return !edits.isEmpty
+      // Photos also renders some edits as HEIC.
+      return edits.contains { $0.file.fileExtension == "jpg" }
     }
   }
 }

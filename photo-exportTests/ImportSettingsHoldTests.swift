@@ -129,6 +129,47 @@ struct ImportSettingsHoldTests {
     }
   }
 
+  /// Settings → Advanced stays usable beside the sheet.
+  @Test func holdFollowsSettingsChangedElsewhere() async throws {
+    let h = try await makeHarness()
+    await withCleanup {
+      h.manager.importResultSheetAppeared(UUID())
+      await h.importBackup()
+      let held = await holds(h) {
+        h.manager.convertHEICToJPEG = true
+        h.manager.convertHEICToJPEG = false
+      }
+      #expect(held == [true, false, true])
+    } cleanup: {
+      await h.cleanup()
+    }
+  }
+
+  /// Auto Export must not resume with only some of the settings changed.
+  @Test func applyingSeveralSettingsEndsTheHoldLast() async throws {
+    let h = try await makeHarness()
+    await withCleanup {
+      h.manager.importResultSheetAppeared(UUID())
+      h.manager.importResult = ImportReport(
+        matchedCount: 4, ambiguousCount: 0, unmatchedCount: 0, totalScanned: 4,
+        detectedSettings: DetectedExportSetting.Setting.allCases.map {
+          DetectedExportSetting(setting: $0, result: .on, onCount: 1, total: 1)
+        })
+      var whenReleased: [[Bool]] = []
+      let subscription = h.manager.isImportingPublisher.dropFirst().sink { _ in
+        whenReleased.append([
+          h.manager.includeOriginals, h.manager.convertHEICToJPEG,
+          h.manager.livePhotosPairedExport, h.manager.videoLayout == .subfolder,
+        ])
+      }
+      h.manager.useSuggestedImportSettings()
+      #expect(whenReleased == [[true, true, true, true]])
+      subscription.cancel()
+    } cleanup: {
+      await h.cleanup()
+    }
+  }
+
   /// Importing again from the result starts without a gap, and cancelling leaves no hold.
   @Test func anotherImportTakesOverTheHold() async throws {
     let h = try await makeHarness()

@@ -76,6 +76,9 @@ struct DetectedExportSettingTests {
   nonisolated private static let jpegRender: [(PHAssetResourceType, String)] = [
     (.fullSizePhoto, "FullSizeRender.JPG")
   ]
+  nonisolated private static let heicRender: [(PHAssetResourceType, String)] = [
+    (.fullSizePhoto, "FullSizeRender.HEIC")
+  ]
   nonisolated private static let motion: [(PHAssetResourceType, String)] = [
     (.pairedVideo, "IMG_0001.MOV")
   ]
@@ -154,8 +157,14 @@ struct DetectedExportSettingTests {
       extra: jpegRender, files: [".JPG"], shows: .nothing),
     Case(
       testDescription: "edit Photos rendered as HEIC, converted", setting: .convertHEIC,
-      adjusted: true, extra: [(.fullSizePhoto, "FullSizeRender.HEIC")], files: [".JPG"],
+      adjusted: true, extra: heicRender, files: [".JPG"],
       shows: .on),
+    Case(
+      testDescription: "edit Photos rendered as HEIC", setting: .convertHEIC, adjusted: true,
+      extra: heicRender, files: [".HEIC", "_orig.HEIC"], shows: .off),
+    Case(
+      testDescription: "RAW photo's HEIC edit", setting: .convertHEIC, ext: ".DNG",
+      adjusted: true, extra: heicRender, files: [".HEIC"], shows: .off),
     Case(
       testDescription: "JPEG photo", setting: .convertHEIC, ext: ".JPG", files: [".JPG"],
       shows: .nothing),
@@ -233,15 +242,6 @@ struct DetectedExportSettingTests {
     let found = try await detect(.originals, in: backup)
     #expect(
       found == DetectedExportSetting(setting: .originals, result: .mixed, onCount: 5, total: 105))
-  }
-
-  /// Reverting an edit leaves its JPEG, which then looks like a conversion.
-  @Test func revertedEditDoesntSuggestConversion() async throws {
-    let backup = (1...20).map { index in
-      add(index, ".HEIC")
-      return (index: index, endings: index == 3 ? [".JPG"] : [".HEIC"])
-    }
-    #expect(try await detect(.convertHEIC, in: backup)?.result == .mixed)
   }
 
   // MARK: - Suggestions
