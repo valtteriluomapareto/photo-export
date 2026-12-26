@@ -100,6 +100,8 @@ struct DiagnosticReporterTests {
     #expect(!report.contains("== Saved without the location from Photos — Collections =="))
     #expect(report.contains("assetId=lost"))
     #expect(!report.contains("assetId=added"))
+    // The export itself succeeded.
+    #expect(!report.contains("error:"))
   }
 
   @Test func inProgressTimelineVariantAppearsInItsOwnSection() async {

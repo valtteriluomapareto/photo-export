@@ -50,7 +50,7 @@ struct LocationExportTests {
       if edited {
         resources.append(
           TestAssetFactory.makeResource(
-            type: .fullSizePhoto, originalFilename: "FullSizeRender.\(ext)"))
+            type: .fullSizePhoto, originalFilename: "FullSizeRender.\(ext)", fileSize: size))
       }
       if live {
         let stem = (filename as NSString).deletingPathExtension
@@ -301,6 +301,7 @@ struct LocationExportTests {
     await f.run()
     #expect(
       try f.files() == ["Beach.jpg": f.located("beach"), "Beach_orig.jpg": f.untouched("beach")])
+    #expect(f.manager.progressState.manualSummary?.exportedCount == 1)
   }
 
   // MARK: - When the location can't be added
@@ -318,7 +319,7 @@ struct LocationExportTests {
     let summary = try #require(f.manager.progressState.manualSummary)
     #expect(summary.result == .completed)
     #expect(summary.missingLocationCount == 1)
-    #expect(summary.message == "Export complete · 1 photo without its location")
+    #expect(summary.message == "Export complete · 1 location couldn’t be added")
     await expectNothingLeftToExport(f)
   }
 
@@ -392,6 +393,23 @@ struct LocationExportTests {
     #expect(
       try f.files() == ["Beach.jpg": f.located("beach"), "Beach_orig.jpg": f.untouched("beach")])
     #expect(f.h.fileSystem.moveCalls.map(\.to.lastPathComponent) == ["Beach.jpg"])
+  }
+
+  /// The file has the same bytes, but it is another photo's only copy.
+  @Test func originalNameOfAnotherPhotoIsNotShared() async throws {
+    let f = await Fixture(includeOriginals: true)
+    defer { f.close() }
+    f.add("beach", "Beach.jpg")
+    try f.plant("Beach_orig.jpg", f.untouched("beach"))
+    f.h.store.markVariantExported(
+      assetId: "twin", variant: .original, year: 2025, month: 3, relPath: Self.folder,
+      filename: "Beach_orig.jpg", exportedAt: Date())
+    await f.run()
+    #expect(
+      try f.files() == [
+        "Beach_orig.jpg": f.untouched("beach"), "Beach (1).jpg": f.located("beach"),
+        "Beach (1)_orig.jpg": f.untouched("beach"),
+      ])
   }
 
   /// The video's name follows the still's, so the still can't move to another name.
@@ -487,6 +505,17 @@ struct LocationExportTests {
     #expect(record?.variants[.original]?.location == (embedLocation ? .embedded : nil))
   }
 
+  @Test func albumFileWithAnAddedLocationIsNotCopiedToTheTimeline() async throws {
+    let f = await Fixture()
+    defer { f.close() }
+    f.add("beach", "Beach.jpg")
+    await f.runAlbum()
+    f.manager.embedLocation = false
+    await f.run()
+    #expect(f.h.fileSystem.copyCalls.isEmpty)
+    #expect(try f.files() == ["Beach.jpg": f.untouched("beach")])
+  }
+
   @Test func untouchedFileIsCopiedAndThenGetsTheLocation() async throws {
     let f = await Fixture(embedLocation: false)
     defer { f.close() }
@@ -504,17 +533,34 @@ struct LocationExportTests {
   }
 
   /// Import can't tell that a file has an added location, but its size gives it away.
-  @Test func importedFileOfAnotherSizeIsNotCopied() async throws {
+  @Test(arguments: [false, true])
+  func importedFileOfAnotherSizeIsNotCopied(edited: Bool) async throws {
     let f = await Fixture(embedLocation: false)
     defer { f.close() }
-    f.add("beach", "Beach.jpg", size: 200)
+    let type: PHAssetResourceType = edited ? .fullSizePhoto : .photo
+    f.add("beach", "Beach.jpg", edited: edited, size: 200)
+    try f.plant("Beach.jpg", f.located("beach", type))
+    f.h.store.markVariantExported(
+      assetId: "beach", variant: edited ? .edited : .original, year: 2025, month: 3,
+      relPath: Self.folder, filename: "Beach.jpg", exportedAt: Date())
+    await f.runAlbum()
+    let placement = try #require(f.h.collectionStore.placements.values.first)
+    #expect(f.h.fileSystem.copyCalls.isEmpty)
+    #expect(try f.files(placement.relativePath) == ["Beach.jpg": f.untouched("beach", type)])
+  }
+
+  /// Photos doesn't always report a size. An `_orig` must still be Photos' own file.
+  @Test func importedFileIsNotCopiedToAnOriginalWhenPhotosGivesNoSize() async throws {
+    let f = await Fixture(embedLocation: false, includeOriginals: true)
+    defer { f.close() }
+    f.add("beach", "Beach.jpg", edited: true)
     try f.plant("Beach.jpg", f.located("beach"))
     f.h.store.markVariantExported(
       assetId: "beach", variant: .original, year: 2025, month: 3, relPath: Self.folder,
       filename: "Beach.jpg", exportedAt: Date())
     await f.runAlbum()
     let placement = try #require(f.h.collectionStore.placements.values.first)
-    #expect(try f.files(placement.relativePath) == ["Beach.jpg": f.untouched("beach")])
+    #expect(try f.files(placement.relativePath)["Beach_orig.jpg"] == f.untouched("beach"))
   }
 
   // MARK: - Saved history

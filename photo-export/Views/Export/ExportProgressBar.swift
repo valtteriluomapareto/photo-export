@@ -114,7 +114,7 @@ struct ExportProgressBar: View {
     .task(id: detailsID == nil ? progressState.presentation.manualSummary?.id : nil) {
       guard detailsID == nil else { return }
       guard let summary = progressState.presentation.manualSummary,
-        !summary.isDismissed, isSuccess(summary)
+        !summary.isDismissed, isSuccess(summary), summary.missingLocations == nil
       else { return }
       do { try await successDelay() } catch { return }
       #if DEBUG
@@ -188,11 +188,10 @@ struct ExportProgressBar: View {
         .foregroundStyle(success ? Color.green : .orange)
         if let report = terminalReport {
           VStack(alignment: .leading, spacing: 2) {
-            Text(
-              summary.failureMessage != nil && report.failed == 0 ? summary.message : report.title
-            )
-            .fontWeight(.semibold)
+            let showsMessage = summary.failureMessage != nil && report.failed == 0
+            Text(showsMessage ? summary.message : report.title).fontWeight(.semibold)
             Text(report.totals).monospacedDigit()
+            if !showsMessage, let missing = summary.missingLocations { Text(missing) }
             let folder = report.root?.lastPathComponent
             Text(
               [folder, report.endedAt.formatted(date: .omitted, time: .shortened)]

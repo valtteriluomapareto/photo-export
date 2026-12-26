@@ -608,9 +608,9 @@ stage is committed as `<main name>_orig.<ext>`: `FinalNamePlanner.planPair` acce
 only when both names can be moved to or adopted, the `_orig` is moved first, and it moves back to
 its stage when the main file can't be committed. A slot with one fixed name whose `_orig` name
 is taken commits the untouched stage instead and records the location as `missing`. Shared
-albums never get an `_orig`. A file with an added location is never a reuse source, and a reuse
-copy whose size differs from the PhotoKit resource falls back to PhotoKit, since an import
-doesn't know that a file's location was added.
+albums never get an `_orig`. A file with an added location is never a reuse source. An import
+doesn't know that a file's location was added, so a reuse source whose size differs from the
+PhotoKit resource falls back to PhotoKit, and so does an `_orig` when the size is unknown.
 
 The variant is marked in progress under the provisional name (the first candidate with
 nothing at it that no other record names, as before staging; `firstFreeURL(in:isClaimed:)`),

@@ -24,10 +24,13 @@ struct ManualExportSummary: Equatable, Sendable {
       } else {
         "Export incomplete"
       }
+    return [outcome, missingLocations].compactMap { $0 }.joined(separator: " · ")
+  }
+  var missingLocations: String? {
     switch missingLocationCount {
-    case 0: return outcome
-    case 1: return "\(outcome) · 1 photo without its location"
-    default: return "\(outcome) · \(missingLocationCount) photos without their location"
+    case 0: nil
+    case 1: "1 location couldn’t be added"
+    default: "\(missingLocationCount.formatted()) locations couldn’t be added"
     }
   }
 }

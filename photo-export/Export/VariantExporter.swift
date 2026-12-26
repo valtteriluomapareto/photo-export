@@ -340,6 +340,7 @@ final class VariantExporter {
       context.physicalFolder == nil ? destDir : fileSystem.recoveryTemporaryDirectory
     let tempURL = producerDirectory.appendingPathComponent(".photo-export-\(UUID().uuidString).tmp")
     let locatedURL = tempURL.appendingPathExtension("location")
+    let isUntouchedOriginal = variant == .original && pairOriginalWithSuffix
     var delivered: [RecoveryStage] = []
     var producing = true
     @MainActor func writeAndCommit() async throws -> String? {
@@ -380,20 +381,32 @@ final class VariantExporter {
         // originally put it.
         let sourceRelPath = reuseSource.relativePath
         let sourceURL = reuseSource.url
+        // Import doesn't know when a file has an added location, but its size then differs
+        // from Photos' own. An `_orig` must be Photos' file, so it needs a size to compare.
         let expectedSize: Int64? =
-          if case .resource(let resource) = producer { resource.fileSize } else { nil }
+          if case .resource(let resource) = producer, let size = resource.fileSize, size > 0 {
+            size
+          } else {
+            nil
+          }
+        let isUnverifiable = isUntouchedOriginal && expectedSize == nil
         do {
           // Wait for physical IO even on cancellation. The surrounding export owns
           // security-scoped access until this continuation finishes.
           try await measureExportStage(measurement) {
             try await destinationIO.run { [fileSystem] in
-              try fileSystem.copyItem(from: sourceURL, to: tempURL)
-              // Check the bytes we would publish, even if the source changed during copy.
-              guard let size = try fileSystem.regularFileSize(at: tempURL), size > 0 else {
+              if isUnverifiable { throw CocoaError(.fileReadCorruptFile) }
+              // The copy itself reports a missing or unreadable file.
+              if let expectedSize, let size = try? fileSystem.regularFileSize(at: sourceURL),
+                size != expectedSize
+              {
                 throw CocoaError(.fileReadCorruptFile)
               }
-              // An imported file can have an added location that its record doesn't mention.
-              if let expectedSize, size != expectedSize { throw CocoaError(.fileReadCorruptFile) }
+              try fileSystem.copyItem(from: sourceURL, to: tempURL)
+              // Check the bytes we would publish, even if the source changed during copy.
+              guard let size = try fileSystem.regularFileSize(at: tempURL), size > 0,
+                expectedSize == nil || size == expectedSize
+              else { throw CocoaError(.fileReadCorruptFile) }
             }
           }
           try checkOwnership(context, placement: job.placement)
@@ -414,11 +427,11 @@ final class VariantExporter {
               }
             }
             try checkOwnership(context, placement: job.placement)
-            // Source missing/unreadable: prior `.done` record is stale. Fall through to
-            // PhotoKit re-export. We do NOT mutate the stale record — that placement's
-            // corruption surfaces on its next export run.
+            // Source missing, unreadable or not Photos' own bytes. Fall through to
+            // PhotoKit re-export. We do NOT mutate its record — a missing or corrupt file
+            // surfaces on that placement's next export run.
             logger.warning(
-              "Reuse-source missing for id: \(descriptor.id, privacy: .private) (\(error.localizedDescription, privacy: .private)); falling back to PhotoKit"
+              "Reuse-source unusable for id: \(descriptor.id, privacy: .private) (\(error.localizedDescription, privacy: .private)); falling back to PhotoKit"
             )
           } else {
             // Destination-side error: out of space, permission denied, etc. Don't retry
@@ -517,7 +530,6 @@ final class VariantExporter {
       try checkOwnership(context, placement: job.placement)
 
       var staged = StagedFile(url: tempURL)
-      let isUntouchedOriginal = variant == .original && pairOriginalWithSuffix
       if job.settings.embedLocation, let location, descriptor.mediaType == .image,
         !variant.isPairedVideo, !isUntouchedOriginal
       {
@@ -832,16 +844,10 @@ final class VariantExporter {
     let shouldStop: @Sendable () async -> Bool = { await coordinator?.isCurrent(gen) != true }
     let result: Result<FinalNamePlanner.PairPlan, Error> = await runDetached(priority: .utility) {
       do {
-        if let original = staged.original {
-          return .success(
-            try await planner.planPair(
-              slot: slot, stagedURL: staged.url, originalURL: original, mayAdopt: mayAdopt,
-              destinationIO: destinationIO, isClaimed: isClaimed, shouldStop: shouldStop))
-        }
-        let main = try await planner.plan(
-          slot: slot, stagedURL: staged.url, mayAdopt: mayAdopt, destinationIO: destinationIO,
-          isClaimed: isClaimed, shouldStop: shouldStop)
-        return .success(.init(main: main, original: nil))
+        return .success(
+          try await planner.planPair(
+            slot: slot, stagedURL: staged.url, originalURL: staged.original, mayAdopt: mayAdopt,
+            destinationIO: destinationIO, isClaimed: isClaimed, shouldStop: shouldStop))
       } catch {
         return .failure(error)
       }
@@ -851,7 +857,7 @@ final class VariantExporter {
     if let original = staged.original, pair.original == nil {
       // The main file can't take another name, and its `_orig` name is taken. Save Photos' own
       // bytes, so the photo is backed up and no original is lost.
-      return CommitPlan(commit: .move(from: original, to: pair.main.url), location: .missing)
+      return CommitPlan(commit: .move(from: original, to: slot.naturalURL), location: .missing)
     }
     let commit: FinalCommit =
       switch pair.main {
@@ -903,8 +909,20 @@ final class VariantExporter {
             case .move(let stage, let url):
               try await destinationIO.run {
                 try context.verifyRecoveryTarget()
-                try Self.commit(original: original, in: fileSystem) {
+                // The untouched original goes first, so a main file with an added location is
+                // never there without it. One left behind by a crash is identical, so the next
+                // export uses it.
+                if let original {
+                  try fileSystem.moveItemAtomically(from: original.from, to: original.to)
+                }
+                do {
                   try fileSystem.moveItemAtomically(from: stage, to: url)
+                } catch {
+                  // Back to its stage, for the next attempt.
+                  if let original {
+                    try? fileSystem.moveItemAtomically(from: original.to, to: original.from)
+                  }
+                  throw error
                 }
               }
             case .adopt(let url, _, let identity):
@@ -964,22 +982,6 @@ final class VariantExporter {
     // Stale errors and successes cannot reach replacement bookkeeping or UI.
     try checkOwnership(context, placement: job.placement)
     return try result.get()
-  }
-
-  /// Puts the untouched original in place before the main file, so a main file with an added
-  /// location is never there without it. If the main file then can't be committed, the
-  /// original goes back to its stage for the next attempt. One left behind by a crash is
-  /// identical, so the next export uses it.
-  private nonisolated static func commit(
-    original: (from: URL, to: URL)?, in fileSystem: any FileSystemService, main: () throws -> Void
-  ) throws {
-    if let original { try fileSystem.moveItemAtomically(from: original.from, to: original.to) }
-    do {
-      try main()
-    } catch {
-      if let original { try? fileSystem.moveItemAtomically(from: original.to, to: original.from) }
-      throw error
-    }
   }
 
   private func verifiedInterruptedFilename(

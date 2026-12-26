@@ -17,6 +17,16 @@ struct LocationImportTests {
   private static let located = JPEGLocationEditor.setting(
     PhotoLocation(latitude: 60.1699, longitude: 24.9384)!, in: original)!
 
+  private func plant(_ files: [String: Data], in directory: URL) throws {
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    for (name, data) in files {
+      let url = directory.appendingPathComponent(name)
+      try data.write(to: url)
+      try FileManager.default.setAttributes(
+        [.modificationDate: Self.date], ofItemAtPath: url.path)
+    }
+  }
+
   /// Imports `files` as the backup of one photo and returns the filename recorded for each of
   /// its variants.
   private func importing(
@@ -47,14 +57,7 @@ struct LocationImportTests {
     let relative =
       folder == .album
       ? try h.exportDirectory(for: .album(collectionId: "trip"), asset: asset) : "2025/03/"
-    let directory = h.root.appendingPathComponent(relative)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    for (name, data) in files {
-      let url = directory.appendingPathComponent(name)
-      try data.write(to: url)
-      try FileManager.default.setAttributes(
-        [.modificationDate: Self.date], ofItemAtPath: url.path)
-    }
+    try plant(files, in: h.root.appendingPathComponent(relative))
     await h.importBackup()
     let variants: [ExportVariant: ExportVariantRecord]? =
       if folder == .timeline {
@@ -109,6 +112,37 @@ struct LocationImportTests {
         "Beach.MOV": Data("motion".utf8),
       ], into: folder, edited: editedLater, live: true)
     #expect(records == [.original: "Beach.jpg", .originalPairedVideo: "Beach.MOV"])
+  }
+
+  /// The photo was exported with its edit and original, then reverted in Photos.
+  @Test(arguments: Folder.allCases)
+  func videoOfAnUneditedLivePhotoIsTheOneNamedAsItsOriginal(folder: Folder) async throws {
+    let records = try await importing(
+      [
+        "Beach.jpg": Data("edit".utf8), "Beach_orig.jpg": Self.original,
+        "Beach.MOV": Data("edited motion".utf8), "Beach_orig.MOV": Data("motion".utf8),
+      ], into: folder, edited: false, live: true)
+    #expect(records[.originalPairedVideo] == "Beach_orig.MOV")
+  }
+
+  @Test func pairStillShowsThatOriginalsWereIncluded() async throws {
+    let h = await CollectionImportHarness("LocationImport")
+    let asset = h.addAsset(
+      "beach", "Beach.jpg", date: Self.date, hasAdjustments: true, originalUTI: "public.jpeg",
+      extraResources: [
+        TestAssetFactory.makeResource(
+          type: .fullSizePhoto, originalFilename: "FullSizeRender.jpg")
+      ])
+    h.library.assetsByYearMonth["2025-3"] = [asset]
+    try plant(
+      ["Beach.jpg": Self.located, "Beach_orig.jpg": Self.original],
+      in: h.root.appendingPathComponent("2025/03/"))
+    await h.importBackup()
+    #expect(
+      h.manager.importResult?.detectedSettings == [
+        DetectedExportSetting(setting: .originals, result: .on, onCount: 1, total: 1)
+      ])
+    await h.cleanup()
   }
 
   @Test(arguments: Folder.allCases)

@@ -98,8 +98,36 @@ struct JPEGLocationEditorTests {
     let old = Data([0, 0, 0, 60, 0, 0, 0, 1, 0, 0, 0, 10, 0, 0, 0, 1, 0, 0, 4, 158, 0, 0, 0, 100])
     #expect(original.range(of: old) != nil)
     #expect(edited.range(of: old) == nil)
-    #expect(JPEGLocationEditor.locationTags(in: original) == [1, 2, 3, 4, 5, 6, 7, 17])
-    #expect(JPEGLocationEditor.locationTags(in: edited) == [0, 1, 2, 3, 4])
+    // The new block replaces the old one instead of adding to it, so it is the same as in a
+    // file that never had an altitude, a direction or a time.
+    var plain = JPEGFixture()
+    plain.gps?.stale = false
+    let plainEdited = try #require(JPEGLocationEditor.setting(Self.turku, in: plain.data()))
+    let newBlock = Data([0, 5, 0, 0, 0, 1, 0, 0, 0, 4, 2, 3, 0, 0])
+    let start = try #require(edited.range(of: newBlock)).lowerBound
+    let plainStart = try #require(plainEdited.range(of: newBlock)).lowerBound
+    // Up to the first absolute offset.
+    #expect(edited[start..<(start + 34)] == plainEdited[plainStart..<(plainStart + 34)])
+  }
+
+  /// Its old coordinates can't be found, so they would stay in the file.
+  @Test func unreadableOldLocationIsRefused() throws {
+    var jpeg = JPEGFixture().data()
+    // The GPS pointer: tag, type and count.
+    let pointer = try #require(jpeg.range(of: Data([0x88, 0x25, 0, 4, 0, 0, 0, 1])))
+    jpeg.replaceSubrange(pointer.upperBound..<(pointer.upperBound + 4), with: [0, 0, 0xFF, 0xF0])
+    #expect(JPEGLocationEditor.setting(Self.turku, in: jpeg) == nil)
+  }
+
+  /// Growing a block after the index would move the second image without the index knowing.
+  @Test func exifAfterTheMultiPictureIndexIsRefused() throws {
+    let bytes = [UInt8](JPEGFixture(multiPicture: true).data())
+    let exifEnd = 4 + Int(bytes[4]) << 8 + Int(bytes[5])
+    let indexEnd = exifEnd + 2 + Int(bytes[exifEnd + 2]) << 8 + Int(bytes[exifEnd + 3])
+    let swapped = Data(
+      bytes[..<2] + bytes[exifEnd..<indexEnd] + bytes[2..<exifEnd] + bytes[indexEnd...])
+    try #require(JPEGLocationEditor.location(in: swapped) != nil)
+    #expect(JPEGLocationEditor.setting(Self.turku, in: swapped) == nil)
   }
 
   @Test(arguments: [false, true])

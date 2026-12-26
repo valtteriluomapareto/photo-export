@@ -790,6 +790,34 @@ import Testing
       #expect(contains("Export incomplete", in: f))
     }
 
+    /// The count is shown once, with the saved result or without it, until it is dismissed.
+    @Test(arguments: [false, true])
+    func missingLocationsStayVisible(withReport: Bool) async throws {
+      let f = await Fixture()
+      defer { f.close() }
+      let progress = f.manager.progressState
+      if withReport {
+        let request = ExportRequest(
+          batchID: UUID(), source: .manual, generation: 1, store: .timeline,
+          destinationID: "A", root: f.manager.exportDestination.selectedFolderURL,
+          settings: .init(selection: .edited))
+        request.admit(jobs: 1, alreadyComplete: 0, deferred: 0)
+        request.finishScan(failed: false)
+        let effects = ExportJobEffects()
+        effects.wrote = true
+        effects.missingLocation = true
+        request.settle(effects)
+        progress.requests = [request]
+        f.manager.lastExport.finish([request])
+      }
+      progress.manualSummary = .init(
+        completedCount: 1, failedCount: 0, failureMessage: nil, missingLocationCount: 1)
+      f.show(successDelay: {})
+      #expect(await observe { contains("1 location couldn’t be added", in: f) })
+      try await f.renderBarrier()
+      #expect(progress.manualSummary?.isDismissed == false)
+    }
+
     @Test func successExpiryHidesCompletedSummary() async throws {
       let f = await Fixture()
       let expiry = AsyncCheckpoint()

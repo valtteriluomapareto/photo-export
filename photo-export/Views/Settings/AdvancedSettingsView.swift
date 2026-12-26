@@ -118,8 +118,8 @@ struct AdvancedSettingsView: View {
       + "bytes.\n\n"
       + "On: edited photos additionally write a `_orig` companion holding "
       + "the unmodified original bytes — e.g. `IMG_0001.JPG` (the edit) "
-      + "next to `IMG_0001_orig.HEIC` (the original). Unedited photos still "
-      + "produce a single file, unless Location below adds something to it."
+      + "next to `IMG_0001_orig.HEIC` (the original). Unedited photos produce "
+      + "a single file unless Convert HEIC to JPEG or Location changes it."
   }
 
   private var convertHEICToJPEGDescription: String {
@@ -143,13 +143,12 @@ struct AdvancedSettingsView: View {
   }
 
   private var locationDescription: String {
-    "Saves the location shown in Photos into exported JPEGs when the file has a different one "
-      + "or none. It can reveal where someone was, so think about who can open the files.\n\n"
-      + "With Include originals on, each photo that gets a location also keeps its unmodified "
-      + "file as `_orig`, which uses more space.\n\n"
-      + "Applies to new exports only, and to JPEG photos, including those converted from HEIC. "
-      + "Other photos and videos are exported unchanged. A location removed in Photos can stay "
-      + "in the file."
+    "Saves the location from Photos into exported JPEGs when theirs is missing or different. "
+      + "It can reveal where someone was, so think about who can open the files.\n\n"
+      + "With Include originals on, each photo changed this way also keeps its unmodified file "
+      + "as `_orig`, which uses more space.\n\n"
+      + "Applies to new exports only. Videos and other formats, such as HEIC without "
+      + "conversion, are exported unchanged. A location removed in Photos can stay in the file."
   }
 
   private var videoLayoutDescription: String {

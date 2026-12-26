@@ -487,6 +487,20 @@ struct DriveRecoveryTests {
     await f.close()
   }
 
+  @Test(arguments: [0, 1])
+  func everyStagedFileIsCheckedBeforeTheCommit(replaced: Int) throws {
+    let stages = (0..<2).map { index in
+      RecoveryStage(
+        url: URL(fileURLWithPath: "/stage-\(index)"),
+        validate: { if index == replaced { throw RecoveryScope.ChangedFolder() } }, remove: {})
+    }
+    let context = ExportDestinationContext(
+      root: URL(fileURLWithPath: "/"), destinationId: "A", generation: 0, io: DestinationIO(),
+      directories: try FakeExportDestination().captureDirectoryAccess(generation: 0),
+      recoveryStages: stages)
+    #expect(throws: RecoveryScope.ChangedFolder.self) { try context.verifyRecoveryTarget() }
+  }
+
   /// Both files of a photo with an added location go through the verified folder.
   @Test func recoveredPhotoKeepsItsLocationAndItsOriginal() async throws {
     let embedder = FakeLocationEmbedder()

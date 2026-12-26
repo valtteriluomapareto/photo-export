@@ -20,19 +20,13 @@ struct FinalNamePlanner: Sendable {
     case move(URL)
     /// `storedName` is the existing file's name as its folder spells it.
     case adopt(URL, storedName: String, identity: FileItemIdentity)
-
-    var url: URL {
-      switch self {
-      case .move(let url), .adopt(let url, _, _): url
-      }
-    }
   }
 
-  /// A main file and the untouched original saved next to it.
+  /// A main file and, for some, the untouched original saved next to it.
   struct PairPlan: Equatable, Sendable {
     let main: Plan
-    /// `nil` when the main file has only one possible name and another file holds the
-    /// original's.
+    /// `nil` when there is no original to save, or when the main file has only one possible
+    /// name and another file holds the original's.
     let original: Plan?
   }
 
@@ -73,52 +67,46 @@ struct FinalNamePlanner: Sendable {
     isClaimed: @Sendable (String) async -> Bool,
     shouldStop: @Sendable () async -> Bool
   ) async throws -> Plan {
-    guard case .suffix = slot.policy else { return .move(slot.naturalURL) }
-    let stagedSize = try await size(of: stagedURL, destinationIO)
-    var index = 0
-    while let candidate = slot.candidate(index) {
-      if let plan = try await plan(
-        candidate, for: stagedURL, size: stagedSize, mayAdopt: mayAdopt,
-        destinationIO: destinationIO, isClaimed: isClaimed, shouldStop: shouldStop)
-      {
-        return plan
-      }
-      index += 1
-    }
-    throw FileIOService.destinationExistsError()
+    try await planPair(
+      slot: slot, stagedURL: stagedURL, originalURL: nil, mayAdopt: mayAdopt,
+      destinationIO: destinationIO, isClaimed: isClaimed, shouldStop: shouldStop
+    ).main
   }
 
   /// Plans a main file together with the untouched original saved as `_orig` next to it. A
   /// `.suffix` candidate is chosen only when both names can be used.
   func planPair(
-    slot: ExportDestinationResolver.Slot, stagedURL: URL, originalURL: URL, mayAdopt: Bool = true,
+    slot: ExportDestinationResolver.Slot, stagedURL: URL, originalURL: URL?, mayAdopt: Bool = true,
     destinationIO: any DestinationIOExecuting = DestinationIO(),
     isClaimed: @Sendable (String) async -> Bool,
     shouldStop: @Sendable () async -> Bool
   ) async throws -> PairPlan {
-    let stagedSize = try await size(of: stagedURL, destinationIO)
-    let originalSize = try await size(of: originalURL, destinationIO)
-    func original(nextTo main: URL) async throws -> Plan? {
+    func original(_ originalURL: URL, nextTo main: URL) async throws -> Plan? {
       let name = ExportFilenamePolicy.originalFilename(
         stem: main.deletingPathExtension().lastPathComponent, ext: main.pathExtension,
         withSuffix: true)
-      return try await plan(
-        main.deletingLastPathComponent().appendingPathComponent(name), for: originalURL,
-        size: originalSize, mayAdopt: true, destinationIO: destinationIO, isClaimed: isClaimed,
-        shouldStop: shouldStop)
+      return try await use(
+        of: main.deletingLastPathComponent().appendingPathComponent(name), by: originalURL,
+        size: try await size(of: originalURL, destinationIO), mayAdopt: true,
+        destinationIO: destinationIO, isClaimed: isClaimed, shouldStop: shouldStop)
     }
     guard case .suffix = slot.policy else {
+      let main = Plan.move(slot.naturalURL)
+      guard let originalURL else { return PairPlan(main: main, original: nil) }
       return PairPlan(
-        main: .move(slot.naturalURL), original: try await original(nextTo: slot.naturalURL))
+        main: main, original: try await original(originalURL, nextTo: slot.naturalURL))
     }
+    let stagedSize = try await size(of: stagedURL, destinationIO)
     var index = 0
     while let candidate = slot.candidate(index) {
-      if let main = try await plan(
-        candidate, for: stagedURL, size: stagedSize, mayAdopt: mayAdopt,
-        destinationIO: destinationIO, isClaimed: isClaimed, shouldStop: shouldStop),
-        let original = try await original(nextTo: candidate)
+      if let main = try await use(
+        of: candidate, by: stagedURL, size: stagedSize, mayAdopt: mayAdopt,
+        destinationIO: destinationIO, isClaimed: isClaimed, shouldStop: shouldStop)
       {
-        return PairPlan(main: main, original: original)
+        guard let originalURL else { return PairPlan(main: main, original: nil) }
+        if let original = try await original(originalURL, nextTo: candidate) {
+          return PairPlan(main: main, original: original)
+        }
       }
       index += 1
     }
@@ -133,8 +121,8 @@ struct FinalNamePlanner: Sendable {
   }
 
   /// How the staged file can use `candidate`, or `nil` when another file or record holds it.
-  private func plan(
-    _ candidate: URL, for stagedURL: URL, size stagedSize: Int64, mayAdopt: Bool,
+  private func use(
+    of candidate: URL, by stagedURL: URL, size stagedSize: Int64, mayAdopt: Bool,
     destinationIO: any DestinationIOExecuting, isClaimed: @Sendable (String) async -> Bool,
     shouldStop: @Sendable () async -> Bool
   ) async throws -> Plan? {

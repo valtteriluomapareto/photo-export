@@ -13,6 +13,10 @@ struct ProductionLocationEmbedderTests {
 
   private let directory = TestScratch.directory("LocationEmbedder")
 
+  init() throws {
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  }
+
   /// A small picture in `type`, with camera metadata and optionally a location.
   private func image(_ type: UTType, location: PhotoLocation?) throws -> URL {
     let context = try #require(
@@ -82,9 +86,12 @@ struct ProductionLocationEmbedderTests {
         == .unchanged)
   }
 
-  @Test(arguments: [UTType.heic, .png, .tiff])
+  @Test(arguments: [UTType.heic, .tiff])
   func otherFormatsAreOnlyCompared(type: UTType) throws {
     let source = try image(type, location: Self.santiago)
+    try #require(
+      try read(source).properties[kCGImagePropertyGPSDictionary as String] != nil,
+      "ImageIO didn’t write the location to compare with")
     let output = directory.appendingPathComponent("output-\(UUID().uuidString)")
     let embedder = ProductionLocationEmbedder()
     #expect(try embedder.embed(Self.santiago, from: source, to: output) == .unchanged)

@@ -154,7 +154,8 @@ When you add or change a location in Photos, the photo's file keeps the old one.
 - **Off (default)** — files are exported with the location they already have.
 - **On** — a JPEG whose location differs from the one in Photos is exported with the location
   from Photos. This includes edited photos that Photos rendered as JPEG and JPEGs made by
-  **Convert HEIC to JPEG**. The picture itself is not compressed again.
+  **Convert HEIC to JPEG**. The picture itself is not compressed again, but the file and its
+  checksum change.
 
 A location can reveal where someone was. Think about who can open the exported files before
 turning this on.
@@ -169,7 +170,7 @@ more space. Photos that already have the right location still produce one file.
   unchanged. The export result, the photo inspector and the diagnostic report say when a
   photo's location could not be added.
 - **Removing a location in Photos** does not remove it from the file.
-- After **Import Existing Backup**, the `_orig` file of an unedited photo is listed as
+- After **Import Existing Backup**, the `_orig` next to an unedited JPEG is listed as
   unmatched. It stays in place.
 
 ### Live Photos

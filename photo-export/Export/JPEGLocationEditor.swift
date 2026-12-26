@@ -16,14 +16,6 @@ enum JPEGLocationEditor {
     return location(in: TIFF(layout.bytes[exif.tiff]))
   }
 
-  /// The numbers of the GPS tags in the file, in order.
-  static func locationTags(in jpeg: Data) -> [Int] {
-    guard let layout = Layout(jpeg), let exif = layout.exif,
-      let tiff = TIFF(layout.bytes[exif.tiff]), let gps = gpsDirectory(of: tiff)
-    else { return [] }
-    return gps.entries.map { Int($0.tag) }
-  }
-
   /// A copy of `jpeg` with `location` as its only GPS information, or nil when the file can't
   /// be edited safely.
   static func setting(_ location: PhotoLocation, in jpeg: Data) -> Data? {
@@ -279,9 +271,11 @@ enum JPEGLocationEditor {
 
   private static func setting(_ location: PhotoLocation, in tiff: TIFF?) -> [UInt8]? {
     guard let tiff, let first = tiff.directory(at: tiff.firstDirectory) else { return nil }
+    let oldPointer = first.entries.first { $0.tag == Tag.gpsDirectory }
     var bytes = tiff.bytes
-    if let old = gpsDirectory(of: tiff) {
+    if oldPointer != nil {
       // The replaced directory stays in the file unused, so its coordinates must go.
+      guard let old = gpsDirectory(of: tiff) else { return nil }
       for tag in [Tag.latitude, Tag.longitude] {
         if let range = coordinate(tag, in: old, tiff) {
           bytes.replaceSubrange(range, with: [UInt8](repeating: 0, count: range.count))
@@ -292,9 +286,9 @@ enum JPEGLocationEditor {
     alignToWord()
     let gpsStart = UInt32(bytes.count)
     bytes += gpsDirectory(for: location, at: bytes.count, order: tiff.order)
-    if let pointer = first.entries.first(where: { $0.tag == Tag.gpsDirectory }) {
+    if let oldPointer {
       bytes.replaceSubrange(
-        pointer.valueAt..<(pointer.valueAt + 4), with: tiff.order.bytes(gpsStart))
+        oldPointer.valueAt..<(oldPointer.valueAt + 4), with: tiff.order.bytes(gpsStart))
       return bytes
     }
     // The first directory has no room for another entry, so a longer copy takes its place.

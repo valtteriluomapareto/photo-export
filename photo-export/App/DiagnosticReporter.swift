@@ -100,6 +100,7 @@ struct DiagnosticReporter {
     let scope: String
     let assetId: String
     let variant: ExportVariant
+    let status: ExportStatus
     let filename: String?
     let lastError: String?
     let reason: ExportVariantReason?
@@ -119,7 +120,7 @@ struct DiagnosticReporter {
         problems.append(
           Problem(
             scope: "Timeline \(String(format: "%04d-%02d", record.year, record.month))",
-            assetId: record.id, variant: variant,
+            assetId: record.id, variant: variant, status: variantRecord.status,
             filename: variantRecord.filename,
             lastError: variantRecord.lastError,
             reason: variantRecord.reason,
@@ -148,7 +149,7 @@ struct DiagnosticReporter {
           problems.append(
             Problem(
               scope: scope, assetId: assetId,
-              variant: variant,
+              variant: variant, status: variantRecord.status,
               filename: variantRecord.filename,
               lastError: variantRecord.lastError,
               reason: variantRecord.reason,
@@ -200,7 +201,9 @@ struct DiagnosticReporter {
       if let filename = problem.filename {
         lines.append("  filename: \(filename)")
       }
-      lines.append("  error: \(problem.lastError ?? "<no error message>")")
+      if problem.status != .done {
+        lines.append("  error: \(problem.lastError ?? "<no error message>")")
+      }
       if let reason = problem.reason {
         lines.append("  reason: \(reason.rawValue)")
       }
