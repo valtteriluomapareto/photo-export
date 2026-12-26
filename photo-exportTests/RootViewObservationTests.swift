@@ -604,8 +604,8 @@ import Testing
         f.show(.library)
         try await settle(f, key: "library-root")
         #expect(f.window?.attachedSheet == nil)
-        f.manager.importResult = ImportReport(
-          matchedCount: 1, ambiguousCount: 0, unmatchedCount: 0, totalScanned: 1)
+        f.manager.importResult = .suggestingConversion
+        #expect(!f.manager.holdsAutoExport)
         f.manager.requestImportSheet()
         try #require(await observe(in: f.window) { f.window?.attachedSheet != nil })
         let sheet = try #require(f.window?.attachedSheet)
@@ -618,6 +618,11 @@ import Testing
           await observe(in: sheet) {
             NativeViewAccess.containsText("Import Stopped", in: sheet)
           })
+        // Auto Export waits while the library's sheet offers settings, and no longer.
+        f.manager.importResult = .suggestingConversion
+        #expect(f.manager.holdsAutoExport)
+        _ = NativeViewAccess.button("Close", in: sheet)?.accessibilityPerformPress?()
+        #expect(await observe(in: f.window) { !f.manager.holdsAutoExport })
       } cleanup: {
         await f.close()
       }

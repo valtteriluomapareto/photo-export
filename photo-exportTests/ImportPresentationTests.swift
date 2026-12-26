@@ -144,6 +144,116 @@ struct ImportPresentationTests {
     #expect(ImportPresentation.rows(prune).last?.value == "2")
   }
 
+  @Test func settingEvidenceReadsNaturally() {
+    func text(_ setting: DetectedExportSetting.Setting, _ on: Int, _ total: Int) -> String {
+      ImportPresentation.evidence(
+        for: DetectedExportSetting(
+          setting: setting, result: on == total ? .on : .mixed, onCount: on, total: total))
+    }
+    #expect(text(.originals, 12, 12) == "12 of 12 edited or converted items have their original")
+    #expect(text(.convertHEIC, 214, 214) == "214 of 214 HEIC photos were saved as JPEG")
+    #expect(text(.livePhotoVideos, 1, 1) == "1 of 1 Live Photo has its video")
+    #expect(
+      text(.separateVideos, 40, 95)
+        == "40 of 95 videos are in a “videos” folder. This setting stays off.")
+    #expect(
+      text(.convertHEIC, 1, 3) == "1 of 3 HEIC photos was saved as JPEG. This setting stays off.")
+  }
+
+  /// The recovery sheet rebuilds through the same import, so it must offer the settings too.
+  @MainActor
+  @Test(.timeLimit(.minutes(2)))
+  func recoveryOffersTheBackupsSettings() async throws {
+    let h = await CollectionImportHarness("SettingsRecovery", videoLayout: .flat)
+    let folder = ExportDestinationManager(
+      skipRestore: true, userDefaults: TestScratch.defaults("SettingsRecovery"))
+    folder.configureForScreenshotMode()
+    let window = HostedViewHarness.makeWindow(
+      contentRect: NSRect(x: -10000, y: -10000, width: 480, height: 400), styleMask: [.borderless])
+    let gate = AsyncCheckpoint()
+    h.manager.importResultSheetOpened(UUID())
+    try await withCleanup {
+      typealias Fixture = CollectionBackupFixture
+      // One photo or video per setting, so the sheet has its longest content.
+      h.library.assetsByYearMonth["2023-11"] = [
+        h.addAsset("heic", "HEIC.HEIC", date: Fixture.date(1), originalUTI: "public.heic"),
+        h.addAsset(
+          "edit", "EDIT.JPG", date: Fixture.date(2), hasAdjustments: true,
+          extraResources: [
+            TestAssetFactory.makeResource(
+              type: .fullSizePhoto, originalFilename: "FullSizeRender.JPG")
+          ]),
+        h.addAsset(
+          "live", "LIVE.JPG", date: Fixture.date(3), isLivePhoto: true,
+          extraResources: [
+            TestAssetFactory.makeResource(type: .pairedVideo, originalFilename: "LIVE.MOV")
+          ]),
+        h.addAsset("movie", "MOVIE.MOV", date: Fixture.date(4), mediaType: .video),
+      ]
+      for (path, name, index) in [
+        ("2023/11/", "HEIC.JPG", 1), ("2023/11/", "HEIC_orig.HEIC", 1), ("2023/11/", "EDIT.JPG", 2),
+        ("2023/11/", "EDIT_orig.JPG", 2),
+        ("2023/11/", "LIVE.JPG", 3), ("2023/11/", "LIVE.MOV", 3),
+        ("2023/11/videos/", "MOVIE.MOV", 4),
+      ] {
+        try Fixture.plant(at: h.root, path, name, date: Fixture.date(index))
+      }
+      h.library.fetchAssetsCheckpointByYear[2023] = gate
+      window.contentView = NSHostingView(
+        rootView: DestinationRecordRecoveryView(
+          mode: .orphanedProgress, onRebuildComplete: {}, onUseAsIs: nil
+        ).environment(h.manager).environmentObject(folder).environment(\.accessibilityEnabled, true)
+      )
+      window.orderFront(nil)
+      @MainActor func press(_ title: String) async throws {
+        try #require(
+          await observe(in: window) {
+            NativeViewAccess.button(title, in: window)?.isAccessibilityEnabled?() == true
+          })
+        _ = NativeViewAccess.button(title, in: window)?.accessibilityPerformPress?()
+      }
+      let rebuild = "Rebuild Records from Destination"
+      try await press(rebuild)
+      try #require(await gate.waitForEnter(count: 1))
+      try #require(
+        await observe(in: window) { NativeViewAccess.button(rebuild, in: window) == nil })
+      await gate.releaseAll()
+      try #require(
+        await observe(in: window) {
+          NativeViewAccess.button("Use These Settings", in: window) != nil
+        })
+      #expect(h.manager.holdsAutoExport && !h.manager.isImporting)
+      #expect(
+        h.manager.suggestedImportSettings.filter { $0.result == .on }.map(\.setting)
+          == DetectedExportSetting.Setting.allCases)
+      // Nothing is cut off, from the title to the last button.
+      try #require(
+        await observe(in: window) {
+          ["Use These Settings", "Done"].allSatisfy { title in
+            guard let frame = NativeViewAccess.button(title, in: window)?.accessibilityFrame?()
+            else { return false }
+            return window.frame.contains(frame)
+          } && window.frame.height >= (window.contentView?.fittingSize.height ?? .infinity)
+        })
+      try await press("Use These Settings")
+      #expect(h.manager.includeOriginals && h.manager.convertHEICToJPEG)
+      #expect(h.manager.livePhotosPairedExport && h.manager.videoLayout == .subfolder)
+      #expect(!h.manager.holdsAutoExport)
+      try #require(
+        await observe(in: window) {
+          NativeViewAccess.containsText(
+            "Export settings updated. You can change them in Settings → Advanced.", in: window)
+        })
+      #expect(NativeViewAccess.button("Use These Settings", in: window) == nil)
+    } cleanup: {
+      await gate.releaseAll()
+      window.orderOut(nil)
+      window.contentView = nil
+      window.close()
+      await h.cleanup()
+    }
+  }
+
   @Test func unlinkedFoldersLimitNamesButPreserveRelativePaths() {
     #expect(
       ImportPresentation.unlinkedFoldersCaption([

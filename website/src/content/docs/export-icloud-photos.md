@@ -110,7 +110,7 @@ If Photos can’t read a month or one of its neighboring months during matching,
 
 Import also rebuilds **Favorites, album and shared-album history** from the folders under `Collections/`, including their `videos/` subfolders, so exporting those collections again writes nothing for files already there. An album folder is adopted when its name and parent folders fit the album as it is now in Photos and its files match the album's photos. Most of a folder's files need to match only when more than one album or folder has matching files that could claim it. Other folders are reported as **Album folders not linked to an album** — usually albums renamed, moved or deleted in Photos since they were exported, or an album recreated under the same title. Their files are left as they are, and such an album's next export goes to a new folder.
 
-Import also recognizes JPEGs made with **Convert HEIC to JPEG**, and their `_orig` HEIC originals, when the file's modification date still matches the photo's capture date. If a copy or sync tool changed those dates, import leaves the files unmatched, and exporting with conversion on converts the photos again and may add second copies. Import doesn't change your export settings, so on a new Mac check them in **Settings → Advanced** before the next export.
+Import also recognizes JPEGs made with **Convert HEIC to JPEG**, and their `_orig` HEIC originals, when the file's modification date still matches the photo's capture date. If a copy or sync tool changed those dates, import leaves the files unmatched, and exporting with conversion on converts the photos again and may add second copies.
 
 Import skips empty files. If a collection file could be either an edit or its original, or another photo already owns its filename, Photo Export leaves the file in place. The next export may write a separate copy to keep both versions safe. If a previously tracked file is empty, Photo Export fetches the photo from Photos when exporting to another folder.
 
@@ -127,6 +127,12 @@ saved. Restore access, then use **Retry**; missing optional `videos/` folders re
 If timeline history is corrupt, choose **Reset and Rebuild from Folder…** in its recovery alert to reset tracking and immediately run Import Existing Backup. **Reset Records** alone leaves tracking empty; exporting before rebuilding can create duplicate copies. Rebuilding requires Photos access, a connected readable destination, and no export or import already running. If both history stores need recovery, reset timeline history, resolve the collection alert, then choose **File → Import Existing Backup…**. Import rebuilds Favorites and album history too, so after resetting collection history, run it before exporting collections again.
 
 If an import fails, including a failure saving history partway through, the sheet stops showing progress and explains the error. **Close** lets you reconnect the drive or reselect the export folder; **Retry** becomes available when the folder and export history are ready. Read-only backup folders remain valid for importing. If either history store reports a storage or corruption problem, close the import sheet and resolve the export-history alert before retrying. Cancelling or invalidating an old import cannot replace a newer import’s result or error.
+
+### Settings the backup was made with
+
+Export settings aren't stored in the backup, so after a reinstall or on a new Mac they are back at their defaults. When the Timeline files show that the backup was made with a setting that is off now, the import result lists it: **Include originals for edited photos**, **Convert HEIC to JPEG**, **Export Live Photos as paired image + video** or **Separate videos into a subfolder**. Choose **Use These Settings** to turn them on, or close the window to keep your settings. Settings apply to every export folder.
+
+This is a best guess. A setting is suggested when nearly every photo or video that could show it does, including the newest ones. One that only some files show is listed as **Mixed** beside other suggestions and stays off, so a setting you turned on partway through a backup may not be suggested. Import never turns a setting off. While the window offers settings, Auto Export waits. You can always check your settings in **Settings → Advanced** before the next export.
 
 ## If an export gets stuck
 

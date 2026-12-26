@@ -52,6 +52,7 @@ struct RecordStoreAlertHost: ViewModifier {
       .sheet(isPresented: $isShowingRecoveryImport) {
         ImportView()
       }
+      .holdsAutoExportForImportedSettings(exportManager, while: isShowingRecoveryImport)
   }
 
   private func timelineAlert(content: Content) -> some View {

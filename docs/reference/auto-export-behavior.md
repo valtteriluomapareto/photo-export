@@ -171,6 +171,8 @@ From the archived [Run Ownership Model](../project/archive/auto-sync-background-
 
 > If auto-sync wants to run while a manual export or import is active, `AutoSyncManager` marks itself dirty and re-evaluates after manual work drains. It does not enqueue work inside `ExportManager`.
 
+An import counts as active until its result sheet closes or its suggested settings are applied, if it suggests any. Without an open sheet nothing is held.
+
 > `runNow()` requested while a manual run is active follows the same dirty-and-re-evaluate path as any other auto-sync trigger: it does not supersede the manual run.
 
 The former toolbar comment required:

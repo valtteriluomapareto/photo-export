@@ -167,6 +167,7 @@ struct LibraryRootView: View {
         .environment(exportManager)
       }
     )
+    .holdsAutoExportForImportedSettings(exportManager, while: isShowingImportSheet)
     // An import the app started itself (checking the history after "Same Folder") shows the
     // same sheet, so its progress, result or refusal is visible.
     .onChange(of: exportDestinationManager.destinationId) { previous, current in

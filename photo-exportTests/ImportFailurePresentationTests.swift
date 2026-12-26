@@ -11,10 +11,24 @@ import Testing
   struct ImportFailurePresentationTests {
     enum History: CaseIterable { case timeline, collection }
 
+    private final class Presenter: ObservableObject {
+      @Published var isShown = true
+    }
+
     private struct SheetHost: View {
+      @ObservedObject var presenter: Presenter
+      let manager: ExportManager
       @State private var presented = true
       var body: some View {
-        Color.clear.frame(width: 300, height: 200).sheet(isPresented: $presented) { ImportView() }
+        Group {
+          if presenter.isShown {
+            Color.clear.sheet(isPresented: $presented) { ImportView() }
+              .holdsAutoExportForImportedSettings(manager, while: presented)
+          } else {
+            Color.clear
+          }
+        }
+        .frame(width: 300, height: 200)
       }
     }
 
@@ -44,6 +58,7 @@ import Testing
       let collections: CollectionExportRecordStore
       let manager: ExportManager
       let destinationManager: ExportDestinationManager
+      let presenter = Presenter()
       let root = TestScratch.directory("ImportFailurePresentation")
       let defaultsName = TestScratch.suiteName("ImportFailure")
       let defaults: UserDefaults
@@ -98,7 +113,7 @@ import Testing
 
       func show(asSheet: Bool = false) {
         if asSheet {
-          show(SheetHost(), style: [.titled])
+          show(SheetHost(presenter: presenter, manager: manager), style: [.titled])
         } else {
           show(ImportView(), style: [.borderless])
         }
@@ -177,6 +192,54 @@ import Testing
       try #require(await observe(in: sheet) { NativeViewAccess.button("Close", in: sheet) != nil })
       try press("Close", in: sheet)
       try #require(await observe(in: parent) { parent.attachedSheet == nil })
+    }
+
+    enum SheetEnd: CaseIterable { case use, close, presenterRemoved }
+
+    /// Every way to finish with the sheet must also let Auto Export continue.
+    @Test(.timeLimit(.minutes(2)), arguments: SheetEnd.allCases)
+    func sheetOffersSettingsAndHoldsAutoExportUntilItEnds(end: SheetEnd) async throws {
+      let f = await Fixture()
+      defer { f.close() }
+      f.manager.importResult = ImportReport(
+        matchedCount: 6, ambiguousCount: 0, unmatchedCount: 0, totalScanned: 6,
+        detectedSettings: [
+          DetectedExportSetting(setting: .convertHEIC, result: .on, onCount: 5, total: 5),
+          DetectedExportSetting(setting: .separateVideos, result: .mixed, onCount: 2, total: 3),
+        ])
+      f.show(asSheet: true)
+      let parent = try #require(f.window)
+      try #require(await observe(in: parent) { parent.attachedSheet != nil })
+      let sheet = try #require(parent.attachedSheet)
+      try #require(
+        await observe(in: sheet) {
+          NativeViewAccess.button("Use These Settings", in: sheet) != nil
+            && f.manager.holdsAutoExport
+        })
+      for text in [
+        "This backup seems to use different settings", "Convert HEIC to JPEG",
+        "5 of 5 HEIC photos were saved as JPEG", "Separate videos into a subfolder",
+        "2 of 3 videos are in a “videos” folder. This setting stays off.",
+      ] {
+        #expect(NativeViewAccess.containsText(text, in: sheet), "\(text)")
+      }
+      let updated = "Export settings updated. You can change them in Settings → Advanced."
+      switch end {
+      case .use:
+        try press("Use These Settings", in: sheet)
+        #expect(!f.manager.holdsAutoExport)
+        try #require(
+          await observe(in: sheet) { NativeViewAccess.containsText(updated, in: sheet) })
+        #expect(NativeViewAccess.button("Use These Settings", in: sheet) == nil)
+      case .close:
+        try press("Close", in: sheet)
+      case .presenterRemoved:
+        // As when Photos access is lost while the sheet is open.
+        f.presenter.isShown = false
+      }
+      try #require(await observe { !f.manager.holdsAutoExport })
+      #expect(f.manager.convertHEICToJPEG == (end == .use))
+      #expect(f.manager.videoLayout == .flat)
     }
 
     @Test(.timeLimit(.minutes(2)))

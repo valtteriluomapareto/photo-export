@@ -71,6 +71,34 @@ enum ImportPresentation {
     return rows
   }
 
+  /// As Settings → Advanced names it.
+  static func name(of setting: DetectedExportSetting.Setting) -> String {
+    switch setting {
+    case .originals: "Include originals for edited photos"
+    case .convertHEIC: "Convert HEIC to JPEG"
+    case .livePhotoVideos: "Export Live Photos as paired image + video"
+    case .separateVideos: "Separate videos into a subfolder"
+    }
+  }
+
+  static func evidence(for detected: DetectedExportSetting) -> String {
+    let one = detected.onCount == 1
+    let oneInTotal = detected.total == 1
+    let count = "\(detected.onCount.formatted()) of \(detected.total.formatted())"
+    let text =
+      switch detected.setting {
+      case .originals:
+        "\(count) edited or converted \(oneInTotal ? "item" : "items") \(one ? "has its" : "have their") original"
+      case .convertHEIC:
+        "\(count) HEIC \(oneInTotal ? "photo" : "photos") \(one ? "was" : "were") saved as JPEG"
+      case .livePhotoVideos:
+        "\(count) Live \(oneInTotal ? "Photo" : "Photos") \(one ? "has its" : "have their") video"
+      case .separateVideos:
+        "\(count) \(oneInTotal ? "video is" : one ? "videos is" : "videos are") in a “videos” folder"
+      }
+    return detected.result == .mixed ? text + ". This setting stays off." : text
+  }
+
   static func unlinkedFoldersCaption(_ folders: [String]) -> String {
     let names = folders.prefix(3).map { path in
       let parts = path.split(separator: "/").map(String.init)

@@ -138,6 +138,9 @@ struct AutoExportSettingsView: View {
       .environment(exportManagerFromEnvironment)
       .environmentObject(exportDestinationManager)
     }
+    .holdsAutoExportForImportedSettings(
+      exportManagerFromEnvironment, while: isShowingMigrationRecoverySheet || isShowingSafetyConfirm
+    )
   }
 
   // MARK: - Scope binding helper
