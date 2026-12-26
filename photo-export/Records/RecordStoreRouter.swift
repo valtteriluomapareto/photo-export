@@ -208,7 +208,7 @@ final class RecordStoreRouter {
   /// acknowledgement takes the committed filename, or `nil` when nothing was committed.
   func captureFinalCommit(
     assetId: String, placement: ExportPlacement, variant: ExportVariant,
-    relPath: String, subfolder: String?, acceptsEditedFallback: Bool, precedesEdits: Bool? = nil,
+    relPath: String, subfolder: String?, acceptsEditedFallback: Bool, precedesEdits: Bool?,
     onDurable: (() -> Void)? = nil
   ) throws -> (_ finalFilename: String?) async -> Void {
     switch placement.kind {

@@ -1045,8 +1045,8 @@ assigns a month per dated asset, and a collection resolves one placement and der
 scope from the selection. Completion is checked before retry eligibility. Only a complete,
 nonempty collection scan admits placement metadata; a partial scan appends no jobs or skips.
 After a complete scan, `planAssetsProgressively` also marks older edited-side records of
-photos without edits as preceding them, in one admitted turn. Planning itself never changes
-records. See [Files made before an edit](persistence-store.md#files-made-before-an-edit).
+photos without edits as preceding them, in one admitted turn. The per-asset planning closures
+never change records. See [Files made before an edit](persistence-store.md#files-made-before-an-edit).
 
 `ExportSettingsSnapshot` owns the capture policy for selection, Live Photo paired-video export, video layout, and HEIC conversion. Add future click-time settings to that value and its capture initializer, then consume them where needed; start methods, enqueue helpers and planners transport the same value. `ExportJob` references the shared request and exposes the captured settings through computed accessors. Only the manager-reading initializer is `@MainActor`; scalar construction and the value itself remain pure. A run-context selection override must never mutate the toolbar selection.
 

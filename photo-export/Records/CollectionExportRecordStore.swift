@@ -917,7 +917,6 @@ final class CollectionExportRecordStore {
     variantRecord.status = .inProgress
     variantRecord.lastError = nil
     variantRecord.reason = nil
-    variantRecord.precedesEdits = nil
     variantRecord.subfolder = subfolder
     body.variants[variant.rawValue] = variantRecord
     append(.upsertRecord(placementId: placement.id, assetId: assetId, body: body))
@@ -1464,7 +1463,7 @@ final class CollectionExportRecordStore {
   /// when nothing was committed.
   func captureFinalCommit(
     assetId: String, variant: ExportVariant, placement: ExportPlacement,
-    subfolder: String?, acceptsEditedFallback: Bool, precedesEdits: Bool? = nil,
+    subfolder: String?, acceptsEditedFallback: Bool, precedesEdits: Bool?,
     onDurable: (() -> Void)? = nil
   ) throws -> (_ finalFilename: String?) async -> Void {
     guard state == .ready, let destinationId = configuredDestinationId, let file = jsonl else {

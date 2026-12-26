@@ -2098,11 +2098,10 @@ final class ExportManager {
         let end = min(index + 200, batch.count)
         let assets = Array(batch[index..<end])
         jobs.append(contentsOf: plan(assets))
-        unsettled += assets.lazy.filter {
-          !$0.hasAdjustments
-            && !recordStoreRouter.variants(forAssetId: $0.id, placement: placement)
-              .withUnknownEdits.isEmpty
-        }.map(\.id)
+        for asset in assets where !asset.hasAdjustments {
+          let variants = recordStoreRouter.variants(forAssetId: asset.id, placement: placement)
+          if !variants.withUnknownEdits.isEmpty { unsettled.append(asset.id) }
+        }
         await Task.yield()
         try throwIfCancelledOrStale(gen)
         index = end

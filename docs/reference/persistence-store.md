@@ -245,9 +245,9 @@ two apart on a `done` `edited` or `editedPairedVideo`:
   another placement.
 
 A scan that sees a photo without edits changes a missing value to `true`, in the scanned
-placement's store, whether or not the photo needs exporting. Starting a new write clears the
-value. Older app versions ignore the key and drop it when they rewrite the record, which
-makes the value missing again.
+placement's store, whether or not the photo needs exporting. The value has no meaning on a
+variant that isn't `done`. Older app versions ignore the key and drop it when they rewrite the
+record, which makes the value missing again.
 
 ### Stable variant reasons
 

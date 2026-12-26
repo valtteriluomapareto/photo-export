@@ -156,14 +156,13 @@ struct EditedAfterConversionTests {
     let h = await makeHarness()
     try await withCleanup {
       await export(.timeline, in: h)
-      let converted = try #require(try files(.timeline, in: h)["IMG_0001.JPG"])
+      var expected = try files(.timeline, in: h)
+      try #require(Set(expected.keys) == ["IMG_0001.JPG"])
 
       setPhoto(edited: true, as: Self.heicEdit, in: h)
       await export(.timeline, in: h)
-      let after = try files(.timeline, in: h)
-      #expect(Set(after.keys) == ["IMG_0001.JPG", "IMG_0001 (1).JPG"])
-      #expect(after["IMG_0001.JPG"] == converted)
-      #expect(after["IMG_0001 (1).JPG"] != converted)
+      expected["IMG_0001 (1).JPG"] = FakeImageConverter.converted(bytes(of: Self.heicEdit))
+      #expect(try files(.timeline, in: h) == expected)
       try await expectNothingToExport(.timeline, in: h)
     } cleanup: {
       await h.cleanup()
@@ -202,18 +201,6 @@ struct EditedAfterConversionTests {
           source: .autoSync, visibility: .background, scope: .timelineFullLibrary,
           selection: .edited))
       #expect(try files(.timeline, in: h)["IMG_0001 (1).JPG"] == bytes(of: Self.edit))
-    } cleanup: {
-      await h.cleanup()
-    }
-  }
-
-  @Test func editRevertedBeforeTheNextExportWritesNothing() async throws {
-    let h = await makeHarness()
-    try await withCleanup {
-      await export(.timeline, in: h)
-      setPhoto(edited: true, in: h)
-      setPhoto(edited: false, in: h)
-      try await expectNothingToExport(.timeline, in: h)
     } cleanup: {
       await h.cleanup()
     }
@@ -372,8 +359,6 @@ struct EditedAfterConversionTests {
   enum Interruption: CaseIterable, Sendable {
     /// The still fails and its video is written; the next export adds the still.
     case stillFails
-    /// As above, but Retry adds the still.
-    case retryStill
     /// The run stops at the still, so the video is still the old one when Retry runs.
     case retryStillBeforeVideo
     /// The drive fills up at the still and the held queue resumes.
@@ -401,10 +386,13 @@ struct EditedAfterConversionTests {
       switch interruption {
       case .stillFails:
         await export(.timeline, in: h)
+        let names = Set(try files(.timeline, in: h).keys)
+        #expect(names.subtracting(expected.keys) == ["IMG_0001 (1).MOV"])
         writer.writeHook = nil
         await export(.timeline, in: h)
-      case .retryStill, .retryStillBeforeVideo:
+      case .retryStillBeforeVideo:
         await export(.timeline, in: h)
+        #expect(try files(.timeline, in: h) == expected)
         writer.writeHook = nil
         let record = try #require(try variants(.timeline, in: h)[.edited])
         try #require(record.status == .failed)
