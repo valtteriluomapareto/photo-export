@@ -19,10 +19,10 @@ struct ProductionLocationEmbedderTests {
 
   /// A small picture in `type`, with camera metadata and optionally a location.
   private func image(_ type: UTType, location: PhotoLocation?) throws -> URL {
+    let space = try #require(CGColorSpace(name: CGColorSpace.displayP3))
     let context = try #require(
       CGContext(
-        data: nil, width: 64, height: 48, bitsPerComponent: 8, bytesPerRow: 0,
-        space: try #require(CGColorSpace(name: CGColorSpace.displayP3)),
+        data: nil, width: 64, height: 48, bitsPerComponent: 8, bytesPerRow: 0, space: space,
         bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
     context.setFillColor(red: 0.9, green: 0.2, blue: 0.1, alpha: 1)
     context.fill(CGRect(x: 8, y: 4, width: 30, height: 20))
@@ -43,10 +43,10 @@ struct ProductionLocationEmbedderTests {
       ]
     }
     let url = directory.appendingPathComponent("source-\(UUID().uuidString)")
+    let picture = try #require(context.makeImage())
     let destination = try #require(
       CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil))
-    CGImageDestinationAddImage(
-      destination, try #require(context.makeImage()), properties as CFDictionary)
+    CGImageDestinationAddImage(destination, picture, properties as CFDictionary)
     try #require(CGImageDestinationFinalize(destination))
     return url
   }
@@ -89,9 +89,8 @@ struct ProductionLocationEmbedderTests {
   @Test(arguments: [UTType.heic, .tiff])
   func otherFormatsAreOnlyCompared(type: UTType) throws {
     let source = try image(type, location: Self.santiago)
-    try #require(
-      try read(source).properties[kCGImagePropertyGPSDictionary as String] != nil,
-      "ImageIO didn’t write the location to compare with")
+    let written = try read(source).properties[kCGImagePropertyGPSDictionary as String]
+    try #require(written != nil, "ImageIO didn’t write the location to compare with")
     let output = directory.appendingPathComponent("output-\(UUID().uuidString)")
     let embedder = ProductionLocationEmbedder()
     #expect(try embedder.embed(Self.santiago, from: source, to: output) == .unchanged)
