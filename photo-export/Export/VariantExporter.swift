@@ -343,6 +343,7 @@ final class VariantExporter {
     let tempURL = producerDirectory.appendingPathComponent(".photo-export-\(UUID().uuidString).tmp")
     let locatedURL = tempURL.appendingPathExtension("location")
     let isUntouchedOriginal = variant == .original && pairOriginalWithSuffix
+    var temporaryURLs = [tempURL]
     var delivered: [RecoveryStage] = []
     var producing = true
     @MainActor func writeAndCommit() async throws -> String? {
@@ -535,6 +536,7 @@ final class VariantExporter {
       if job.settings.embedLocation, let location, descriptor.mediaType == .image,
         !variant.isPairedVideo, !isUntouchedOriginal
       {
+        temporaryURLs.append(locatedURL)
         let outcome = try await destinationIO.run { [locationEmbedder] in
           try locationEmbedder.embed(location, from: tempURL, to: locatedURL)
         }
@@ -598,9 +600,9 @@ final class VariantExporter {
     }
     // Physical cleanup finishes while the caller still owns destination access, even
     // when cancellation or an obsolete generation ended the producer.
-    try await destinationIO.run { [fileSystem, delivered] in
+    try await destinationIO.run { [fileSystem, delivered, temporaryURLs] in
       for stage in delivered { stage.remove() }
-      for url in [tempURL, locatedURL] where fileSystem.fileExists(atPath: url.path) {
+      for url in temporaryURLs where fileSystem.fileExists(atPath: url.path) {
         try? fileSystem.removeItem(at: url)
       }
       try context.physicalFolder?.verifyPhysicalIdentity(at: context.root)
