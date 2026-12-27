@@ -75,10 +75,10 @@ struct AssetExportStatus {
     settings: ExportSettingsSnapshot, activity: AssetQueueActivity.Value = .init(),
     ready: Bool = true
   ) {
-    let variants = variants.current(hasAdjustments: asset.hasAdjustments)
     required = requiredVariants(
       for: asset, selection: settings.selection, policy: kind.variantPolicy,
       convertHEICToJPEG: settings.convertHEICToJPEG, livePhotosPaired: settings.livePhotosPaired)
+    let variants = variants.current(hasAdjustments: asset.hasAdjustments, required: required)
     let complete = ExportCompletionPolicy.isComplete(
       variants: variants, asset: asset,
       selection: settings.selection, policy: kind.variantPolicy,

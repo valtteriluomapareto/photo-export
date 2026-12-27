@@ -84,6 +84,17 @@ struct LocationExportTests {
       await manager.waitForQueueDrained()
     }
 
+    /// Exports the month or the album and returns the files there.
+    @discardableResult
+    func run(album: Bool) async throws -> [String: Data] {
+      guard album else {
+        await run()
+        return try files()
+      }
+      await runAlbum()
+      return try files(try #require(h.collectionStore.placements.values.first).relativePath)
+    }
+
     /// Every file in `folder`, hidden ones included.
     func files(_ folder: String = LocationExportTests.folder) throws -> [String: Data] {
       let directory = h.dest.rootURL.appendingPathComponent(folder)
@@ -105,8 +116,20 @@ struct LocationExportTests {
       try untouched(id, type) + FakeLocationEmbedder.marker(LocationExportTests.helsinki)
     }
 
-    func record(_ id: String, _ variant: ExportVariant = .original) -> ExportVariantRecord? {
-      h.store.exportInfo(assetId: id)?.variants[variant]
+    func record(
+      _ id: String, _ variant: ExportVariant = .original, album: Bool = false
+    ) -> ExportVariantRecord? {
+      guard album else { return h.store.exportInfo(assetId: id)?.variants[variant] }
+      return h.collectionStore.placements.values.first.flatMap {
+        h.collectionStore.exportInfo(assetId: id, placement: $0)?.variants[variant]
+      }
+    }
+
+    func retryTargets() -> [RetryTarget] {
+      ExportIssuesProjection.snapshot(
+        destinationId: "test", timeline: h.store, collections: h.collectionStore,
+        retryState: .empty, retryDestinationId: nil
+      ).rows.compactMap { RetryTarget($0, manager: manager) }
     }
 
     func plant(_ name: String, _ data: Data) throws {
@@ -147,7 +170,8 @@ struct LocationExportTests {
     if includeOriginals { expected["Beach_orig.jpg"] = try f.untouched("beach") }
     #expect(try f.files() == expected)
     #expect(f.record("beach")?.filename == "Beach.jpg")
-    #expect(f.record("beach")?.location == .embedded)
+    #expect(
+      f.record("beach")?.location == (includeOriginals ? .embeddedWithOriginal : .embedded))
     #expect(f.record("beach", .edited) == nil)
     // Both files carry the photo's date.
     #expect(
@@ -241,6 +265,9 @@ struct LocationExportTests {
     await f.runAlbum(shared: true)
     let placement = try #require(f.h.collectionStore.placements.values.first)
     #expect(try f.files(placement.relativePath) == ["Beach.jpg": f.located("beach")])
+    f.add("beach", "Beach.jpg", edited: true)
+    await f.runAlbum(shared: true)
+    #expect(f.h.writer.writeCalls.count == 1)
   }
 
   // MARK: - After the first export
@@ -271,6 +298,117 @@ struct LocationExportTests {
     for (name, data) in first { #expect(files[name] == data) }
   }
 
+  /// The file with the added location isn't Photos' own, so it can't be the untouched original.
+  @Test(arguments: [false, true], [false, true])
+  func originalIsSavedWhenIncludeOriginalsIsTurnedOnAfterAnEdit(
+    album: Bool, editExportedFirst: Bool
+  ) async throws {
+    let f = await Fixture()
+    defer { f.close() }
+    f.add("beach", "Beach.jpg")
+    try await f.run(album: album)
+    f.add("beach", "Beach.jpg", edited: true)
+    if editExportedFirst { try await f.run(album: album) }
+    f.manager.includeOriginals = true
+    let files = try await f.run(album: album)
+    #expect(
+      files == [
+        "Beach.jpg": try f.located("beach"),
+        "Beach (1).jpg": try f.located("beach", .fullSizePhoto),
+        "Beach (1)_orig.jpg": try f.untouched("beach"),
+      ])
+    #expect(f.record("beach", album: album)?.status == .done)
+    let writes = f.h.writer.writeCalls.count
+    for embed in [true, false] {
+      f.manager.embedLocation = embed
+      #expect(try await f.run(album: album) == files)
+    }
+    #expect(f.h.writer.writeCalls.count == writes)
+  }
+
+  /// Its bytes are Photos' own, as in records from before the setting existed.
+  @Test(arguments: [false, true])
+  func untouchedFileStillCountsAsTheOriginalAfterAnEdit(unsupported: Bool) async throws {
+    let f = await Fixture(embedLocation: unsupported)
+    defer { f.close() }
+    f.embedder.outcome = .unsupported
+    f.add("beach", "Beach.jpg")
+    await f.run()
+    #expect(f.record("beach")?.location == (unsupported ? .missing : nil))
+    f.add("beach", "Beach.jpg", edited: true)
+    f.manager.includeOriginals = true
+    await f.run()
+    #expect(
+      try f.files() == [
+        "Beach.jpg": f.untouched("beach"), "Beach (1).jpg": f.untouched("beach", .fullSizePhoto),
+      ])
+  }
+
+  /// A Live Photo's video keeps the name of the earlier file, which the original can't take.
+  @Test(arguments: [false, true], ["Beach", "Beach_orig"])
+  func retryingAFailedOriginalAfterAnEditSavesIt(live: Bool, name: String) async throws {
+    let f = await Fixture()
+    defer { f.close() }
+    f.manager.livePhotosPairedExport = live
+    f.add("beach", "\(name).jpg", live: live)
+    await f.run()
+    f.add("beach", "\(name).jpg", edited: true, live: live)
+    f.manager.includeOriginals = true
+    f.h.fileSystem.beforeMoveHook = { _, destination in
+      if destination.lastPathComponent.contains("_orig") { throw CocoaError(.fileWriteUnknown) }
+    }
+    await f.run()
+    f.h.fileSystem.beforeMoveHook = nil
+    let before = try f.files()
+    let target = try #require(f.retryTargets().first { $0.variant == .original })
+    try #require(f.manager.retryFailures([target]))
+    await f.manager.waitForQueueDrained()
+    #expect(
+      try f.files()
+        == before.merging(["\(name) (1)_orig.jpg": f.untouched("beach")]) { old, _ in old })
+    #expect(f.record("beach")?.status == .done)
+  }
+
+  /// Its video is saved, and the name next to it is free.
+  @Test func retryingALivePhotosStillAfterAnEditKeepsItWithItsVideo() async throws {
+    let f = await Fixture(embedLocation: false)
+    defer { f.close() }
+    f.manager.livePhotosPairedExport = true
+    f.add("beach", "Beach.jpg", live: true)
+    f.h.fileSystem.beforeMoveHook = { _, destination in
+      if destination.pathExtension == "jpg" { throw CocoaError(.fileWriteUnknown) }
+    }
+    await f.run()
+    f.h.fileSystem.beforeMoveHook = nil
+    try #require(Set(f.files().keys) == ["Beach.MOV"])
+    f.add("beach", "Beach.jpg", edited: true, live: true)
+    f.manager.includeOriginals = true
+    let target = try #require(f.retryTargets().first { $0.variant == .original })
+    try #require(f.manager.retryFailures([target]))
+    await f.manager.waitForQueueDrained()
+    #expect(Set(try f.files().keys) == ["Beach.jpg", "Beach.MOV"])
+  }
+
+  /// The untouched original is already there, so it isn't saved again.
+  @Test(arguments: [false, true], [false, true])
+  func originalSavedWithTheLocationIsNotSavedAgainAfterAnEdit(
+    album: Bool, editExportedWithoutOriginals: Bool
+  ) async throws {
+    let f = await Fixture(includeOriginals: true)
+    defer { f.close() }
+    f.add("beach", "Beach.jpg")
+    try await f.run(album: album)
+    f.add("beach", "Beach.jpg", edited: true)
+    f.manager.includeOriginals = !editExportedWithoutOriginals
+    try await f.run(album: album)
+    f.manager.includeOriginals = true
+    #expect(
+      try await f.run(album: album) == [
+        "Beach.jpg": f.located("beach"), "Beach_orig.jpg": f.untouched("beach"),
+        "Beach (1).jpg": f.located("beach", .fullSizePhoto),
+      ])
+  }
+
   @Test func turningItOnLaterLeavesExportedPhotosAlone() async throws {
     let f = await Fixture(embedLocation: false)
     defer { f.close() }
@@ -290,7 +428,7 @@ struct LocationExportTests {
     await f.run()
     #expect(try f.files() == before)
     #expect(f.record("beach")?.status == .done)
-    #expect(f.record("beach")?.location == .embedded)
+    #expect(f.record("beach")?.location == .embeddedWithOriginal)
   }
 
   @Test func missingOriginalIsAddedNextToAnIdenticalMainFile() async throws {
@@ -499,28 +637,27 @@ struct LocationExportTests {
     f.h.fileSystem.beforeMoveHook = { _, _ in throw CocoaError(.fileWriteUnknown) }
     await f.run()
     f.h.fileSystem.beforeMoveHook = nil
-    let issues = ExportIssuesProjection.snapshot(
-      destinationId: "test", timeline: f.h.store,
-      collections: f.h.collectionStore, retryState: .empty, retryDestinationId: nil
-    ).rows
-    let targets = issues.compactMap { RetryTarget($0, manager: f.manager) }
+    let targets = f.retryTargets()
     try #require(targets.count == 1)
     try #require(f.manager.retryFailures(targets))
     await f.manager.waitForQueueDrained()
     #expect(
       try f.files() == ["Beach.jpg": f.located("beach"), "Beach_orig.jpg": f.untouched("beach")])
-    #expect(f.record("beach")?.location == .embedded)
+    #expect(f.record("beach")?.location == .embeddedWithOriginal)
   }
 
   // MARK: - Copies between Timeline and albums
 
   /// The location may have been removed in Photos, or the setting turned off, since.
-  @Test(arguments: [false, true])
-  func fileWithAnAddedLocationIsNeverCopied(embedLocation: Bool) async throws {
-    let f = await Fixture()
+  @Test(arguments: [false, true], [false, true])
+  func fileWithAnAddedLocationIsNeverCopied(
+    embedLocation: Bool, savedWithOriginal: Bool
+  ) async throws {
+    let f = await Fixture(includeOriginals: savedWithOriginal)
     defer { f.close() }
     f.add("beach", "Beach.jpg")
     await f.run()
+    f.manager.includeOriginals = false
     f.manager.embedLocation = embedLocation
     await f.runAlbum()
     let placement = try #require(f.h.collectionStore.placements.values.first)
@@ -532,11 +669,13 @@ struct LocationExportTests {
     #expect(record?.variants[.original]?.location == (embedLocation ? .embedded : nil))
   }
 
-  @Test func albumFileWithAnAddedLocationIsNotCopiedToTheTimeline() async throws {
-    let f = await Fixture()
+  @Test(arguments: [false, true])
+  func albumFileWithAnAddedLocationIsNotCopiedToTheTimeline(savedWithOriginal: Bool) async throws {
+    let f = await Fixture(includeOriginals: savedWithOriginal)
     defer { f.close() }
     f.add("beach", "Beach.jpg")
     await f.runAlbum()
+    f.manager.includeOriginals = false
     f.manager.embedLocation = false
     await f.run()
     #expect(f.h.fileSystem.copyCalls.isEmpty)

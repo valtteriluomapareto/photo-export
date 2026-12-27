@@ -28,6 +28,10 @@ struct PhotoLocation: Equatable, Sendable {
 enum ExportedLocation: String, Codable, Sendable {
   /// The file was saved with the location from Photos, so it is not Photos' own bytes.
   case embedded
+  /// As `embedded`, with Photos' own bytes saved next to it as `_orig`.
+  case embeddedWithOriginal
   /// The file needed the location, but it could not be added. The file is unchanged.
   case missing
+
+  var isEmbedded: Bool { self != .missing }
 }

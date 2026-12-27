@@ -97,10 +97,15 @@ struct ExportVariantRecord: Codable, Equatable {
 
 extension [ExportVariant: ExportVariantRecord] {
   /// The records that still describe the photo. Once it has edits, files made before them no
-  /// longer count as its edited version.
-  func current(hasAdjustments: Bool) -> Self {
-    guard hasAdjustments else { return self }
-    return filter { !($0.value.status == .done && $0.value.precedesEdits == true) }
+  /// longer count as its edited version. A file with an added location doesn't count as the
+  /// original when `required` has both, unless Photos' own bytes were saved with it.
+  func current(hasAdjustments: Bool, required: Set<ExportVariant>) -> Self {
+    let needsUntouchedOriginal = required.isSuperset(of: [.original, .edited])
+    return filter { variant, record in
+      guard record.status == .done else { return true }
+      if hasAdjustments, record.precedesEdits == true { return false }
+      return !(needsUntouchedOriginal && variant == .original && record.location == .embedded)
+    }
   }
 
   /// Completed edited-side variants from versions that didn't save `precedesEdits`.

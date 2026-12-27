@@ -2469,7 +2469,7 @@ final class ExportManager {
       // PhotoKit when an asset is already exported elsewhere.
       let existingVariants = recordStoreRouter.variants(
         forAssetId: descriptor.id, placement: job.placement
-      ).current(hasAdjustments: descriptor.hasAdjustments)
+      ).current(hasAdjustments: descriptor.hasAdjustments, required: required)
       var missing = ExportCompletionPolicy.missingVariants(
         required: required, variants: existingVariants, hasAdjustments: descriptor.hasAdjustments
       ).subtracting(reservations.sharedFailures(for: job))

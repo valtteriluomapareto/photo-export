@@ -313,7 +313,7 @@ final class RecordStoreRouter {
     {
       if let record = timelineStore.exportInfo(assetId: assetId),
         let variantRec = record.variants[variant],
-        variantRec.status == .done, variantRec.location != .embedded,
+        variantRec.status == .done, variantRec.location?.isEmbedded != true,
         let filename = variantRec.filename, accepts(filename, variantRec)
       {
         let placement = ExportPlacement.timeline(year: record.year, month: record.month)
@@ -335,7 +335,7 @@ final class RecordStoreRouter {
         let body = collectionStore.recordBodies[placementId],
         let assetBody = body[assetId],
         let variantRec = assetBody.variants[variant.rawValue],
-        variantRec.status == .done, variantRec.location != .embedded,
+        variantRec.status == .done, variantRec.location?.isEmbedded != true,
         let filename = variantRec.filename, accepts(filename, variantRec)
       else { continue }
       return ReuseSource(

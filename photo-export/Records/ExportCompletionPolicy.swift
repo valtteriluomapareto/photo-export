@@ -12,12 +12,13 @@ enum ExportCompletionPolicy {
 
   /// Required variants whose bytes are still missing. Accepted unavailable paired
   /// videos retain their existing completion semantics at enqueue and execution. A file made
-  /// before the photo was edited doesn't count as its edited version.
+  /// before the photo was edited doesn't count as its edited version, nor one with an added
+  /// location as the original of an edit.
   static func missingVariants(
     required: Set<ExportVariant>, variants: [ExportVariant: ExportVariantRecord],
     hasAdjustments: Bool
   ) -> Set<ExportVariant> {
-    let variants = variants.current(hasAdjustments: hasAdjustments)
+    let variants = variants.current(hasAdjustments: hasAdjustments, required: required)
     return required.filter { variant in
       let record = variants[variant]
       if record?.status == .done { return false }

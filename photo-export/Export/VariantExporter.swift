@@ -267,13 +267,25 @@ final class VariantExporter {
     }
 
     // Each pair owns its exact saved stem. A saved original may already end in _orig.
-    let pinned =
+    var pinned =
       job.recovered || job.retry != nil
       ? try RetryTarget.savedStem(
         for: variant,
-        in: recordStoreRouter.variants(
-          forAssetId: descriptor.id, placement: job.placement
-        ).current(hasAdjustments: descriptor.hasAdjustments)) : nil
+        in: recordStoreRouter.variants(forAssetId: descriptor.id, placement: job.placement)
+          .current(
+            hasAdjustments: descriptor.hasAdjustments,
+            required: pairOriginalWithSuffix ? [.original, .edited] : [])) : nil
+    // A Live Photo's video saved before the edit pins the name of the earlier still. When that
+    // still is there, the original of the edit gets its own `_orig` name.
+    if variant == .original, pairOriginalWithSuffix, let stem = pinned {
+      let ext = ExportDestinationResolver.splitFilename(originalFilename).ext
+      let still = destDir.appendingPathComponent(stem).appendingPathExtension(ext)
+      let isTaken = await destinationIO.run { [fileSystem] in
+        fileSystem.fileExists(atPath: still.path)
+      }
+      try checkOwnership(context, placement: job.placement)
+      if isTaken { pinned = nil }
+    }
     let effectiveStem = pinned ?? groupStem
     let interruptedFilename = try await verifiedInterruptedFilename(
       variant: variant, descriptor: descriptor, producer: producer, destDir: destDir,
@@ -554,6 +566,7 @@ final class VariantExporter {
             job.placement.kind.variantPolicy == .standard
           {
             staged.original = tempURL
+            staged.location = .embeddedWithOriginal
           }
         }
       }
