@@ -257,6 +257,14 @@ struct PhotoKitReaderTests {
       ).descriptor.originalUTI == "com.apple.quicktime-movie")
   }
 
+  @Test func mappingKeepsTheLocation() {
+    let location = PhotoLocation(latitude: 60.1699, longitude: 24.9384)
+    #expect(
+      PhotoKitAssetSnapshot.mapping(
+        makeAsset(), resources: [], livePhotosPaired: false, location: location
+      ).location == location)
+  }
+
   @Test func livePhotoResourceFallbackKeepsItsToggleAndMediaKind() {
     for type: PHAssetResourceType in [.pairedVideo, .fullSizePairedVideo] {
       let resources = [ResourceDescriptor(type: type, originalFilename: "motion.MOV")]

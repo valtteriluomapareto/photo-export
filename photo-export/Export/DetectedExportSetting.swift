@@ -73,6 +73,7 @@ struct DetectedExportSetting: Equatable, Sendable {
       guard traits.isLivePhoto, !edits.isEmpty || !originals.isEmpty else { return nil }
       return files.contains { $0.variant.isPairedVideo }
     case .originals:
+      if files.contains(where: \.hasUntouchedOriginal) { return true }
       let hasCompanion = originals.contains {
         ExportFilenamePolicy.isOrigCompanion(filename: $0.file.filename)
       }

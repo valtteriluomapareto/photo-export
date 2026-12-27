@@ -32,6 +32,43 @@ struct AssetDetailStatusRowTests {
         == [.init(text: "Shared copy: Exported", color: .primary)])
   }
 
+  @Test func savedFileWithoutItsLocationSaysSo() {
+    var saved = record(.done)
+    saved.location = .missing
+    #expect(
+      AssetDetailStatusRow.rows(
+        asset: TestAssetFactory.makeAsset(), kind: .timeline, variants: [.original: saved])
+        == [.init(text: "Original: Exported · Location couldn’t be added", color: .primary)])
+    saved.location = .embedded
+    #expect(
+      AssetDetailStatusRow.rows(
+        asset: TestAssetFactory.makeAsset(), kind: .timeline, variants: [.original: saved])
+        == [.init(text: "Original: Exported", color: .primary)])
+  }
+
+  @Test func fileWithAnAddedLocationIsNotTheOriginalOfAnEdit() {
+    var located = record(.done)
+    located.location = .embedded
+    let asset = TestAssetFactory.makeAsset(hasAdjustments: true)
+    let variants: [ExportVariant: ExportVariantRecord] = [
+      .original: located, .edited: record(.done),
+    ]
+    func check(
+      _ selection: ExportVersionSelection, _ state: AssetExportStatus.State, original: String
+    ) {
+      let settings = ExportSettingsSnapshot(selection: selection)
+      #expect(
+        AssetExportStatus(asset: asset, kind: .timeline, variants: variants, settings: settings)
+          .state == state)
+      #expect(
+        AssetDetailStatusRow.rows(
+          asset: asset, kind: .timeline, variants: variants, settings: settings
+        ).map(\.text) == [original, "Edited: Exported"])
+    }
+    check(.editedWithOriginals, .partial, original: "Original: Not exported")
+    check(.edited, .complete, original: "Original: Exported")
+  }
+
   @Test func recordedVersionsRemainVisibleWhenPhotosReportsNoEditOrLivePhoto() {
     let asset = TestAssetFactory.makeAsset()
     #expect(

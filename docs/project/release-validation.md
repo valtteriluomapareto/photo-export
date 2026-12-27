@@ -91,11 +91,11 @@ Target: about 20–30 minutes once the environment exists, excluding the CI wait
 
 ## Triggered rows
 
-Before each row, reset Auto Export, Include originals, HEIC conversion, video subfolders and Live Photo pairing to off and enable only what the row names. Use fresh destinations for option comparisons and the same destination for repeat checks.
+Before each row, reset Auto Export, Include originals, HEIC conversion, Location, video subfolders and Live Photo pairing to off and enable only what the row names. Use fresh destinations for option comparisons and the same destination for repeat checks.
 
 | Row (script id) | Action | Expected observation |
 | --- | --- | --- |
-| Local originals / HEIC conversion (`local`) | On fresh destinations enable HEIC conversion, then conversion plus Include originals. | Conversion writes a decodable JPEG; adding Include originals retains `<name>_orig.HEIC`; JPEG input is unaffected. |
+| Local originals / HEIC conversion (`local`) | On fresh destinations enable HEIC conversion, then conversion plus Include originals. Then, with Location and Include originals, export a JPEG and an HDR JPEG whose locations were changed in Photos. | Conversion writes a decodable JPEG; adding Include originals retains `<name>_orig.HEIC`; JPEG input is unaffected. With Location, Preview shows the location from Photos on the main file, HDR still displays, and `<name>_orig.JPG` equals Photos' unmodified original. |
 | Edited still and video (`edited`) | Include originals on, video subfolders on, fresh destination. | Edits at natural stems; `_orig` companions preserve unmodified bytes; standalone videos and companions share `videos/`. Verify container and duration, not just extension. |
 | Selected preview edit/revert (`preview`) | Keep the edited still selected; edit and revert it in Photos, then change an unrelated fixture. | The preview follows the edit and the revert, keeping its image while the replacement loads; unrelated edits leave it stable. |
 | iCloud-only delivery (`icloud`) | Export a verified nonlocal fixture with network available. | A nonempty original arrives, opens and matches its reference. Errors are failures to investigate. |

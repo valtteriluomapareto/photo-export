@@ -102,6 +102,13 @@ values and are not listed here.
   - `reason` (String or explicit null) — stable domain reason, separate from error copy:
     an `ExportVariantReason` code. The set is open; see
     [Stable variant reasons](#stable-variant-reasons).
+  - `location` (String?) — an `ExportedLocation` value, for a photo exported with `embedLocation`
+    whose location in Photos differed from its file's: `embedded` when the file got it,
+    `embeddedWithOriginal` when Photos' own bytes were also saved next to it as `_orig`, `missing`
+    when it could not be added. The key is omitted otherwise, and an unknown value reads as
+    absent. That `_orig` has no record of its own. An `original` marked `embedded` does not count
+    as exported when both `original` and `edited` are required, so the untouched original is saved
+    too. A file marked `embedded` or `embeddedWithOriginal` is never copied to another placement.
   - `precedesEdits` (Bool?) — only on `edited` and `editedPairedVideo`; see
     [Files made before an edit](#files-made-before-an-edit).
 - `ExportRecordMutation` (JSON Lines):
@@ -394,6 +401,10 @@ its optional `videos/` subfolder. It writes only the existing `upsertPlacement` 
   placement already in the history keeps its metadata and `relativePath`.
 - **Records.** Each matched file becomes a `done` variant at its folder and subfolder. A
   variant already `done` is left as it is. A repeated import appends nothing.
+- **Added locations.** An unedited photo's file with an added location and its untouched
+  `_orig` are named like an edit and its original once the photo is edited. When the two JPEGs
+  differ only in their EXIF block, the main file is recorded as `original` and the `_orig`
+  is reported as unmatched, so the edit is still exported.
 - **Failures.** Collection folders are scanned with the timeline. A scan error, a failed
   Photos album list or a failed album read fails the import before either history changes.
   When the collection store is not ready, the timeline is still imported and the report

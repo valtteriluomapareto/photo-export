@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import Photos
 
@@ -68,6 +69,9 @@ final class ProductionPhotoKitReader: PhotoKitReading {
       hasAdjustments: asset.hasAdjustments,
       isLivePhoto: asset.mediaSubtypes.contains(.photoLive))
     return PhotoKitAssetSnapshot.mapping(
-      descriptor, resources: resources, livePhotosPaired: livePhotosPaired)
+      descriptor, resources: resources, livePhotosPaired: livePhotosPaired,
+      location: asset.location.flatMap {
+        PhotoLocation(latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude)
+      })
   }
 }

@@ -65,7 +65,7 @@ Check **File** for the current export actions and their shortcuts. **⌘E** runs
 | Live Photos | A still image by default. Enable paired video to keep the motion as well. |
 | HEIC photos | Keep HEIC or enable JPEG conversion for compatibility. Each export keeps the setting it started with, even after a pause. |
 | iCloud Shared Albums | Apple provides reduced-resolution JPEGs. Full-resolution originals and paired video are unavailable here. |
-| Locations and keywords | Original files keep embedded metadata. Photo Export doesn’t write locations or keywords added in Photos into those files. |
+| Locations and keywords | Original files keep embedded metadata. Turn on **Location** to save a location changed in Photos into exported JPEGs. Dates, keywords and captions changed in Photos aren’t written into files. |
 
 Photo Export saves media files. It doesn’t recreate a Photos library or its edit history. Smart albums other than Favorites are unsupported.
 

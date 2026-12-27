@@ -85,6 +85,25 @@ struct DiagnosticReporterTests {
     #expect(report.contains("error: Asset bytes not available from iCloud"))
   }
 
+  @Test func filesSavedWithoutTheirLocationAreListed() async {
+    let h = await makeHarness()
+    defer { try? FileManager.default.removeItem(at: h.storeRoot) }
+    for (id, location) in [("lost", ExportedLocation.missing), ("added", .embedded)] {
+      h.timelineStore.markVariantExported(
+        assetId: id, variant: .original, year: 2025, month: 3, relPath: "2025/03/",
+        filename: "IMG_\(id).HEIC", exportedAt: Date(), location: location)
+    }
+
+    let report = makeReporter(h).makeReport()
+
+    #expect(report.contains("== Saved without the location from Photos — Timeline =="))
+    #expect(!report.contains("== Saved without the location from Photos — Collections =="))
+    #expect(report.contains("assetId=lost"))
+    #expect(!report.contains("assetId=added"))
+    // The export itself succeeded.
+    #expect(!report.contains("error:"))
+  }
+
   @Test func inProgressTimelineVariantAppearsInItsOwnSection() async {
     let h = await makeHarness()
     defer { try? FileManager.default.removeItem(at: h.storeRoot) }

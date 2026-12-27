@@ -103,9 +103,9 @@ the record.
 
 ### Format options (Settings → Advanced)
 
-Two settings under **Settings → Advanced** (Cmd+,) shape what lands on disk. A Settings
-cog in the toolbar opens the window in one click. The onboarding flow also exposes both
-toggles inline on first launch.
+Settings under **Settings → Advanced** (Cmd+,) shape what lands on disk. A Settings
+cog in the toolbar opens the window in one click. The onboarding flow also exposes the first
+two toggles inline on first launch.
 
 #### Include originals for edited photos
 
@@ -118,7 +118,8 @@ toggles inline on first launch.
   edited HEIC + JPEG-rendered edit the destination ends up with `IMG_0001.JPG` (the edit)
   and `IMG_0001_orig.HEIC` (the original).
 
-Unedited photos never produce a `_orig` companion — there is nothing to pair with.
+Unedited photos produce a `_orig` companion only when their main file is changed, by
+**Convert HEIC to JPEG** or **Location**. Otherwise there is nothing to pair with.
 
 Edited videos export the user-visible version with the original container preserved (e.g.
 an edited `.MOV` stays `.MOV`). With **Include originals** on, the companion is named
@@ -156,6 +157,32 @@ export the photo again.
 The two toggles compose naturally. Under **Include originals + Convert HEIC to JPEG**,
 an unedited HEIC capture writes both the JPEG (at the natural filename) and the original
 HEIC as a `_orig` companion (e.g. `IMG_0001.JPG` next to `IMG_0001_orig.HEIC`).
+
+#### Location
+
+When you add or change a location in Photos, the photo's file keeps the old one.
+
+- **Off (default)** — files are exported with the location they already have.
+- **On** — a JPEG whose location differs from the one in Photos is exported with the location
+  from Photos. This includes edited photos that Photos rendered as JPEG and JPEGs made by
+  **Convert HEIC to JPEG**. The picture itself is not compressed again, but the file and its
+  checksum change.
+
+A location can reveal where someone was. Think about who can open the exported files before
+turning this on.
+
+With **Include originals** on, each photo that gets a location also keeps its unmodified file:
+`IMG_0001.JPG` with the location and `IMG_0001_orig.JPG` exactly as Photos has it. This uses
+more space. Photos that already have the right location still produce one file.
+
+- **Applies to new exports only.** Files already exported stay as they are, also when you
+  change the location later.
+- **JPEG photos only.** Other photos, such as HEIC without conversion, and videos are exported
+  unchanged. The export result, the photo inspector and the diagnostic report say when a
+  photo's location could not be added.
+- **Removing a location in Photos** does not remove it from the file.
+- After **Import Existing Backup**, the `_orig` next to an unedited JPEG is listed as
+  unmatched. It stays in place.
 
 ### Live Photos
 
@@ -230,7 +257,7 @@ iCloud shared albums (the kind you create in Photos to share with family or a pa
 There's an important caveat that Photo Export can't work around: **iCloud only serves shared-album photos as downscaled JPEGs.** No API exists to fetch the full-resolution originals for an asset that lives only in a shared album. So:
 
 - The exported files are the best version Apple makes available — typically a JPEG well under the original's resolution
-- The **Include originals** and **Convert HEIC to JPEG** toggles are no-ops for shared albums; no `_orig` companion is written and shared-album JPEGs are already JPEG
+- The **Include originals** and **Convert HEIC to JPEG** toggles are no-ops for shared albums; no `_orig` companion is written, also when **Location** changes a file, and shared-album JPEGs are already JPEG
 - A photo that exists in both your library _and_ a shared album gets exported twice — once at full quality under its owned-library scope (`2025/...`, `Collections/Albums/...`), once downscaled under `Collections/Shared Albums/...`. Photo Export uses Photos' own per-asset identifiers, which differ between the two copies, so they're treated as distinct
 - Shared albums are excluded from **Export All Albums**. Selecting one gives the toolbar an **Export Shared Album** action; selecting several sidebar items switches to **Export N Selections** and can explicitly include Shared Albums
 

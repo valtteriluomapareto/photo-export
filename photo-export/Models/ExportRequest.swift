@@ -91,6 +91,7 @@ final class ExportRequest: Equatable {
   private(set) var failedVariantCount = 0
   private(set) var partialFailureCount = 0
   private(set) var settledCount = 0
+  private(set) var missingLocationCount = 0
 
   /// Includes the job removed from the queue while the writer is running.
   var remainingCount: Int { admittedCount - settledCount }
@@ -123,6 +124,7 @@ final class ExportRequest: Equatable {
     outstandingOutputs = nil
     settledCount += 1
     failedVariantCount += effects.failures.count
+    if effects.missingLocation { missingLocationCount += 1 }
     if historyFailed || !effects.failures.isEmpty {
       failedCount += 1
       if effects.wrote || effects.adopted { partialFailureCount += 1 }
@@ -146,5 +148,7 @@ final class ExportJobEffects {
   var adopted = false
   var cancelled = false
   var deferred = false
+  /// A file was saved without the location Photos has for the photo.
+  var missingLocation = false
   var failures: Set<ExportVariant> = []
 }

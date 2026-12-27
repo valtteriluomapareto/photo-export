@@ -917,6 +917,7 @@ final class CollectionExportRecordStore {
     variantRecord.status = .inProgress
     variantRecord.lastError = nil
     variantRecord.reason = nil
+    variantRecord.location = nil
     variantRecord.subfolder = subfolder
     body.variants[variant.rawValue] = variantRecord
     append(.upsertRecord(placementId: placement.id, assetId: assetId, body: body))
@@ -930,13 +931,14 @@ final class CollectionExportRecordStore {
     filename: String,
     exportedAt: Date,
     subfolder: String? = nil,
-    precedesEdits: Bool? = nil
+    precedesEdits: Bool? = nil,
+    location: ExportedLocation? = nil
   ) {
     guard accept(placement) else { return }
     var body = recordBodies[placement.id]?[assetId] ?? RecordBody(variants: [:])
     body.variants[variant.rawValue] = ExportVariantRecord(
       filename: filename, status: .done, exportDate: exportedAt, lastError: nil,
-      subfolder: subfolder, precedesEdits: precedesEdits)
+      subfolder: subfolder, precedesEdits: precedesEdits, location: location)
     append(.upsertRecord(placementId: placement.id, assetId: assetId, body: body))
   }
 
@@ -1464,6 +1466,7 @@ final class CollectionExportRecordStore {
   func captureFinalCommit(
     assetId: String, variant: ExportVariant, placement: ExportPlacement,
     subfolder: String?, acceptsEditedFallback: Bool, precedesEdits: Bool?,
+    location: ExportedLocation? = nil,
     onDurable: (() -> Void)? = nil
   ) throws -> (_ finalFilename: String?) async -> Void {
     guard state == .ready, let destinationId = configuredDestinationId, let file = jsonl else {
@@ -1482,7 +1485,7 @@ final class CollectionExportRecordStore {
       self.markVariantExported(
         assetId: assetId, placement: placement, variant: variant,
         filename: filename, exportedAt: date, subfolder: subfolder,
-        precedesEdits: precedesEdits)
+        precedesEdits: precedesEdits, location: location)
       if acceptsEditedFallback {
         self.markVariantFailed(
           assetId: assetId, placement: placement, variant: .edited,
@@ -1496,7 +1499,7 @@ final class CollectionExportRecordStore {
       let exportedAt = Date()
       let done = ExportVariantRecord(
         filename: filename, status: .done, exportDate: exportedAt, lastError: nil,
-        subfolder: subfolder, precedesEdits: precedesEdits)
+        subfolder: subfolder, precedesEdits: precedesEdits, location: location)
       if context.snapshot.placements[placement.id] == nil {
         context.snapshot.placements[placement.id] = placement
         context.file.append(

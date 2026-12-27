@@ -40,7 +40,7 @@ struct FinalCommitAcknowledgementTests {
       try router.captureFinalCommit(
         assetId: "asset", placement: placement, variant: variant,
         relPath: placement.relativePath, subfolder: nil, acceptsEditedFallback: fallback,
-        precedesEdits: precedesEdits)
+        precedesEdits: precedesEdits, location: .embedded)
     }
 
     func variant(_ variant: ExportVariant) -> ExportVariantRecord? {
@@ -100,6 +100,7 @@ struct FinalCommitAcknowledgementTests {
     let acknowledge = try f.capture()
     await acknowledge(Self.committed)
     #expect(f.filename() == Self.committed)
+    #expect(f.variant(.original)?.location == .embedded)
     #expect(f.isClaimed("img_0001 (1).jpg"))
     #expect(!f.isClaimed(Self.committed, excluding: "asset"))
     await f.select("A")
@@ -135,6 +136,7 @@ struct FinalCommitAcknowledgementTests {
     if collection { await f.collections.resetHistory() } else { await f.timeline.resetHistory() }
     #expect(f.state == .ready)
     #expect(f.filename() == Self.committed)
+    #expect(f.variant(.original)?.location == .embedded)
     #expect(f.isClaimed(Self.committed))
     #expect(!f.isClaimed("OLD.JPG"))
   }
@@ -152,6 +154,7 @@ struct FinalCommitAcknowledgementTests {
     #expect(!f.isClaimed(Self.committed))
     await f.select("A")
     #expect(f.filename() == Self.committed)
+    #expect(f.variant(.original)?.location == .embedded)
     #expect(f.isClaimed(Self.committed))
   }
 

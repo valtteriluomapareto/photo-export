@@ -16,7 +16,8 @@ struct AssetDetailStatusRow: Equatable {
       supplied
       ?? AssetExportStatus(asset: asset, kind: kind, variants: variants, settings: settings)
     guard status.state != .unavailable else { return [] }
-    let variants = variants.current(hasAdjustments: asset.hasAdjustments)
+    let variants = variants.current(
+      hasAdjustments: asset.hasAdjustments, required: status.required)
     // The headline already describes a missing plain original.
     if status.state == .missing, kind != .sharedAlbum, variants.isEmpty,
       status.required == [.original]
@@ -84,7 +85,8 @@ struct AssetDetailStatusRow: Equatable {
     switch variant.status {
     case .done:
       let suffix = variant.exportDate.map { " " + Self.dateTimeFormatter.string(from: $0) } ?? ""
-      return Self(text: "\(label): Exported\(suffix)", color: .primary)
+      let note = variant.location == .missing ? " · Location couldn’t be added" : ""
+      return Self(text: "\(label): Exported\(suffix)\(note)", color: .primary)
     case .inProgress:
       return Self(text: "\(label): Pending", color: .primary)
     case .failed:

@@ -153,6 +153,7 @@ extension QueueReceipt.Group {
     if settings.livePhotosPaired { parts.append("Live Photo videos") }
     if settings.convertHEICToJPEG { parts.append("HEIC to JPEG") }
     if settings.videoLayout == .subfolder { parts.append("Videos subfolder") }
+    if settings.embedLocation { parts.append("Location") }
     return "Requested settings · " + parts.joined(separator: " · ")
   }
 }

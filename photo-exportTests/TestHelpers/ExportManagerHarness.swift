@@ -28,6 +28,7 @@ final class ExportManagerHarness {
     fileSystem: FakeFileSystem = FakeFileSystem(),
     mediaRenderer: (any MediaRenderer)? = nil,
     imageConverter: any ImageConverter = ProductionImageConverter(),
+    locationEmbedder: any LocationEmbedding = ProductionLocationEmbedder(),
     runActivity: (any ExportRunActivity)? = nil,
     exportMeasurements: ExportMeasurements? = nil,
     destinationIO: any DestinationIOExecuting = DestinationIO()
@@ -51,6 +52,7 @@ final class ExportManagerHarness {
       assetResourceWriter: writer,
       mediaRenderer: mediaRenderer,
       imageConverter: imageConverter,
+      locationEmbedder: locationEmbedder,
       fileSystem: fileSystem,
       runActivity: runActivity, exportMeasurements: exportMeasurements,
       destinationIO: destinationIO,

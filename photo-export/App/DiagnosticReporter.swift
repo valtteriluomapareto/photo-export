@@ -48,10 +48,10 @@ struct DiagnosticReporter {
     lines.append("")
     lines.append(contentsOf: catchUpSection())
 
-    let timelineFailed = collectTimelineProblems(status: .failed)
-    let timelineInProgress = collectTimelineProblems(status: .inProgress)
-    let collectionFailed = collectCollectionProblems(status: .failed)
-    let collectionInProgress = collectCollectionProblems(status: .inProgress)
+    let timelineFailed = collectTimelineProblems { $0.status == .failed }
+    let timelineInProgress = collectTimelineProblems { $0.status == .inProgress }
+    let collectionFailed = collectCollectionProblems { $0.status == .failed }
+    let collectionInProgress = collectCollectionProblems { $0.status == .inProgress }
 
     let timelineFallbacks = timelineFailed.filter { $0.fallbackFilename != nil }.count
     let collectionFallbacks = collectionFailed.filter { $0.fallbackFilename != nil }.count
@@ -84,6 +84,13 @@ struct DiagnosticReporter {
     lines.append(contentsOf: section("Failed variants — Collections", collectionFailed))
     lines.append(contentsOf: section("In-progress variants — Timeline", timelineInProgress))
     lines.append(contentsOf: section("In-progress variants — Collections", collectionInProgress))
+    for (title, problems) in [
+      ("Timeline", collectTimelineProblems { $0.location == .missing }),
+      ("Collections", collectCollectionProblems { $0.location == .missing }),
+    ] where !problems.isEmpty {
+      lines.append(
+        contentsOf: section("Saved without the location from Photos — \(title)", problems))
+    }
     return lines.joined(separator: "\n") + "\n"
   }
 
@@ -93,6 +100,7 @@ struct DiagnosticReporter {
     let scope: String
     let assetId: String
     let variant: ExportVariant
+    let status: ExportStatus
     let filename: String?
     let lastError: String?
     let reason: ExportVariantReason?
@@ -103,18 +111,21 @@ struct DiagnosticReporter {
     let fallbackFilename: String?
   }
 
-  private func collectTimelineProblems(status target: ExportStatus) -> [Problem] {
+  private func collectTimelineProblems(
+    where matches: (ExportVariantRecord) -> Bool
+  ) -> [Problem] {
     var problems: [Problem] = []
     for record in timelineStore.recordsById.values {
-      for (variant, variantRecord) in record.variants where variantRecord.status == target {
+      for (variant, variantRecord) in record.variants where matches(variantRecord) {
         problems.append(
           Problem(
             scope: "Timeline \(String(format: "%04d-%02d", record.year, record.month))",
-            assetId: record.id, variant: variant,
+            assetId: record.id, variant: variant, status: variantRecord.status,
             filename: variantRecord.filename,
             lastError: variantRecord.lastError,
             reason: variantRecord.reason,
-            exportDate: target == .failed ? variantRecord.failureDate : variantRecord.exportDate,
+            exportDate: variantRecord.status == .failed
+              ? variantRecord.failureDate : variantRecord.exportDate,
             fallbackFilename: editedFallbackFilename(
               variant: variant, variantRecord: variantRecord,
               originalRecord: record.variants[.original])))
@@ -123,7 +134,9 @@ struct DiagnosticReporter {
     return problems.sorted { $0.scope < $1.scope }
   }
 
-  private func collectCollectionProblems(status target: ExportStatus) -> [Problem] {
+  private func collectCollectionProblems(
+    where matches: (ExportVariantRecord) -> Bool
+  ) -> [Problem] {
     var problems: [Problem] = []
     for (placementId, byAsset) in collectionStore.recordBodies {
       let placement = collectionStore.placements[placementId]
@@ -131,16 +144,17 @@ struct DiagnosticReporter {
         placement.map { "\($0.kind.rawValue): \($0.displayName)" }
         ?? "Unknown placement \(placementId)"
       for (assetId, body) in byAsset {
-        for (variantKey, variantRecord) in body.variants where variantRecord.status == target {
+        for (variantKey, variantRecord) in body.variants where matches(variantRecord) {
           let variant = ExportVariant(rawValue: variantKey) ?? .original
           problems.append(
             Problem(
               scope: scope, assetId: assetId,
-              variant: variant,
+              variant: variant, status: variantRecord.status,
               filename: variantRecord.filename,
               lastError: variantRecord.lastError,
               reason: variantRecord.reason,
-              exportDate: target == .failed ? variantRecord.failureDate : variantRecord.exportDate,
+              exportDate: variantRecord.status == .failed
+                ? variantRecord.failureDate : variantRecord.exportDate,
               fallbackFilename: editedFallbackFilename(
                 variant: variant, variantRecord: variantRecord,
                 originalRecord: body.variants[ExportVariant.original.rawValue])))
@@ -187,7 +201,9 @@ struct DiagnosticReporter {
       if let filename = problem.filename {
         lines.append("  filename: \(filename)")
       }
-      lines.append("  error: \(problem.lastError ?? "<no error message>")")
+      if problem.status != .done {
+        lines.append("  error: \(problem.lastError ?? "<no error message>")")
+      }
       if let reason = problem.reason {
         lines.append("  reason: \(reason.rawValue)")
       }

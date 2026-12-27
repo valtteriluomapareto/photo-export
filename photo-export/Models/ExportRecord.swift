@@ -28,6 +28,9 @@ struct ExportVariantRecord: Codable, Equatable {
   /// resolves to the bare placement path.
   var subfolder: String?
   var reason: ExportVariantReason?
+  /// What the export did about the location from Photos. `nil` when nothing was needed.
+  var location: ExportedLocation?
+
   /// On a completed edited-side variant, whether its file was made while the photo had no
   /// edits, as "Convert HEIC to JPEG" does. Such a file can't stand in for an edit made
   /// later. `nil` when unknown: records from older versions, and every other variant.
@@ -35,7 +38,8 @@ struct ExportVariantRecord: Codable, Equatable {
 
   init(
     filename: String?, status: ExportStatus, exportDate: Date?, lastError: String?,
-    subfolder: String? = nil, reason: ExportVariantReason? = nil, precedesEdits: Bool? = nil
+    subfolder: String? = nil, reason: ExportVariantReason? = nil, precedesEdits: Bool? = nil,
+    location: ExportedLocation? = nil
   ) {
     self.filename = filename
     self.status = status
@@ -44,13 +48,14 @@ struct ExportVariantRecord: Codable, Equatable {
     self.subfolder = subfolder
     self.reason = reason
     self.precedesEdits = precedesEdits
+    self.location = location
   }
 
   /// Interrupted recovery may retain an earlier success date; its failure time is unknown.
   var failureDate: Date? { status == .failed && reason != .interrupted ? exportDate : nil }
 
   private enum CodingKeys: String, CodingKey {
-    case filename, status, exportDate, lastError, subfolder, reason, precedesEdits
+    case filename, status, exportDate, lastError, subfolder, reason, precedesEdits, location
   }
 
   init(from decoder: Decoder) throws {
@@ -66,6 +71,9 @@ struct ExportVariantRecord: Codable, Equatable {
     } else {
       reason = status == .failed ? ExportVariantReason.decodeLegacy(message: lastError) : nil
     }
+    // A value from a newer version must not make the history unreadable.
+    let savedLocation = try container.decodeIfPresent(String.self, forKey: .location)
+    location = savedLocation.flatMap(ExportedLocation.init)
   }
 
   func encode(to encoder: Encoder) throws {
@@ -77,6 +85,7 @@ struct ExportVariantRecord: Codable, Equatable {
     try container.encodeIfPresent(subfolder, forKey: .subfolder)
     // Explicit null distinguishes new ordinary failures from legacy string sentinels.
     try container.encode(reason, forKey: .reason)
+    try container.encodeIfPresent(location, forKey: .location)
     try container.encodeIfPresent(precedesEdits, forKey: .precedesEdits)
   }
 
@@ -88,10 +97,15 @@ struct ExportVariantRecord: Codable, Equatable {
 
 extension [ExportVariant: ExportVariantRecord] {
   /// The records that still describe the photo. Once it has edits, files made before them no
-  /// longer count as its edited version.
-  func current(hasAdjustments: Bool) -> Self {
-    guard hasAdjustments else { return self }
-    return filter { !($0.value.status == .done && $0.value.precedesEdits == true) }
+  /// longer count as its edited version. A file with an added location doesn't count as the
+  /// original when `required` has both, unless Photos' own bytes were saved with it.
+  func current(hasAdjustments: Bool, required: Set<ExportVariant>) -> Self {
+    let needsUntouchedOriginal = required.isSuperset(of: [.original, .edited])
+    return filter { variant, record in
+      guard record.status == .done else { return true }
+      if hasAdjustments, record.precedesEdits == true { return false }
+      return !(needsUntouchedOriginal && variant == .original && record.location == .embedded)
+    }
   }
 
   /// Completed edited-side variants from versions that didn't save `precedesEdits`.

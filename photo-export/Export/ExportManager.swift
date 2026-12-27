@@ -15,6 +15,7 @@ final class ExportManager {
   static let livePhotosPairedExportDefaultsKey = "livePhotosPairedExport"
   /// Persistence key for the videos-subfolder layout setting.
   static let videoLayoutDefaultsKey = "exportVideoLayout"
+  static let embedLocationDefaultsKey = "exportEmbedLocation"
 
   /// How long the "already exported" toolbar message stays visible before it auto-clears.
   /// Long enough to read, short enough that subsequent work doesn't show stale state.
@@ -204,6 +205,13 @@ final class ExportManager {
       clearEmptyRunMessage()
       updateImportSettingsHold()
     }
+  }
+
+  /// When on, a photo whose location in Photos differs from its file's is saved with the
+  /// location from Photos. Applies to new exports only: files already exported stay complete,
+  /// so a change here neither queues work nor wakes Auto Export.
+  var embedLocation: Bool {
+    didSet { userDefaults.set(embedLocation, forKey: Self.embedLocationDefaultsKey) }
   }
 
   // MARK: - Import state
@@ -500,6 +508,7 @@ final class ExportManager {
   /// it through this reference. Defaults to `ProductionImageConverter` (a thin
   /// CoreImage wrapper); tests inject `FakeImageConverter`.
   let imageConverter: any ImageConverter
+  private let locationEmbedder: any LocationEmbedding
   let fileSystem: any FileSystemService
 
   /// True when the **timeline** store is ready to accept writes. Timeline `startExport*`
@@ -712,6 +721,7 @@ final class ExportManager {
     assetResourceWriter: any AssetResourceWriter = ProductionAssetResourceWriter(),
     mediaRenderer: (any MediaRenderer)? = nil,
     imageConverter: any ImageConverter = ProductionImageConverter(),
+    locationEmbedder: any LocationEmbedding = ProductionLocationEmbedder(),
     fileSystem: any FileSystemService = FileIOService(),
     phAssetCacheControl: any PHAssetCacheControlling = NoOpPHAssetCacheControl(),
     backupDirectoryReader: any BackupDirectoryReading = ProductionBackupDirectoryReader(),
@@ -742,6 +752,7 @@ final class ExportManager {
       collectionStore: self.collectionExportRecordStore)
     self.assetResourceWriter = assetResourceWriter
     self.imageConverter = imageConverter
+    self.locationEmbedder = locationEmbedder
     self.fileSystem = fileSystem
     self.destinationResolver = ExportDestinationResolver(fileSystem: fileSystem)
     // Provisional renderer — gives `self.mediaRenderer` a value so all
@@ -771,6 +782,7 @@ final class ExportManager {
     } else {
       self.videoLayout = .flat
     }
+    self.embedLocation = userDefaults.bool(forKey: Self.embedLocationDefaultsKey)
     let convertHEICToJPEG = userDefaults.bool(forKey: Self.convertHEICToJPEGDefaultsKey)
     self.convertHEICToJPEGBridge = ObservableCombineBridge(convertHEICToJPEG)
     self.exportRecordStore.convertHEICToJPEG = convertHEICToJPEG
@@ -802,6 +814,7 @@ final class ExportManager {
       assetResourceWriter: self.assetResourceWriter,
       mediaRenderer: self.mediaRenderer,
       imageConverter: self.imageConverter,
+      locationEmbedder: self.locationEmbedder,
       fileSystem: self.fileSystem,
       exportDestination: self.exportDestination, destinationIO: destinationIO)
     // Mirror the coordinator's published queue state onto ExportManager so existing
@@ -2346,15 +2359,16 @@ final class ExportManager {
   /// matches never entered the queue, so they don't inflate its processed count.
   private func manualSummary(failureMessage: String?) -> ManualExportSummary? {
     guard manualRunFeedback != nil else { return nil }
-    let receipt = QueueReceipt(
-      requests: exportRequests.filter { $0.source == .manual }, active: nil)
+    let requests = exportRequests.filter { $0.source == .manual }
+    let receipt = QueueReceipt(requests: requests, active: nil)
     let completed = receipt?.processed ?? 0
     let failed = receipt?.failed ?? 0
     let written = receipt?.groups.reduce(0) { $0 + $1.written } ?? 0
     guard completed > 0 || failureMessage != nil else { return nil }
     return ManualExportSummary(
       completedCount: completed, failedCount: failed, failureMessage: failureMessage,
-      unchangedCount: completed - failed - written)
+      unchangedCount: completed - failed - written,
+      missingLocationCount: requests.reduce(0) { $0 + $1.missingLocationCount })
   }
 
   // MARK: - Export Logic
@@ -2455,7 +2469,7 @@ final class ExportManager {
       // PhotoKit when an asset is already exported elsewhere.
       let existingVariants = recordStoreRouter.variants(
         forAssetId: descriptor.id, placement: job.placement
-      ).current(hasAdjustments: descriptor.hasAdjustments)
+      ).current(hasAdjustments: descriptor.hasAdjustments, required: required)
       var missing = ExportCompletionPolicy.missingVariants(
         required: required, variants: existingVariants, hasAdjustments: descriptor.hasAdjustments
       ).subtracting(reservations.sharedFailures(for: job))
@@ -2687,7 +2701,7 @@ final class ExportManager {
             inFlight: &inFlight,
             subfolder: subfolder,
             mayAdoptExisting: !Self.pairedVideoFollows(variant, in: orderedVariants),
-            effects: effects, context: destinationContext
+            location: metadata.location, effects: effects, context: destinationContext
           )
           try throwIfCancelledOrStale(gen)
           if let nextGroupStem { groupStem = nextGroupStem }

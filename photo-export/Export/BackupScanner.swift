@@ -82,6 +82,8 @@ struct BackupScanner {
     let asset: AssetDescriptor
     var variant: ExportVariant
     let traits: AssetTraits
+    /// Photos' own file is next to this one, which has a location added.
+    var hasUntouchedOriginal = false
 
     /// For the imported record. A file found after the photo was edited may be older than the
     /// edit, so only an unedited photo settles it.
@@ -621,18 +623,61 @@ struct BackupScanner {
         result.unmatched.append(file)
       }
     }
-    pairMotionWithEditedStills(&result.matched, files: files)
+    recognizeAddedLocations(&result)
+    pairMotionWithStills(&result.matched, files: files)
     return result
   }
 
-  /// An edited or converted Live Photo exported without its original has its motion file next
-  /// to that still as `.editedPairedVideo`. By name alone the matcher reads the motion file as
-  /// the original's, so decide from the stills at the same stem: all of them, apart from other
-  /// photos' files, must be this photo's edit. An unmatched still may be its original.
-  private static func pairMotionWithEditedStills(
+  /// An unedited photo exported with a location added has Photos' own file next to it as
+  /// `_orig`. After a later edit in Photos, the pair is named like an edit and its original.
+  /// Taking it for that would mark an edit as exported that isn't in the backup, so compare
+  /// the two files' contents.
+  private static func recognizeAddedLocations(_ result: inout MatchResult) {
+    func location(of file: ScannedFile, stem: String) -> [String] {
+      [file.url.deletingLastPathComponent().path, stem.lowercased()]
+    }
+    func stem(_ file: ScannedFile) -> String {
+      (file.filename as NSString).deletingPathExtension
+    }
+    func isJPEG(_ file: ScannedFile) -> Bool { ["jpg", "jpeg"].contains(file.fileExtension) }
+
+    let originals = Dictionary(
+      result.matched.compactMap { match -> ([String], MatchedExportFile)? in
+        guard match.variant == .original, isJPEG(match.file),
+          let parsed = ExportFilenamePolicy.parseOriginalCandidate(filename: match.file.filename)
+        else { return nil }
+        return (location(of: match.file, stem: parsed.groupStem), match)
+      }, uniquingKeysWith: { first, _ in first })
+    guard !originals.isEmpty else { return }
+
+    var untouched = Set<URL>()
+    for (index, match) in result.matched.enumerated()
+    where match.variant == .edited && isJPEG(match.file) {
+      guard let original = originals[location(of: match.file, stem: stem(match.file))],
+        original.asset.id == match.asset.id,
+        let size = match.file.fileSize, let originalSize = original.file.fileSize,
+        max(size, originalSize) - min(size, originalSize) <= JPEGLocationEditor.maximumGrowth,
+        let data = try? Data(contentsOf: match.file.url),
+        let originalData = try? Data(contentsOf: original.file.url),
+        JPEGLocationEditor.differOnlyInLocation(data, originalData)
+      else { continue }
+      untouched.insert(original.file.url)
+      result.matched[index].variant = .original
+      result.matched[index].hasUntouchedOriginal = true
+    }
+    result.unmatched += result.matched.filter { untouched.contains($0.file.url) }.map(\.file)
+    result.matched.removeAll { untouched.contains($0.file.url) }
+  }
+
+  /// A motion file belongs to the still it shares a name with. The matcher only knows whether
+  /// that name also has an `_orig`, which misreads two cases: an edit or conversion exported
+  /// without its original, and an original kept next to its copy with a location added. So
+  /// decide from the stills at the same stem, when all of them, apart from other photos' files,
+  /// are the same version. An unmatched still may be another version.
+  private static func pairMotionWithStills(
     _ matched: inout [MatchedExportFile], files: [ScannedFile]
   ) {
-    guard matched.contains(where: { $0.variant == .originalPairedVideo }) else { return }
+    guard matched.contains(where: { $0.variant.isPairedVideo }) else { return }
     func stem(_ file: ScannedFile) -> String {
       (file.filename as NSString).deletingPathExtension.lowercased()
     }
@@ -641,11 +686,22 @@ struct BackupScanner {
       by: stem)
     let matchByURL = Dictionary(
       matched.map { ($0.file.url, $0) }, uniquingKeysWith: { first, _ in first })
-    for (index, match) in matched.enumerated() where match.variant == .originalPairedVideo {
-      let stills = (stillsByStem[stem(match.file)] ?? []).map { matchByURL[$0.url] }
+    // Their `_orig` is the original's motion file, whatever the still is.
+    let stemsWithOriginalMotion = Set(
+      files.filter { $0.fileSize != 0 && $0.fileExtension == "mov" }.compactMap {
+        ExportFilenamePolicy.parseOriginalCandidate(filename: $0.filename)?.groupStem.lowercased()
+      })
+    for (index, match) in matched.enumerated() where match.variant.isPairedVideo {
+      let stem = stem(match.file)
+      let stills = (stillsByStem[stem] ?? []).map { matchByURL[$0.url] }
         .filter { $0 == nil || $0?.asset.id == match.asset.id }
-      if !stills.isEmpty, stills.allSatisfy({ $0?.variant == .edited }) {
+      guard !stills.isEmpty else { continue }
+      if stills.allSatisfy({ $0?.variant == .edited }) {
         matched[index].variant = .editedPairedVideo
+      } else if stills.allSatisfy({ $0?.variant == .original }),
+        !stemsWithOriginalMotion.contains(stem)
+      {
+        matched[index].variant = .originalPairedVideo
       }
     }
   }

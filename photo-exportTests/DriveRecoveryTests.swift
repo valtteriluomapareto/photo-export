@@ -487,6 +487,60 @@ struct DriveRecoveryTests {
     await f.close()
   }
 
+  @Test(arguments: [0, 1])
+  func everyStagedFileIsCheckedBeforeTheCommit(replaced: Int) throws {
+    let stages = (0..<2).map { index in
+      RecoveryStage(
+        url: URL(fileURLWithPath: "/stage-\(index)"),
+        validate: { if index == replaced { throw RecoveryScope.ChangedFolder() } }, remove: {})
+    }
+    let context = ExportDestinationContext(
+      root: URL(fileURLWithPath: "/"), destinationId: "A", generation: 0, io: DestinationIO(),
+      directories: try FakeExportDestination().captureDirectoryAccess(generation: 0),
+      recoveryStages: stages)
+    #expect(throws: RecoveryScope.ChangedFolder.self) { try context.verifyRecoveryTarget() }
+  }
+
+  /// Both files of a photo with an added location go through the verified folder.
+  @Test func recoveredPhotoKeepsItsLocationAndItsOriginal() async throws {
+    let embedder = FakeLocationEmbedder()
+    let f = await Fixture(locationEmbedder: embedder)
+    let location = try #require(PhotoLocation(latitude: 60.1699, longitude: 24.9384))
+    f.reader.locations = ["asset-0": location]
+    f.manager.embedLocation = true
+    f.manager.includeOriginals = true
+    let root = f.destination.rootURL
+    f.destination.verifiesPhysicalFolder = true
+    f.destination.recoveryFolder = RecoveryFolder.inspect(root)
+    f.photos.assetsByYearMonth["2026-9"] = Array(
+      try #require(f.photos.assetsByYearMonth["2026-9"]).prefix(1))
+    f.writer.writeError = CocoaError(.fileWriteOutOfSpace)
+    f.start()
+    for task in f.manager.currentPreparationTasks { await task.value }
+    await f.manager.currentTask?.value
+    await f.manager.recovery.settlement?.value
+    try #require(f.manager.recovery.reason == .full)
+    f.writer.writeError = nil
+    await f.manager.checkRecovery(resume: false)
+    await f.manager.checkRecovery(resume: true)
+    await f.manager.currentTask?.value
+    await f.manager.recovery.settlement?.value
+    let write = try #require(f.writer.writeCalls.last)
+    let folder = root.appendingPathComponent(f.placement.relativePath)
+    let original = FakeAssetResourceWriter.content(for: write.resource, assetId: write.assetId)
+    #expect(
+      Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)) == [
+        "asset-0.JPG", "asset-0_orig.JPG",
+      ])
+    #expect(
+      try Data(contentsOf: folder.appendingPathComponent("asset-0.JPG"))
+        == original + FakeLocationEmbedder.marker(location))
+    #expect(
+      try Data(contentsOf: folder.appendingPathComponent("asset-0_orig.JPG")) == original)
+    #expect(!FileManager.default.fileExists(atPath: write.url.path))
+    await f.close()
+  }
+
   @Test(arguments: [false, true])
   func recoveredConversionAndRenderCleanUpAfterFolderSwap(render: Bool) async throws {
     let f = await Fixture()
@@ -542,8 +596,10 @@ struct DriveRecoveryTests {
     await f.close()
   }
 
-  private func livePhotoFixture() async -> Fixture {
-    let f = await Fixture(collection: true)
+  private func livePhotoFixture(
+    locationEmbedder: any LocationEmbedding = ProductionLocationEmbedder()
+  ) async -> Fixture {
+    let f = await Fixture(collection: true, locationEmbedder: locationEmbedder)
     f.destination.recoveryFolder = folder
     f.manager.livePhotosPairedExport = true
     let id = f.ids[0]
@@ -583,6 +639,42 @@ struct DriveRecoveryTests {
     #expect(files[.edited]?.filename == "IMG.JPG")
     #expect(files[.editedPairedVideo]?.filename == "IMG.MOV")
     #expect(f.manager.lastExport.current("A")?.written == 1)
+    await f.close()
+  }
+
+  /// The video saved before the edit has the name of the still that is already there.
+  @Test func resumedOriginalOfAnEditGetsItsOwnName() async throws {
+    let f = await livePhotoFixture(locationEmbedder: FakeLocationEmbedder())
+    let id = f.ids[0]
+    let location = try #require(PhotoLocation(latitude: 60.1699, longitude: 24.9384))
+    f.reader.locations = [id: location]
+    f.manager.embedLocation = true
+    let edited = f.photos.favoritesAssets
+    f.photos.favoritesAssets = [TestAssetFactory.makeAsset(id: id, isLivePhoto: true)]
+    f.start()
+    for task in f.manager.currentPreparationTasks { await task.value }
+    await f.manager.currentTask?.value
+    try #require(f.variants(id)[.originalPairedVideo]?.filename == "IMG.MOV")
+    f.photos.favoritesAssets = edited
+    f.manager.includeOriginals = true
+    f.writer.writeError = CocoaError(.fileWriteOutOfSpace)
+    f.start()
+    for task in f.manager.currentPreparationTasks { await task.value }
+    await f.manager.currentTask?.value
+    await f.manager.recovery.settlement?.value
+    try #require(f.manager.recovery.reason == .full)
+    f.writer.writeError = nil
+    await f.manager.checkRecovery(resume: false)
+    await f.manager.checkRecovery(resume: true)
+    await f.manager.currentTask?.value
+    #expect(f.variants(id)[.original]?.status == .done)
+    let folder = f.destination.rootURL.appendingPathComponent(f.placement.relativePath)
+    let original = FakeAssetResourceWriter.content(
+      for: .init(type: .photo, originalFilename: "IMG.JPG"), assetId: id)
+    #expect(
+      try Data(contentsOf: folder.appendingPathComponent("IMG.JPG"))
+        == original + FakeLocationEmbedder.marker(location))
+    #expect(try Data(contentsOf: folder.appendingPathComponent("IMG (1)_orig.JPG")) == original)
     await f.close()
   }
 
