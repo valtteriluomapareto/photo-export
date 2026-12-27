@@ -140,8 +140,9 @@ struct HistoricalPersistenceFixtureTests {
           a.isExported(
             asset: TestAssetFactory.makeAsset(id: id), selection: .edited, livePhotosPaired: false))
         #expect(
-          ExportCompletionPolicy.missingVariants(required: [.original], variants: record.variants)
-            .isEmpty)
+          ExportCompletionPolicy.missingVariants(
+            required: [.original], variants: record.variants, hasAdjustments: false
+          ).isEmpty)
       }
       let interrupted = try #require(a.exportInfo(assetId: "interrupted"))
       #expect(interrupted.variants[.original]?.filename == "PARTIAL.JPG")
@@ -150,7 +151,8 @@ struct HistoricalPersistenceFixtureTests {
       #expect(interrupted.variants[.original]?.exportDate == nil)
       #expect(
         ExportCompletionPolicy.missingVariants(
-          required: [.original], variants: interrupted.variants) == [.original])
+          required: [.original], variants: interrupted.variants, hasAdjustments: false)
+          == [.original])
       let other = try #require(b.exportInfo(assetId: "shared"))
       #expect(other.year == 2030 && other.month == 1 && other.relPath == "2030/01/")
       #expect(other.variants[.original]?.filename == "OTHER.JPG")
@@ -184,7 +186,8 @@ struct HistoricalPersistenceFixtureTests {
             == "Photos has no exportable paired video resource for this Live Photo")
         #expect(
           ExportCompletionPolicy.missingVariants(
-            required: [.original, .originalPairedVideo], variants: live.variants
+            required: [.original, .originalPairedVideo], variants: live.variants,
+            hasAdjustments: false
           ).isEmpty)
         #expect(a.exportInfo(assetId: "video")?.variants[.original]?.subfolder == "videos")
       }
@@ -260,7 +263,8 @@ struct HistoricalPersistenceFixtureTests {
           == "Photos has no exportable paired video resource for this Live Photo")
       #expect(
         ExportCompletionPolicy.missingVariants(
-          required: [.original, .originalPairedVideo], variants: live.variants
+          required: [.original, .originalPairedVideo], variants: live.variants,
+          hasAdjustments: false
         ).isEmpty)
       #expect(Set(b.placements.keys) == ["collections:favorites"])
       #expect(

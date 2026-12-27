@@ -238,7 +238,9 @@ struct ProducerAttemptOwnershipTests {
       let final = directory.appendingPathComponent(filename)
       let bytes = try? Data(contentsOf: final)
       if producer == .heicSource {
-        #expect(bytes == Data([0xFF, 0xD8, 0xFF, 0xE0]) + Data("FAKE-JPEG-CONTENT".utf8))
+        let resource = try #require(f.photos.resourcesByAssetId["target"]?.first)
+        let source = FakeAssetResourceWriter.content(for: resource, assetId: "target")
+        #expect(bytes == FakeImageConverter.converted(source))
       } else {
         #expect(bytes == expected)
       }

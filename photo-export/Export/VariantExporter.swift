@@ -272,7 +272,8 @@ final class VariantExporter {
       ? try RetryTarget.savedStem(
         for: variant,
         in: recordStoreRouter.variants(
-          forAssetId: descriptor.id, placement: job.placement)) : nil
+          forAssetId: descriptor.id, placement: job.placement
+        ).current(hasAdjustments: descriptor.hasAdjustments)) : nil
     let effectiveStem = pinned ?? groupStem
     let interruptedFilename = try await verifiedInterruptedFilename(
       variant: variant, descriptor: descriptor, producer: producer, destDir: destDir,
@@ -309,9 +310,10 @@ final class VariantExporter {
     if let reuse = recordStoreRouter.findReuseSource(
       assetId: descriptor.id, variant: variant, currentPlacement: job.placement,
       recoveringDestination: job.recovered ? job.request.destinationID : nil,
-      acceptsFilename: { filename in
-        variant != .edited || descriptor.mediaType != .image
-          || ResourceSelection.sameImageFormat(filename, originalFilename)
+      accepts: { filename, record in
+        Self.mayHoldCurrentVersion(record, variant: variant, of: descriptor)
+          && (variant != .edited || descriptor.mediaType != .image
+            || ResourceSelection.sameImageFormat(filename, originalFilename))
       }),
       case let destinationRoot = context.root
     {
@@ -607,6 +609,18 @@ final class VariantExporter {
     return try result.get()
   }
 
+  /// Whether another placement's file can be copied for the photo as it is now. A file made
+  /// before an edit can't stand in for it, nor can an edited HEIC's file of unknown age, which
+  /// may be the converted original.
+  private static func mayHoldCurrentVersion(
+    _ record: ExportVariantRecord, variant: ExportVariant, of descriptor: AssetDescriptor
+  ) -> Bool {
+    guard descriptor.hasAdjustments, ExportVariant.editedSide.contains(variant) else {
+      return true
+    }
+    return !(record.precedesEdits ?? descriptor.isHEICOriginal)
+  }
+
   func allocatePairedGroupStem(
     baseStem: String, imageExt: String, editedExt: String?, destDir: URL,
     pairOriginalWithSuffix: Bool, pairedVideoExt: String?, job: ExportManager.ExportJob,
@@ -900,6 +914,8 @@ final class VariantExporter {
         let acknowledge = try recordStoreRouter.captureFinalCommit(
           assetId: descriptor.id, placement: job.placement, variant: variant,
           relPath: relPath, subfolder: subfolder, acceptsEditedFallback: acceptsEditedFallback,
+          precedesEdits: ExportVariantRecord.precedesEdits(
+            variant, hasAdjustments: descriptor.hasAdjustments),
           location: plan.location,
           onDurable: { job.request.outstandingOutputs?.remove(variant) })
         let task = Task { [fileSystem] () -> Result<CommitOutcome, Error> in

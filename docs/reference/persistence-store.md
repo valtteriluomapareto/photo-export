@@ -108,6 +108,8 @@ values and are not listed here.
     absent. It never affects whether an item counts as exported. A file marked `embedded` is
     never copied to another placement. An untouched `_orig` saved next to an unedited photo's
     file has no record of its own.
+  - `precedesEdits` (Bool?) — only on `edited` and `editedPairedVideo`; see
+    [Files made before an edit](#files-made-before-an-edit).
 - `ExportRecordMutation` (JSON Lines):
   - `op` — an `ExportRecordMutation.Operation` value
   - `id` — asset id
@@ -234,6 +236,25 @@ recoverable after crashes and force-quits.
 Encoding always emits the current schema. Legacy fields are dropped on the next write or
 compaction.
 
+### Files made before an edit
+
+With HEIC-to-JPEG conversion on, the JPEG of an unedited photo is an `edited` variant. If
+the photo is edited afterwards, that file can't contain the edit. `precedesEdits` keeps the
+two apart on a `done` `edited` or `editedPairedVideo`:
+
+- `true` — the file was made, imported or last seen while the photo had no edits. It counts
+  until the photo has edits; the next export then writes the edit under a new name and the
+  old file stays.
+- `false` — the file was made from an edited photo.
+- missing — unknown. Records from older versions, and files imported after the photo was
+  edited, don't say. They count as complete, but an edited HEIC isn't copied from one to
+  another placement.
+
+A scan that sees a photo without edits changes a missing value to `true`, in the scanned
+placement's store, whether or not the photo needs exporting. The value has no meaning on a
+variant that isn't `done`. Older app versions ignore the key and drop it when they rewrite the
+record, which makes the value missing again.
+
 ### Stable variant reasons
 
 Completion, edited fallback, counters, and friendly recovery copy use `reason`, never
@@ -298,7 +319,8 @@ Completion is decided by `ExportCompletionPolicy.isComplete` against the variant
   counts as adjusted while HEIC-to-JPEG conversion is on;
 - with Live Photo pairing on, the paired-video variant of each required still.
 
-Every required variant must be `done`, with two exceptions. A paired video that failed with
+Every required variant must be `done`. For a photo with edits, a file that
+[precedes them](#files-made-before-an-edit) doesn't count. There are two exceptions. A paired video that failed with
 reason `pairedVideoUnavailable` counts as covered. Under the `edited` selection, an
 adjusted asset whose `original` is `done` and whose `edited` failed with reason
 `editedUnavailableOriginalBackedUp` counts as exported. Filenames are not inspected.

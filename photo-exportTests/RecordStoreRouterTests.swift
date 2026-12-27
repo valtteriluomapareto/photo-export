@@ -135,7 +135,8 @@ struct RecordStoreRouterTests {
     let placement = timeline(year: 2019, month: 12)
     let commit = try h.router.captureFinalCommit(
       assetId: "a", placement: placement, variant: .original,
-      relPath: "2019/12/", subfolder: "videos", acceptsEditedFallback: false)
+      relPath: "2019/12/", subfolder: "videos", acceptsEditedFallback: false,
+      precedesEdits: nil)
     await commit("X.HEIC")
 
     for reload in [false, true] {
@@ -158,7 +159,8 @@ struct RecordStoreRouterTests {
       if placement.kind != .timeline { h.collection.upsertPlacement(placement) }
       let commit = try h.router.captureFinalCommit(
         assetId: "asset", placement: placement, variant: .original,
-        relPath: "2025/07/", subfolder: nil, acceptsEditedFallback: false)
+        relPath: "2025/07/", subfolder: nil, acceptsEditedFallback: false,
+        precedesEdits: nil)
       await commit("saved.jpg")
     }
     try await h.timeline.flush()
@@ -207,7 +209,8 @@ struct RecordStoreRouterTests {
     let commit = try h.router.captureFinalCommit(
       assetId: "a1", placement: alb, variant: .edited,
       relPath: alb.relativePath, subfolder: "videos",
-      acceptsEditedFallback: false)
+      acceptsEditedFallback: false,
+      precedesEdits: nil)
     await commit("v.HEIC")
 
     for reload in [false, true] {
@@ -256,7 +259,8 @@ struct RecordStoreRouterTests {
     // Timeline path: .done is NOT removed (only .inProgress is).
     let commit = try h.router.captureFinalCommit(
       assetId: "done", placement: timeline(), variant: .original,
-      relPath: "2025/07/", subfolder: nil, acceptsEditedFallback: false)
+      relPath: "2025/07/", subfolder: nil, acceptsEditedFallback: false,
+      precedesEdits: nil)
     await commit("D.HEIC")
     h.router.removeInProgressVariant(
       assetId: "done", placement: timeline(), variant: .original)
@@ -278,7 +282,8 @@ struct RecordStoreRouterTests {
 
     let commit = try h.router.captureFinalCommit(
       assetId: "kept", placement: alb, variant: .original,
-      relPath: alb.relativePath, subfolder: nil, acceptsEditedFallback: false)
+      relPath: alb.relativePath, subfolder: nil, acceptsEditedFallback: false,
+      precedesEdits: nil)
     await commit("K.HEIC")
     h.router.removeInProgressVariant(
       assetId: "kept", placement: alb, variant: .original)
@@ -428,7 +433,7 @@ struct RecordStoreRouterTests {
     func sourceName(for output: String) -> String? {
       h.router.findReuseSource(
         assetId: "edit", variant: .edited, currentPlacement: .favorites(),
-        acceptsFilename: { ResourceSelection.sameImageFormat($0, output) })?.filename
+        accepts: { name, _ in ResourceSelection.sameImageFormat(name, output) })?.filename
     }
     #expect(sourceName(for: "PHOTO.JPG") == "EDIT.jpeg")
     #expect(sourceName(for: "PHOTO.HEIC") == "TL.heif")

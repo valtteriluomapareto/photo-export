@@ -304,6 +304,33 @@ struct LocationExportTests {
     #expect(f.manager.progressState.manualSummary?.exportedCount == 1)
   }
 
+  /// The converted file is older than the edit, so both are kept.
+  @Test func editAfterAConvertedPhotoGetsTheLocationToo() async throws {
+    let f = await Fixture()
+    defer { f.close() }
+    f.manager.convertHEICToJPEG = true
+    f.add("beach", "Beach.HEIC", uti: "public.heic")
+    await f.run()
+    let first = try f.files()
+    #expect(Array(first.keys) == ["Beach.JPG"])
+    #expect(f.record("beach", .edited)?.location == .embedded)
+    #expect(f.record("beach", .edited)?.precedesEdits == true)
+
+    f.add("beach", "Beach.HEIC", edited: true, uti: "public.heic")
+    f.h.photoLib.resourcesByAssetId["beach"] = [
+      TestAssetFactory.makeResource(type: .photo, originalFilename: "Beach.HEIC"),
+      TestAssetFactory.makeResource(type: .fullSizePhoto, originalFilename: "FullSizeRender.JPG"),
+    ]
+    await f.run()
+    #expect(
+      try f.files() == [
+        "Beach.JPG": try #require(first["Beach.JPG"]),
+        "Beach (1).JPG": f.located("beach", .fullSizePhoto),
+      ])
+    #expect(f.record("beach", .edited)?.location == .embedded)
+    #expect(f.record("beach", .edited)?.precedesEdits == false)
+  }
+
   // MARK: - When the location can't be added
 
   @Test(arguments: [false, true])
