@@ -621,7 +621,7 @@ struct LocationExportTests {
       try decoder.decode(ExportVariantRecord.self, from: Data(newer.utf8)).location == nil)
     let plain = ExportVariantRecord(
       filename: "Beach.jpg", status: .done, exportDate: nil, lastError: nil)
-    let json = String(decoding: try JSONEncoder().encode(plain), as: UTF8.self)
+    let json = try #require(String(bytes: try JSONEncoder().encode(plain), encoding: .utf8))
     #expect(!json.contains("location"))
   }
 
