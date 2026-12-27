@@ -813,7 +813,10 @@ import Testing
       progress.manualSummary = .init(
         completedCount: 1, failedCount: 0, failureMessage: nil, missingLocationCount: 1)
       f.show(successDelay: {})
-      #expect(await observe { contains("1 location couldn’t be added", in: f) })
+      // Without a saved result, the headline includes the count.
+      let missing = "1 location couldn’t be added"
+      let shown = withReport ? missing : "Export complete · \(missing)"
+      #expect(await observe { contains(shown, in: f) })
       try await f.renderBarrier()
       #expect(progress.manualSummary?.isDismissed == false)
     }
