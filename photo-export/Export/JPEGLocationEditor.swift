@@ -319,20 +319,21 @@ enum JPEGLocationEditor {
     -> [UInt8]
   {
     let values = start + 2 + 5 * 12 + 4
-    return order.bytes(UInt16(5))
-      + entry(0, type: 1, count: 4, value: [2, 3, 0, 0], order)
-      + entry(
-        Tag.latitudeRef, type: 2, count: 2,
-        value: Array((location.latitude < 0 ? "S\0" : "N\0").utf8), order)
-      + entry(
-        Tag.latitude, type: 5, count: 3, value: order.bytes(UInt32(values)), order)
-      + entry(
-        Tag.longitudeRef, type: 2, count: 2,
-        value: Array((location.longitude < 0 ? "W\0" : "E\0").utf8), order)
-      + entry(
-        Tag.longitude, type: 5, count: 3, value: order.bytes(UInt32(values + 24)), order)
-      + [0, 0, 0, 0]
-      + rationals(location.latitude, order) + rationals(location.longitude, order)
+    let latitudeRef: String = location.latitude < 0 ? "S\0" : "N\0"
+    let longitudeRef: String = location.longitude < 0 ? "W\0" : "E\0"
+    // Appended one by one: Xcode 26.3 can't type-check this as one long sum.
+    var bytes: [UInt8] = order.bytes(UInt16(5))
+    bytes += entry(0, type: 1, count: 4, value: [2, 3, 0, 0], order)
+    bytes += entry(Tag.latitudeRef, type: 2, count: 2, value: Array(latitudeRef.utf8), order)
+    bytes += entry(
+      Tag.latitude, type: 5, count: 3, value: order.bytes(UInt32(values)), order)
+    bytes += entry(Tag.longitudeRef, type: 2, count: 2, value: Array(longitudeRef.utf8), order)
+    bytes += entry(
+      Tag.longitude, type: 5, count: 3, value: order.bytes(UInt32(values + 24)), order)
+    bytes += [0, 0, 0, 0]
+    bytes += rationals(location.latitude, order)
+    bytes += rationals(location.longitude, order)
+    return bytes
   }
 
   private static func entry(
