@@ -96,34 +96,95 @@ struct LibraryRootView: View {
       // swiftlint:disable:next redundant_discardable_let
       let _ = bodyCounter?.record("library-root")
     #endif
-    VStack(spacing: 0) {
-      NavigationSplitView(
-        sidebar: {
-          sidebar
+    libraryWithSheets
+      .onChange(of: selectionSet) { oldSet, newSet in
+        applySelectionChange(oldSet: oldSet, newSet: newSet)
+      }
+      .onChange(of: focusedSelection) { _, newValue in
+        assetSelection.asset = nil
+        persistLastSelection()
+        let kind: String
+        switch newValue {
+        case .none: kind = "none"
+        case .timelineYear: kind = "year"
+        case .timelineMonth: kind = "month"
+        case .favorites: kind = "favorites"
+        case .album: kind = "album"
+        case .sharedAlbum: kind = "sharedAlbum"
+        case .folder: kind = "folder"
+        }
+        AppDiagnostics.selectionChanged(kind: kind)
+      }
+      .focusedSceneValue(\.importBackupAction, importAction)
+      .focusedSceneValue(\.selectAllSidebarItemsAction, sidebarSelectAllAction)
+      .frame(
+        minWidth: Self.minimumWindowSize.width, minHeight: Self.minimumWindowSize.height
+      )
+      .background(Color(.windowBackgroundColor))
+      .modifier(LibraryTreeLoading())
+  }
+
+  // `body` is split because Xcode 26.3, which the macOS 15 canary uses, can't type-check it
+  // as one expression.
+  private var libraryWithSheets: some View {
+    libraryLayout
+      .sheet(
+        isPresented: $isShowingImportSheet,
+        onDismiss: {
+          guard choosesFolderAfterImportSheet else { return }
+          choosesFolderAfterImportSheet = false
+          // Cancelling the panel leaves the decision open, so show the sheet again.
+          Task { @MainActor in
+            if await !exportDestinationManager.selectFolderKeepingHistory() {
+              exportManager.requestImportSheet()
+            }
+          }
         },
         content: {
-          contentArea
-            .onGeometryChange(for: CGFloat.self) { proxy in
-              max(0, proxy.frame(in: .named("library")).minX)
-            } action: {
-              stripInset = $0
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
-              // A zero-width sizing probe can wrap the warning word by word, pushing it
-              // above the window. Measure it with the same minimum as the middle column.
-              DestinationStatusBanner().frame(minWidth: Self.contentMinWidth)
-            }
-        },
-        detail: {
-          SelectedAssetDetailPane(selection: assetSelection, focusedSelection: focusedSelection)
-            .environment(photoLibraryManager)
-            .environment(
-              \.revealDestination,
-              exportDestinationManager.canRevealFiles ? exportDestinationManager.destinationId : nil
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+          ImportView(onChooseAnotherFolder: {
+            choosesFolderAfterImportSheet = true
+            isShowingImportSheet = false
+          })
+          .environment(exportManager)
         }
       )
+      .holdsAutoExportForImportedSettings(exportManager, while: isShowingImportSheet)
+      // An import the app started itself (checking the history after "Same Folder") shows the
+      // same sheet, so its progress, result or refusal is visible.
+      .onChange(of: exportDestinationManager.destinationId) { previous, current in
+        guard previous == nil, current != nil, let reason = exportManager.recovery.reason,
+          reason == .offline || reason == .ejected, !exportManager.recovery.idleEject
+        else { return }
+        Task { await exportManager.checkRecovery(resume: false) }
+      }
+      .onChange(of: exportManager.importSheetRequest) { _, request in
+        if request != nil { isShowingImportSheet = true }
+      }
+      // First launch on a new app version shows a brief "What's New" sheet
+      // explaining new UI surfaces and reassuring the user about file safety.
+      // Attached here (not on `ContentView`) so it only renders post-auth /
+      // post-onboarding, when the user is in the main library view. The
+      // sheet's observed `shouldShow` flips to false on dismiss, so the
+      // binding doesn't re-present.
+      .sheet(
+        isPresented: Binding(
+          get: {
+            // Suppress the What's New sheet in screenshot mode — it would auto-
+            // show on first launch after a version bump and ruin every capture.
+            !isScreenshotMode && whatsNewState.shouldShow
+          },
+          set: { newValue in
+            if !newValue { whatsNewState.markAsSeen() }
+          }
+        )
+      ) {
+        WhatsNewView(state: whatsNewState)
+      }
+  }
+
+  private var libraryLayout: some View {
+    VStack(spacing: 0) {
+      columns
       ExportProgressBar()
         .padding(.leading, libraryWidth - stripInset >= 900 ? stripInset : 0)
         .environment(
@@ -147,83 +208,36 @@ struct LibraryRootView: View {
         timelineHistoryState: timelineHistoryState, destinationSelection: { focusedSelection },
         importAction: importAction)
     )
-    .sheet(
-      isPresented: $isShowingImportSheet,
-      onDismiss: {
-        guard choosesFolderAfterImportSheet else { return }
-        choosesFolderAfterImportSheet = false
-        // Cancelling the panel leaves the decision open, so show the sheet again.
-        Task { @MainActor in
-          if await !exportDestinationManager.selectFolderKeepingHistory() {
-            exportManager.requestImportSheet()
-          }
-        }
+  }
+
+  private var columns: some View {
+    NavigationSplitView(
+      sidebar: {
+        sidebar
       },
       content: {
-        ImportView(onChooseAnotherFolder: {
-          choosesFolderAfterImportSheet = true
-          isShowingImportSheet = false
-        })
-        .environment(exportManager)
+        contentArea
+          .onGeometryChange(for: CGFloat.self) { proxy in
+            max(0, proxy.frame(in: .named("library")).minX)
+          } action: {
+            stripInset = $0
+          }
+          .safeAreaInset(edge: .top, spacing: 0) {
+            // A zero-width sizing probe can wrap the warning word by word, pushing it
+            // above the window. Measure it with the same minimum as the middle column.
+            DestinationStatusBanner().frame(minWidth: Self.contentMinWidth)
+          }
+      },
+      detail: {
+        SelectedAssetDetailPane(selection: assetSelection, focusedSelection: focusedSelection)
+          .environment(photoLibraryManager)
+          .environment(
+            \.revealDestination,
+            exportDestinationManager.canRevealFiles ? exportDestinationManager.destinationId : nil
+          )
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     )
-    .holdsAutoExportForImportedSettings(exportManager, while: isShowingImportSheet)
-    // An import the app started itself (checking the history after "Same Folder") shows the
-    // same sheet, so its progress, result or refusal is visible.
-    .onChange(of: exportDestinationManager.destinationId) { previous, current in
-      guard previous == nil, current != nil, let reason = exportManager.recovery.reason,
-        reason == .offline || reason == .ejected, !exportManager.recovery.idleEject
-      else { return }
-      Task { await exportManager.checkRecovery(resume: false) }
-    }
-    .onChange(of: exportManager.importSheetRequest) { _, request in
-      if request != nil { isShowingImportSheet = true }
-    }
-    // First launch on a new app version shows a brief "What's New" sheet
-    // explaining new UI surfaces and reassuring the user about file safety.
-    // Attached here (not on `ContentView`) so it only renders post-auth /
-    // post-onboarding, when the user is in the main library view. The
-    // sheet's observed `shouldShow` flips to false on dismiss, so the
-    // binding doesn't re-present.
-    .sheet(
-      isPresented: Binding(
-        get: {
-          // Suppress the What's New sheet in screenshot mode — it would auto-
-          // show on first launch after a version bump and ruin every capture.
-          !isScreenshotMode && whatsNewState.shouldShow
-        },
-        set: { newValue in
-          if !newValue { whatsNewState.markAsSeen() }
-        }
-      )
-    ) {
-      WhatsNewView(state: whatsNewState)
-    }
-    .onChange(of: selectionSet) { oldSet, newSet in
-      applySelectionChange(oldSet: oldSet, newSet: newSet)
-    }
-    .onChange(of: focusedSelection) { _, newValue in
-      assetSelection.asset = nil
-      persistLastSelection()
-      let kind: String
-      switch newValue {
-      case .none: kind = "none"
-      case .timelineYear: kind = "year"
-      case .timelineMonth: kind = "month"
-      case .favorites: kind = "favorites"
-      case .album: kind = "album"
-      case .sharedAlbum: kind = "sharedAlbum"
-      case .folder: kind = "folder"
-      }
-      AppDiagnostics.selectionChanged(kind: kind)
-    }
-    .focusedSceneValue(\.importBackupAction, importAction)
-    .focusedSceneValue(\.selectAllSidebarItemsAction, sidebarSelectAllAction)
-    .frame(
-      minWidth: Self.minimumWindowSize.width, minHeight: Self.minimumWindowSize.height
-    )
-    .background(Color(.windowBackgroundColor))
-    .modifier(LibraryTreeLoading())
   }
 
   // MARK: - Section picker

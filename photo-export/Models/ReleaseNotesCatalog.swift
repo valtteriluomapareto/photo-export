@@ -19,6 +19,25 @@ enum ReleaseNotesCatalog {
   /// must match a real `CFBundleShortVersionString` shipped to users.
   static let all: [ReleaseNote] = [
     ReleaseNote(
+      version: "1.7.1",
+      summary: "Photos exported to a network drive no longer end up hidden in Finder.",
+      bullets: [
+        ReleaseNote.Bullet(
+          title: "Exports to a NAS stay visible",
+          body:
+            "Files exported directly to a network share (SMB) could be hidden in Finder, "
+            + "although the files themselves were fine. New exports are now visible. To "
+            + "show files that are already hidden, run `chflags -R nohidden` in Terminal, "
+            + "followed by the path of your backup folder."
+        ),
+        ReleaseNote.Bullet(
+          title: "Import finds hidden photos and videos",
+          body: "Import Existing Backup no longer skips photos and videos hidden this way."
+        ),
+      ],
+      learnMore: nil
+    ),
+    ReleaseNote(
       version: "1.7.0",
       summary:
         "Smoother browsing while exports run, no \" (1)\" copies of identical files "
